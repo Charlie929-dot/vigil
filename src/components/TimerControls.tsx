@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useState } from 'react';
 import { Check, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { hasProgress, secondsLeft, timerVerb, TIMER_MODE_META, type Timer, type TimerAction, type TimerMode } from '../engine/focusTimer';
 
@@ -56,12 +56,12 @@ export function TimerModes({ timer, act, compact = false }: {
   </div>;
 }
 
-export function TimerToggle({ timer, act }: { timer: Timer; act: (action: TimerAction) => void }) {
+export function TimerToggle({ timer, act, style }: { style?: CSSProperties; timer: Timer; act: (action: TimerAction) => void }) {
   const autoPaused = timer.autoPaused;
   const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到允许范围' : '';
   return <button
     type="button"
-    className="btn btn-primary timer-toggle"
+    className="btn btn-primary timer-toggle" style={style}
     disabled={!!autoPaused}
     aria-disabled={autoPaused ? true : undefined}
     title={autoPaused ? '自动暂停中，回到允许范围或解锁后继续' : undefined}

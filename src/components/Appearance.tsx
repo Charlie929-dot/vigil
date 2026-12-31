@@ -1,7 +1,5 @@
-import { ChevronDown } from 'lucide-react';
-import { freshTimer } from '../engine/focusTimer';
-import { launcherAreas } from '../engine/themeOptions';
-import { LauncherPanel, MiniDial, surfaceLook } from './LauncherPanel';
+import { LookControls, LauncherPreview } from './LookControls';
+import { type LauncherEdit, launcherAreas, type LauncherArea } from '../engine/themeOptions';
 import { ThemeStudio } from './ThemeStudio';
 import { StyleStudioPanel } from './StyleStudioPanel';
 import { areas, palettes, shapes, key, presetKey, validate, launcherLook, resolvedLook, type Area, type Look, type Prefs } from '../engine/themePresets';
@@ -20,7 +18,7 @@ import {
   type StyleStudioConfig,
 } from '../engine/styleStudio';
 import { ThemePresets } from './ThemePresets';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { inTour, preferences } from '../engine/tourFrame';
 import './appearance.css';
 
@@ -35,13 +33,16 @@ function readThemeMode(): 'day' | 'night' {
 }
 
 const Looks = createContext<{
-  launch: (mode: 'css' | 'pick') => void;
+  live?: LauncherEdit;
+  picking: boolean;
+  launch: (mode: 'css' | 'pick' | LauncherArea) => void;
   prefs: Prefs;
   save: (prefs: Prefs) => void;
   studio: StyleStudioConfig;
   saveStudio: (next: StyleStudioConfig) => void;
   resetStudio: () => void;
 }>({
+  picking: false,
   launch: () => {},
   prefs: {},
   save: () => {},
@@ -70,6 +71,8 @@ const STUDIO_INLINE_PROPS = [
 ] as const;
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
+  const [live, setLive] = useState<LauncherEdit>();
+  const [picking, setPicking] = useState(false);
   const [prefs, setPrefs] = useState(read);
   const [studio, setStudio] = useState<StyleStudioConfig>(loadStyleStudioConfig);
   const [themeMode, setThemeMode] = useState<'day' | 'night'>(readThemeMode);
@@ -172,14 +175,26 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     setStudio(resetStyleStudioConfig());
   }, []);
 
-  const [mode, launch] = useState<'css' | 'pick' | null>(null);
+  useLayoutEffect(() => {
+    if (!picking) return;
+    return window.vigilDesktop?.onNavigate?.(({ saveLauncherLook: request }) => {
+      if (!request || !Object.hasOwn(launcherAreas, request.area)) return;
+      const next = { ...prefs };
+      if (request.look) next[request.area] = request.look;
+      else delete next[request.area];
+      let ok = false;
+      try { save(validate(next)); ok = true; } catch { /* The editor keeps the draft for retry. */ }
+      void window.vigilDesktop?.confirmLauncherLook?.(request.id, ok);
+    });
+  }, [picking, prefs, save]);
+  const [mode, launch] = useState<'css'|'pick'|LauncherArea|null>(null);
   useLayoutEffect(() => {
     if (!mode) return;
     const timer = window.setTimeout(() => launch(null), 0);
     return () => window.clearTimeout(timer);
   }, [mode]);
 
-  return <Looks.Provider value={{ prefs, save, launch, studio, saveStudio, resetStudio }}>
+  return <Looks.Provider value={{ prefs, save, launch, live, picking, studio, saveStudio, resetStudio }}>
     {bgStyle.active && (
       <div className="studio-backdrop" aria-hidden="true">
         <div
@@ -195,7 +210,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       </div>
     )}
     {children}
-    <ThemeStudio css={prefs.css ?? ''} launch={mode} save={css => save({ ...prefs, css })} />
+    <ThemeStudio onLive={setLive} onPicking={setPicking} prefs={prefs} launch={mode} save={save} />
   </Looks.Provider>;
 }
 
@@ -209,8 +224,8 @@ export function useResetAppearance() {
 }
 
 export function useLauncherLook() {
-  const { prefs } = useContext(Looks);
-  return useMemo(() => launcherLook(prefs), [prefs]);
+  const { prefs, picking, live } = useContext(Looks);
+  return useMemo(() => ({ ...launcherLook(live ? { ...prefs, [live.area]: live.look } : prefs), picking }), [prefs, picking, live]);
 }
 
 export function useLook(area?: string | null) {
@@ -219,43 +234,9 @@ export function useLook(area?: string | null) {
   return { 'data-palette': look?.palette, 'data-shape': look?.shape };
 }
 
-function LauncherPreview({ prefs, area, select }: { prefs: Prefs; area: Area; select: (area: Area) => void }) {
-  const sample = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    sample.current?.scrollIntoView({ block: 'nearest' });
-  }, []);
-  const look = launcherLook(prefs);
-  const timer = freshTimer('focus');
-  const attrs = (part: 'ball' | 'panel') => {
-    const style = surfaceLook(look, part);
-    return { 'data-palette': style['data-palette'] ?? 'jade', 'data-shape': style['data-shape'] ?? 'normal' };
-  };
-  return <div ref={sample} className="launcher-preview" data-selected={area}>
-    <small>点选小球、面板、表盘或计时按钮来调整样式。预览不会启动计时。</small>
-    <div className="launcher-samples">
-      <button type="button" className="ball-sample" aria-label="编辑小悬浮球" {...attrs('ball')}
-        onClick={() => select('ball')} data-tool="command">
-        <span className="desktop-launcher timing"><MiniDial timer={timer} seconds={812} compact /></span>
-        <span className="desktop-launcher-tag">已暂停 <ChevronDown size={11} /></span>
-      </button>
-      <div {...attrs('panel')} className="panel-sample" onClickCapture={event => {
-        event.preventDefault();
-        event.stopPropagation();
-        const target = event.target as Element;
-        select(target.closest('.quick-action') ? 'panelButton' : target.closest('.mini-dial') ? 'panelDial' : 'panel');
-      }}>
-        <LauncherPanel state={{
-          ...look, timer, status: '守护中', tone: 'normal', modal: true,
-          focus: 25, tasks: 4, remaining: null, local: true, night: false,
-        }}
-          seconds={timer.seconds} send={() => {}} />
-      </div>
-    </div>
-  </div>;
-}
-
 export function AppearanceEditor({ close, theme, onTheme }: { close: () => void; theme: 'day' | 'night'; onTheme: (mode: 'day' | 'night') => void }) {
-  const { prefs, save, launch, studio, saveStudio, resetStudio } = useContext(Looks);
+  const { prefs, save, launch, live, studio, saveStudio, resetStudio } = useContext(Looks);
+  const displayPrefs = live ? { ...prefs, [live.area]: live.look } : prefs;
   const [pending, preview] = useState<{ prefs: Prefs; mode: 'day' | 'night'; styleStudio?: StyleStudioConfig }>();
   const [message, notify] = useState('');
   function download() {
@@ -282,14 +263,12 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
   const [area, setArea] = useState<Area>('all');
   const [error, setError] = useState(false);
   const local = prefs[area];
-  const [pickTarget, setPickTarget] = useState(false);
   const [confirmGlobal, setConfirmGlobal] = useState<Prefs>();
-  const { palette = 'jade', shape = 'normal' } = resolvedLook(prefs, area);
+  const { palette = 'jade' } = resolvedLook(prefs, area);
   const overrides = Object.keys(prefs).filter(k => k !== 'all' && k !== 'css').length;
   const studioCustomized = isStyleStudioCustomized(studio);
   const launcher = area === 'orbit' || Object.hasOwn(launcherAreas, area);
   function selectArea(next: Area) {
-    setPickTarget(false);
     setConfirmGlobal(undefined);
     setArea(next);
   }
@@ -333,42 +312,26 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
         } catch { setError(true); }
       }} data-tool="command">确认统一</button>
     </div>}
-    <div className="look-options">
-      {(Object.keys(palettes) as Array<keyof typeof palettes>).map(id =>
-        <button type="button" key={id} data-palette={id} aria-pressed={id === palette}
-          onClick={() => change({ palette: id })} data-tool="command"><i />{palettes[id]}</button>)}
-    </div>
-    <div className="look-line">
-      <span>圆角</span>
-      {area === 'panelDial' ? <small>表盘保持圆形</small> : <div className="look-shapes">
-        {(Object.keys(shapes) as Array<keyof typeof shapes>).map(id =>
-          <button type="button" key={id} aria-pressed={id === shape}
-            onClick={() => change({ shape: id })} data-tool="command">{shapes[id]}</button>)}
-      </div>}
-    </div>
+    <LookControls prefs={prefs} area={area} change={change}/>
     <div className="look-line">
       <small>{area === 'all' ? (overrides ? `${overrides} 个区域保留单独样式` : '所有区域跟随全局')
         : local ? `${areas[area]}已单独设置` : '跟随上级 · ' + palettes[palette]}</small>
       <button type="button" disabled={!local} onClick={() => change()} data-tool="command">{area === 'all' ? '恢复默认' : '取消单设'}</button>
     </div>
-    {launcher && <LauncherPreview prefs={prefs} area={area} select={selectArea} />}
+    {launcher && <LauncherPreview prefs={displayPrefs} area={area} select={part => { selectArea(part); launch(part); }}/>}
     <StyleStudioPanel config={studio} theme={theme} onChange={handleSaveStudio} onReset={resetStudio} />
     <ThemePresets prefs={prefs} mode={theme} apply={(next, mode) => {
       save(next); onTheme(mode); preview(undefined); notify(''); setError(false);
     }} />
     {prefs.css && <small>自定义 CSS 已设置，可能覆盖主题颜色。</small>}
     <div className="theme-actions">
-      <button type="button" aria-expanded={pickTarget} onClick={() => setPickTarget(!pickTarget)} data-tool="command">点选控件</button>
+      <button type="button" onClick={() => { close(); launch('pick'); }} data-tool="command">点选控件</button>
       <button type="button" onClick={() => launch('css')} data-tool="command">自定义 CSS</button>
       <label>导入主题<input type="file" accept=".json,application/json" onChange={e => {
         const file = e.target.files?.[0]; e.target.value = ''; if (file) void load(file);
       }} data-tool="protected" /></label>
       <button type="button" onClick={download} data-tool="command">导出主题</button>
     </div>
-    {pickTarget && <div className="look-line" role="group" aria-label="点选范围">
-      <button type="button" onClick={() => { close(); launch('pick'); }} data-tool="command">点选主界面控件</button>
-      <button type="button" onClick={() => selectArea('panel')} data-tool="command">点选悬浮球与面板</button>
-    </div>}
     <small>Alt + Shift 点击控件，Alt + Shift + R 暂停或恢复 CSS。主题文件包含日夜模式、配色、圆角、样式工作台参数和 CSS，不含本地背景图片。</small>
     {message && <small role="status">{message}</small>}
     {pending && <div className="theme-import" data-palette={pending.prefs.all?.palette || 'jade'}>

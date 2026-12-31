@@ -6,19 +6,93 @@
 .theme-import { padding:12px; border-radius:12px; background:var(--paper); border:1px solid var(--tone) }
 .theme-import pre { max-height:120px; overflow:auto; white-space:pre-wrap }
 .pick-hint { position:fixed; z-index:2147483647; bottom:64px; left:50%; transform:translateX(-50%); background:var(--accent); color:var(--accent-ink); width:max-content; max-width:calc(100vw - 24px); padding:10px 18px; border-radius:22px; box-shadow:0 4px 24px #0003 }
-dialog.theme-studio { position:fixed; inset:12px 14px 12px auto; margin:auto 0; width:min(394px,calc(100vw - 28px)); max-height:calc(100dvh - 24px); padding:20px; color:var(--ink); background:var(--surface); border:1px solid var(--border-strong); border-radius:20px; box-shadow:0 16px 60px #11252233 }
-.theme-studio[open] { display:grid; gap:14px }
+dialog.theme-studio { position:fixed; inset:12px 14px 12px auto; margin:auto 0; width:min(394px,calc(100% - 28px)); max-height:calc(100% - 24px); padding:20px; color:var(--ink); background:var(--surface); border:1px solid var(--border-strong); border-radius:20px; box-shadow:0 16px 60px #11252233 }
+.theme-studio[open] { display:flex; flex-direction:column; gap:14px; overflow:hidden }
 .theme-studio::backdrop { background:#10263115 }
-.theme-studio h2 { font-size:18px; margin:0 }
+.theme-studio h2 { display:flex; align-items:center; gap:8px; font-size:16px; margin:0; cursor:grab; touch-action:none; user-select:none }
 .theme-studio code { overflow-wrap:anywhere; padding:8px; color:var(--accent); font-size:12px }
 .theme-studio label { display:grid; gap:6px; font-size:13px }
-.theme-fields { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px }
+.theme-fields { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px }
 .theme-fields input,.theme-studio textarea { width:100%; min-width:0; background:var(--surface-soft); border:1px solid var(--border-strong); border-radius:9px; padding:5px; height:36px }
 .theme-studio textarea { height:160px; padding:12px; resize:vertical; font:13px/1.65 var(--font-mono) }
 .theme-studio small,.look-editor small { color:var(--ink-secondary); line-height:1.6 }
 .theme-studio [role=alert] { color:var(--crimson) }
 .theme-studio footer { display:flex; gap:8px; justify-content:flex-end }
-.theme-studio footer button:first-child { margin-right:auto }
+.theme-studio footer button:first-child:nth-last-child(3) { margin-right:auto }
 @media(max-width:520px) { .theme-actions { grid-template-columns:repeat(2,1fr) } .theme-actions label { min-height:32px } }
 
 @media(min-width:840px) { dialog.theme-studio[data-left] { inset:12px auto 12px 14px } }
+.picker-grip { display:grid; place-items:center; height:36px; width:20px; color:var(--ink-secondary); cursor:grab; touch-action:none }
+.picker-grip:active { cursor:grabbing }
+.theme-picker {
+  inset:10px 12px auto auto; transform:none;
+  display:flex; align-items:center; gap:4px; padding:5px;
+  background:var(--surface); color:var(--ink); border:1px solid var(--border-strong);
+  border-radius:16px; box-shadow:0 6px 24px #11252226;
+}
+.theme-picker button {
+  display:flex; align-items:center; justify-content:center; gap:5px; height:36px;
+  padding:0 11px; border-radius:11px; font-size:13px; font-weight:600; white-space:nowrap;
+}
+.theme-picker button:hover { background:var(--surface-soft) }
+.theme-picker button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
+.theme-picker button:last-child { position:relative; margin-left:6px; color:var(--ink-secondary) }
+.theme-picker button:last-child::before { content:""; position:absolute; left:-5px; height:18px; border-left:1px solid var(--border-strong) }
+.theme-picker kbd { font:12px var(--font-mono) }
+@media(max-width:520px) { .theme-picker kbd { display:none } .theme-picker button { padding:0 6px } }
+
+.theme-tools[data-moved] {
+  inset:0 auto auto 0 !important; margin:0;
+  transform:translate(clamp(0px, var(--move-x), 100vw / var(--move-scale) - 100% - 10px), clamp(0px, var(--move-y), 100dvh / var(--move-scale) - 100%));
+}
+.theme-studio h2:active { cursor:grabbing }
+.theme-studio h2 svg { color:var(--ink-secondary) }
+.studio-body { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; overflow:auto; container-type:inline-size; padding:5px; margin:-5px; scroll-padding:5px }
+.theme-fields label { grid-column:span 2; min-width:0 }
+.theme-fields:not([data-ball]) label:nth-child(n+4) { grid-column:span 3 }
+.theme-fields input[type=color] { padding:3px; cursor:pointer }
+.theme-fields input[type=color]::-webkit-color-swatch { border:none; border-radius:5px }
+.studio-css summary { cursor:pointer; font-size:13px; color:var(--ink-secondary); padding:6px 0 }
+.studio-css code { display:block; background:var(--surface-soft); margin-bottom:8px; border-radius:8px }
+.theme-studio :is(.look-options,.look-shapes) button,.studio-css button,.theme-studio .look-line > button,.theme-studio footer button:not(.btn) {
+  display:flex; align-items:center; justify-content:center; gap:5px; font-size:13px; padding:7px 9px;
+  border:1px solid var(--border-strong); border-radius:10px;
+}
+.theme-studio button[aria-pressed=true]:not(.launcher-preview *) { border-color:currentColor; box-shadow:inset 0 0 0 1px currentColor }
+.theme-studio footer { border-top:1px solid var(--border); padding-top:12px; flex-wrap:wrap }
+@media(max-width:440px) { .theme-picker { top:52px } }
+
+.studio-css textarea { display:block; margin-block:8px }
+.theme-studio .di-tools { visibility:hidden }
+.theme-picker[hidden] { display:none }
+@media(max-width:440px) {
+  .theme-studio .studio-body { gap:10px }
+  .theme-studio .look-options { grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px }
+  .theme-studio .look-options button { padding:6px 2px; gap:3px }
+  .theme-studio .look-options i { width:10px; height:10px }
+}
+
+
+.studio-align { font-size:13px }
+@media(max-width:440px) {
+  .theme-studio[open] { padding:16px; gap:10px }
+  .theme-studio .theme-fields { gap:9px }
+  .theme-studio footer { padding-top:9px }
+}
+
+html:has(.launcher-edit-window), html:has(.launcher-edit-window) body, html:has(.launcher-edit-window) #root {
+  background:transparent; overflow:hidden; scrollbar-gutter:auto;
+}
+.launcher-edit-window dialog.theme-studio { inset:0; margin:0; width:100%; max-width:100%; max-height:100%; box-shadow:none }
+.launcher-edit-window .theme-studio::backdrop { background:transparent }
+.launcher-edit-window .theme-studio h2 { -webkit-app-region:drag }
+.theme-studio[data-sidecar]::backdrop { background:transparent }
+body:has(.theme-studio[data-sidecar][open]) .dev-thoughts-host { visibility:hidden }
+@container (max-width:260px) {
+  .theme-studio .studio-align button,.theme-studio .look-shapes button { padding:6px }
+  .theme-studio .look-options { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:440px) {
+  .theme-studio[data-sidecar] footer { gap:4px }
+  .theme-studio[data-sidecar] footer button { padding-inline:6px; font-size:12px }
+}

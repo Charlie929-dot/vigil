@@ -1,3 +1,4 @@
+import { createLookEditor } from './lookEditor';
 import path from 'node:path';
 import { BrowserWindow, ipcMain, screen, type Point } from 'electron';
 
@@ -5,7 +6,7 @@ import { ballSize, fit, panelBounds, snapToEdge } from './launcherLayout';
 import { createOverlay } from './overlayWindow';
 import { focusMainWindow } from './windowActivation';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
-import { launcherControls, launcherSummary, launcherTabs, type LauncherState } from '../src/engine/launcher';
+import { pickedLauncherArea, launcherControls, launcherSummary, launcherTabs, type LauncherState } from '../src/engine/launcher';
 import { ballSide, clampThoughtShapeRects, thoughtBounds, thoughtWindowSize } from '../src/engine/thoughtLayout';
 import { thoughtNavigation } from '../src/engine/thoughts';
 import type { DesktopNavigation } from '../src/types';
@@ -85,10 +86,15 @@ export function createLauncher(
     return enabled && ballShown && (!main || main.isDestroyed() || !main.isVisible() || main.isMinimized());
   }
 
+  const editor = createLookEditor(load, () => main, () => state, () => {
+    publish();
+    syncThoughtWindow();
+  });
   function publish() {
     const mode = expanded ? panelMode : null;
     const side = currentBallSide();
-    const payload = state && ballOnly() ? state : state ? { ...state, thoughts: undefined } : null;
+    const live = state && editor.draft ? { ...state, [editor.draft.area]: editor.draft.look } : state;
+    const payload = live && ballOnly() ? live : live ? { ...live, thoughts: undefined } : null;
     if (ready && !ball.isDestroyed()) ball.webContents.send('launcher:state', payload, expanded, mode, side);
     if (panelReady && panel && !panel.isDestroyed()) panel.webContents.send('launcher:state', payload, expanded, mode, side);
     if (thoughtsLoaded && thoughtWindow && !thoughtWindow.isDestroyed()) {
@@ -181,6 +187,7 @@ export function createLauncher(
   }
   let ballShown = false;
   function setBallShown(shown: boolean) {
+    if (!shown) editor.close();
     if (ballShown === shown) return;
     ballShown = shown;
     // Re-showing a layered HWND can briefly replay its old bitmap before
@@ -248,7 +255,7 @@ export function createLauncher(
 
   function syncThoughtWindow() {
     if (!thoughtWindow || thoughtWindow.isDestroyed() || !thoughtsReady) return;
-    const visible = ballOnly() && !expanded && thoughtRects.length > 0 && !!state?.thoughts?.length;
+    const visible = ballOnly() && !editor.draft && !expanded && thoughtRects.length > 0 && !!state?.thoughts?.length;
     if (visible) {
       positionThoughtWindow();
       if (process.platform !== 'win32') {
@@ -301,6 +308,7 @@ export function createLauncher(
     const fromThoughts = Boolean(thoughtWindow && !thoughtWindow.isDestroyed() && event.sender === thoughtWindow.webContents);
     const fromPanel = Boolean(expanded && panel && !panel.isDestroyed() && event.sender === panel.webContents);
     if (!fromBall && !fromThoughts && !fromPanel) return;
+    if (editor.draft) return;
     if (fromThoughts) {
       if (typeof action !== 'string' || !ballOnly() || expanded || !thoughtWindow?.isVisible()) return;
       const thought = state?.thoughts?.find(item => action === 'thought:' + item.id || action === 'dismiss:' + item.id);
@@ -314,6 +322,16 @@ export function createLauncher(
       collapse();
       if (thoughtWindow && !thoughtWindow.isDestroyed() && thoughtWindow.isVisible()) thoughtWindow.hide();
       open({ ...thoughtNavigation(thought.action), thoughtId: thought.id });
+      return;
+    }
+    const picked = pickedLauncherArea(action, fromBall);
+    if (picked && state?.picking && (fromBall || (fromPanel && panelMode === 'panel' && panel?.isVisible()))) {
+      offset = undefined;
+      clearTimeout(closeTimer);
+      if (fromBall) collapse();
+      const anchor = (fromBall ? ball : panel)?.getBounds();
+      if (anchor) editor.open(picked, anchor);
+      syncThoughtWindow();
       return;
     }
     if (action === 'enter') {
@@ -411,8 +429,10 @@ export function createLauncher(
       opening = setTimeout(finishOpening, 650);
     },
     finishOpening,
+    confirmLook: editor.confirm,
     setState(next: LauncherState | null) {
       state = launcherSummary(next);
+      if (!state?.picking) editor.close();
       if (!state) {
         thoughtRects = [];
         collapse();
@@ -458,6 +478,7 @@ export function createLauncher(
       main = window;
       window.webContents.on('did-start-loading', () => {
         state = null;
+        editor.close();
         thoughtRects = [];
         collapse();
         publish();
@@ -493,6 +514,7 @@ export function createLauncher(
       refresh();
     },
     dispose() {
+      editor.dispose();
       clearTimeout(opening);
       opening = undefined;
       cancelFocusTimers();

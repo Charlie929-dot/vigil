@@ -13,7 +13,7 @@ export interface DevStageState {
 
 type OrbTransitionListener = (evt: OrbTransitionEvent) => void;
 type OrbControlListener = (action: LauncherControl) => void;
-type PreviewNavigation = DesktopNavigation & { explore?: boolean | 'extension' | 'appGroups'; simulateUpdate?: boolean; simulateUpdateRestart?: boolean };
+type PreviewNavigation = DesktopNavigation & { pickedLauncherArea?: import('./themeOptions').LauncherArea; explore?: boolean | 'extension' | 'appGroups'; simulateUpdate?: boolean; simulateUpdateRestart?: boolean };
 type NavigateListener = (nav: PreviewNavigation) => void;
 type AppChangesListener = (events: AppChangeEvent[]) => void;
 type StateListener = (state: LauncherState | null) => void;

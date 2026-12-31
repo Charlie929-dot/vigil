@@ -64,6 +64,7 @@ const DESKTOP_API_NON_SIM_ROLES: Record<
 > = {
   // Desktop window / orb / zen / subscription plumbing
   setOrbState: 'desktop_window_or_orb',
+  confirmLauncherLook: 'desktop_window_or_orb',
   onOrbControl: 'desktop_window_or_orb',
   onOrbTransition: 'desktop_window_or_orb',
   setOrbPassThrough: 'desktop_window_or_orb',

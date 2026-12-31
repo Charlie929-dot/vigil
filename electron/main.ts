@@ -1396,6 +1396,7 @@ function registerIpc(): void {
   handleAuthorized('vigil:window-faded', (_event, id: number) => {
     if (pendingFade && pendingFade.id === id) pendingFade.finish();
   });
+  handleAuthorized('vigil:confirm-launcher-look', (_e, id: number, ok: boolean) => launcher?.confirmLook(id, ok));
   handleAuthorized('vigil:orb-state', (_e, state) => launcher?.setState(state));
   handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
     if (mainWindow) setMainPassThrough(mainWindow, pass === true);

@@ -1,4 +1,5 @@
-const props = new Set('color background background-color border border-color border-width border-style border-radius font-size font-weight font-style letter-spacing text-decoration text-align box-shadow text-shadow fill stroke accent-color padding'.split(' '));
+const props = new Set('color background background-color border border-color border-width border-style border-radius font-size font-weight font-style letter-spacing text-decoration text-align width height justify-content box-shadow text-shadow fill stroke accent-color padding'.split(' '));
+export const controlSize = { min: 16, max: 1200 };
 export const cssLimit = 16000;
 const scope = ':is(.vigil-shell,.zen-backdrop,.finder,.drawer-panel,.modal-card)';
 const protectedNodes = ':not(.look-editor,.look-editor *,.theme-tools,.theme-tools *,.emergency-modal,.emergency-modal *)';
@@ -25,6 +26,11 @@ export function compileTheme(css: string) {
         || /(?:url|image|var|attr|env|paint|element|cross-fade|calc)\s*\(/i.test(value)
         || [...value.matchAll(/([\w-]+)\(/g)].some(m => !/^(rgba?|hsla?|linear-gradient|radial-gradient)$/i.test(m[1]))
         || !CSS.supports(prop, value)) throw Error('不支持的属性或值：' + line.trim().slice(0, 65));
+      if ((prop === 'width' || prop === 'height') && (!/^[1-9]\d{1,3}px$/.test(value) ||
+        parseInt(value) < controlSize.min || parseInt(value) > controlSize.max))
+        throw Error('宽高请用 ' + controlSize.min + '–' + controlSize.max + 'px。');
+      if (prop === 'justify-content' && !['flex-start','center','flex-end'].includes(value))
+        throw Error('内容对齐仅支持靠左、居中或靠右。');
       if (/^(font-size|padding|letter-spacing|border-width)$/.test(prop)
         && !value.split(/\s+/).every(v => /^(0|\d{1,2}px)$/.test(v) && (prop !== 'font-size' || parseInt(v) >= 10)))
         throw Error('字号请用 10–99px，间距与边框宽度请用 0–99px。');

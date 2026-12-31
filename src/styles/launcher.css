@@ -59,7 +59,7 @@ html[data-ball-visible] .launcher-surface { transition: none }
 .mini-dial .dial-phase { font-size:8.5px; letter-spacing:.08em; margin:0 }
 .mini-dial .dial-clock { font-size:24px }
 .mini-dial small { font-size:10.5px; line-height:1.2 }
-.desktop-launcher .mini-dial { width:56px; margin:auto }
+.desktop-launcher .mini-dial { width:100%; margin:auto }
 .desktop-launcher .dial-clock { font-size:14px }
 
 .mini-dial .dial-clock[data-wide] { font-size:20px }
@@ -230,7 +230,7 @@ html[data-ball-visible] .launcher-surface { transition: none }
   transform: scale(.98);
 }
 
-/* Focus Streak Halo sizing on the 62px floating ball */
+/* Leave space for the halo even at the edges of the launcher window. */
 .desktop-launcher .streak-halo {
   inset: -7px;
   width: calc(100% + 14px);
@@ -339,3 +339,25 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .quick-action .timer-toggle { min-width: 0; }
 .quick-panel .quick-action .timer-toggle { border-radius: var(--radius-md); }
 :is(.launcher-surface, .ball-sample)[data-shape=square] .desktop-launcher-tag { border-radius: var(--radius-sm); }
+
+.desktop-launcher .mini-dial { color:var(--ball-ink,var(--ink)) }
+.desktop-launcher .mini-dial .dial-clock { font-size:min(var(--ball-font,14px),calc(var(--ball-size,62px) * .26)); color:var(--ball-ink,var(--ink)) }
+.desktop-launcher .mini-dial .dial-clock[data-wide] { font-size:min(var(--ball-font,12px),calc(var(--ball-size,62px) * .20)) }
+.desktop-launcher[style*="--ball-edge"] .mini-dial circle:last-child { stroke:var(--ball-edge) }
+.desktop-launcher[style*="--ball-bg"] .mini-dial { background:var(--ball-bg) }
+.desktop-launcher[style*="--ball-bg"] .sphere {
+  background:url("../../extension/face.svg") center / cover,var(--ball-bg);
+  filter:none;
+}
+.desktop-launcher .sphere,.desktop-launcher .sphere::after { border-radius:var(--ball-radius,50%) }
+.desktop-launcher .sphere::after { border-color:var(--ball-edge,#ffffffb5) }
+.desktop-launcher .sphere .eyes i { background-color:var(--ball-ink,#284f47) }
+
+:is(.ball-frame,.launcher-surface) > .desktop-launcher { margin-inline:8px }
+.ball-frame { display:grid; width:96px; grid-template-columns:minmax(0,1fr); justify-items:center; align-items:center; gap:4px }
+
+.launcher-surface[data-picking] :is(.desktop-launcher,.desktop-launcher-tag,.quick-panel,.quick-panel *) { cursor:crosshair }
+.launcher-surface[data-picking] :is(.desktop-launcher,.desktop-launcher-tag,.mini-dial,.timer-toggle):hover,
+.launcher-surface[data-picking] .quick-panel:hover:not(:has(.mini-dial:hover,.quick-action:hover)) {
+  outline:2px solid var(--accent); outline-offset:-2px;
+}

@@ -1,4 +1,4 @@
-import { launcherAreas, palettes, shapes, type Look, type LauncherLook } from './themeOptions';
+import { validLauncherStyle, type LauncherArea, launcherAreas, palettes, shapes, type Look, type LauncherLook } from './themeOptions';
 import { compileTheme } from './themeCss';
 import { preferences } from './tourFrame';
 import { SKIN_ID_RE } from './themePack';
@@ -39,10 +39,13 @@ export function validate(parsed: Prefs): Prefs {
       const entry = parsed?.[area];
       if (entry === undefined) continue;
       if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-        Object.keys(entry).some(k => !['palette','shape'].includes(k)) ||
+        Object.keys(entry).some(k => !['palette','shape','custom'].includes(k)) ||
         (entry.palette !== undefined && (typeof entry.palette !== 'string' || !Object.hasOwn(palettes,entry.palette))) ||
         (entry.shape !== undefined && (typeof entry.shape !== 'string' || !Object.hasOwn(shapes,entry.shape)))) throw Error('主题配色或圆角无效');
+      if (entry.custom !== undefined && (!Object.hasOwn(launcherAreas, area) ||
+        !validLauncherStyle(area as LauncherArea, entry.custom))) throw Error('悬浮球或面板样式无效');
       next[area] = {
+        ...(entry.custom && { custom: { ...entry.custom } }),
         palette: entry.palette,
         shape: entry.shape,
       };

@@ -1,3 +1,4 @@
+import { LauncherLookWindow } from './components/LauncherLookWindow';
 import { AppearanceProvider } from './components/Appearance';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -10,6 +11,6 @@ import './styles/views-polish.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppearanceProvider><App /></AppearanceProvider>
+    {window.launcherEditor ? <LauncherLookWindow/> : <AppearanceProvider><App /></AppearanceProvider>}
   </StrictMode>,
 );

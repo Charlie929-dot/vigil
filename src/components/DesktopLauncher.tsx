@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, Pause,
 import { freshTimer, hasProgress, isCountUp, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
 import { ballSize, captionInset } from '../engine/overlayLayout';
-import { LauncherPanel, MiniDial, surfaceLook } from './LauncherPanel';
+import { customStyle, ballStyle, LauncherPanel, MiniDial, surfaceLook } from './LauncherPanel';
 import { useSecondsLeft } from './TimerControls';
 import { Sphere, StreakHalo } from './Orbit';
 import '../styles/launcher.css';
@@ -90,6 +90,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
   const seconds = useSecondsLeft(timer);
   const mode = TIMER_MODE_META[timer.mode];
   const active = hasProgress(timer);
+  const picking = !!state?.picking && !state.modal && (!panel || panelMode === 'panel');
   const updateLabel = state?.update === 'ready' ? '待安装' : state?.update === 'available' ? '有更新' : '';
   const expired = !!timer.deadlineAt && !seconds;
   const autoPauseLabel = timer.autoPaused === 'device' ? '锁屏暂停' : timer.autoPaused === 'offTarget' ? '等待回到允许范围' : '';
@@ -137,7 +138,18 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
       run: () => send(state.modal ? 'open' : 'rules'),
     },
   ] : [];
-  return <div className="launcher-surface" style={{ top: captionInset, zoom: panel ? undefined : zoom }} data-tone={state?.tone} {...surfaceLook(state, panel ? 'panel' : 'ball')} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
+  return <div className="launcher-surface" data-picking={picking || undefined}
+    onClickCapture={e => {
+      if (!picking || e.ctrlKey || !(e.target instanceof Element)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!panel) {
+        if (!e.detail || e.target.closest('.desktop-launcher-tag')) send('pick:ball');
+        return;
+      }
+      send(e.target.closest('.quick-action') ? 'pick:panelButton' : e.target.closest('.mini-dial') ? 'pick:panelDial' : 'pick:panel');
+    }}
+     style={{ top: captionInset, zoom: panel ? undefined : zoom }} data-tone={state?.tone} {...surfaceLook(state, panel ? 'panel' : 'ball')} data-theme={state?.night ? 'night' : 'day'} data-pulse={pulse ?? undefined}
     onPointerEnter={() => {
       send('enter');
       hovering.current = true;
@@ -200,7 +212,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         <LauncherPanel state={state} seconds={seconds} send={send}/>
       )
     ) : <>
-      <button className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label={(updateLabel ? updateLabel + '，' : '') + '返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环'}
+      <button style={ballStyle(state?.ball)} className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label={(updateLabel ? updateLabel + '，' : '') + '返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环'}
         onPointerDown={e => {
           clearHover();
           clearHold();
@@ -238,16 +250,16 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
           if (press.current?.id !== e.pointerId) return;
           const click = !press.current.moved && !press.current.held;
           endDrag();
-          if (click) send('open');
+          if (click) send(picking && !e.ctrlKey ? 'pick:ball' : 'open');
         }}
         onClick={e => { if (!e.detail) send('open'); }} data-tool="command">
         {active ? <MiniDial timer={timer} seconds={seconds} compact/> : <Sphere mood={state?.mood}/>}
         <StreakHalo goalUnread={state?.goalUnread} rounds={state?.rounds}/>
         {updateLabel && <span className="launcher-update" aria-hidden="true"><ArrowUpRight size={13} strokeWidth={3}/></span>}
       </button>
-      <button className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
+      <button style={customStyle(state?.ball)} className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
         onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }} data-tool="command">
-        <span>{caption}</span>
+        <span>{picking ? '点选' : caption}</span>
         {state && <ChevronDown size={11}/>}
       </button>
     </>}

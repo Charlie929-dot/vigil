@@ -7,7 +7,7 @@ import { devSim } from '../engine/devDesktopSim';
 import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockApp } from '../engine/simulatedFocus';
 import { AttachmentPreviewContext } from './GoalAttachments';
 import { createAttachmentPreview } from './attachmentPreview';
-import { launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
+import { pickedLauncherArea, launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
 import { DesktopLauncher } from './DesktopLauncher';
 import { LauncherThoughts } from './LauncherThoughts';
@@ -204,6 +204,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     clampBall(window.innerWidth - BALL_W - 16, Math.round((window.innerHeight - BALL_H) / 2)),
   );
   const [launcherState, setLauncherState] = useState<LauncherState | null>(devDesktopBridge?.latestState ?? null);
+  const editingLook = useRef(false);
   const [panelExpanded, setPanelExpanded] = useState(false);
   const [panelMode, setPanelMode] = useState<'panel' | 'radial'>('panel');
 
@@ -344,8 +345,21 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     window.addEventListener('pointermove', trackPointer, { passive: true });
     window.addEventListener('pointerdown', trackPointer, { passive: true });
 
+    const finishEdit = () => { editingLook.current = false; };
+    window.addEventListener('vigil-look-closed', finishEdit);
     window.vigilLauncher = {
       send(action: string) {
+        if (editingLook.current) return;
+        const snap = launcherSnapshotRef.current;
+        const picked = pickedLauncherArea(action, action === 'pick:ball');
+        if (picked && snap.state?.picking && !snap.state.modal &&
+            (picked === 'ball' || (snap.expanded && snap.mode === 'panel'))) {
+          editingLook.current = true;
+          if (closePanelTimerRef.current !== null) window.clearTimeout(closePanelTimerRef.current);
+          if (picked === 'ball') setPanelExpanded(false);
+          devDesktopBridge?.emitNavigate({ pickedLauncherArea: picked });
+          return;
+        }
         if (action === 'enter') {
           if (closePanelTimerRef.current !== null) {
             window.clearTimeout(closePanelTimerRef.current);
@@ -458,6 +472,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
       window.removeEventListener('pointerdown', trackPointer);
       if (foldTimerRef.current !== null) window.clearTimeout(foldTimerRef.current);
       if (closePanelTimerRef.current !== null) window.clearTimeout(closePanelTimerRef.current);
+      window.removeEventListener('vigil-look-closed', finishEdit);
       delete window.vigilLauncher;
       delete window.quitPrompt;
     };

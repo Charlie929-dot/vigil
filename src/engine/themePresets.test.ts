@@ -28,6 +28,20 @@ describe('theme presets', () => {
     expect(() => validate({ panel: { palette: 'invalid' as never } })).toThrow();
   });
 
+  it('round trips launcher styling and rejects unknown or out-of-range properties', () => {
+    const custom = { diameter: '48px', align: 'right', color: '#ab1234', 'background-color': '#fedCBA', 'border-radius': '0px', 'font-size': '16px' };
+    const prefs = validate({ ball: { custom } });
+    expect(parsePresets(JSON.stringify([{ ...preset, prefs }]))[0].prefs.ball?.custom).toEqual(custom);
+    for (const invalid of [{ color: 'url(x)' }, { color: '#abcdef;' }, { opacity: 0 }, { diameter: '47px' }, { diameter: '67px' }, { align: 'middle' },
+      { 'font-size': '17px' }, { 'border-radius': '-1px' }, { 'border-radius': '32px' }, [], null]) {
+      expect(() => validate({ ball: { custom: invalid as never } })).toThrow();
+    }
+    expect(() => validate({ panelButton: { custom: { diameter: '62px' } } })).toThrow();
+    expect(() => validate({ panel: { custom: { align: 'left' } } })).toThrow();
+    expect(() => validate({ all: { custom } })).toThrow();
+    expect(() => validate({ panelDial: { custom } })).toThrow();
+  });
+
   it('restores a reordered background by key, without copying media into the preset', () => {
     const photo = photoPrefix + 'AAAA';
     const choice = restoreChoice({ id: 'custom', index: 1, items: [

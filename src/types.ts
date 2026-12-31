@@ -926,6 +926,7 @@ export interface AppChangeToastPayload {
 }
 
 export interface DesktopNavigation {
+  saveLauncherLook?: import('./engine/themeOptions').LauncherEdit & { id: number };
   tab?: NavTab;
   targetApp?: string;
   recordKey?: string;
@@ -944,6 +945,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   setFocusExpectation?: (input: FocusExpectationRequest | null) => Promise<FocusPresenceSnapshot>;
   getFocusState?: () => Promise<FocusPresenceSnapshot>;
   onFocusEvent?: (cb: (event: FocusPresenceEvent) => void) => () => void;
+  confirmLauncherLook?: (id: number, ok: boolean) => Promise<void>;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;

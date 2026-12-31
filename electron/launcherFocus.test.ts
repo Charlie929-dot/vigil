@@ -11,7 +11,7 @@ vi.mock('electron', () => ({
     getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 720 } }),
     on: vi.fn(), off: vi.fn(),
   },
-  ipcMain: { on: vi.fn(), off: vi.fn() },
+  ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn(), off: vi.fn() },
 }));
 vi.mock('./overlayWindow', () => ({
   createOverlay: () => Object.assign(new EventEmitter(), {

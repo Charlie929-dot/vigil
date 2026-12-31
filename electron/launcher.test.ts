@@ -18,7 +18,7 @@ it('only reverses an automatic fold when focus returns during the animation', ()
   expect(finishFold('minimize', true)).toBe('hide');
   expect(finishFold('close', true)).toBe('hide');
 });
-import { launcherSummary } from '../src/engine/launcher';
+import { launcherSummary, pickedLauncherArea } from '../src/engine/launcher';
 import { contentBounds, windowBounds } from '../src/engine/overlayLayout';
 import { changeTimer, clockLabel, freshTimer, secondsLeft } from '../src/engine/focusTimer';
 
@@ -49,6 +49,18 @@ describe('minimized launcher', () => {
     expect(launcherSummary(extra)).toEqual(state);
     expect(launcherSummary({ ...extra, palette: 'plum', shape: 'round' }))
       .toEqual({ ...state, palette: 'plum', shape: 'round' });
+    expect(pickedLauncherArea('pick:ball', true)).toBe('ball');
+    expect(pickedLauncherArea('pick:panelDial', false)).toBe('panelDial');
+    expect(pickedLauncherArea('pick:ball', false)).toBeUndefined();
+    expect(pickedLauncherArea('pick:panelButton', true)).toBeUndefined();
+    expect(pickedLauncherArea('pick:unknown', false)).toBeUndefined();
+    expect(launcherSummary({ ...extra, modal: false, picking: true })?.picking).toBe(true);
+    expect(launcherSummary({ ...extra, modal: true, picking: true })?.picking).toBeUndefined();
+    const custom = { diameter: '66px', align: 'left', color: '#aabbcc', 'border-color': '#123456', 'font-size': '14px' };
+    expect(launcherSummary({ ...extra, ball: { custom } })).toEqual({ ...state, ball: { custom } });
+    for (const invalid of [{ ...custom, css: 'private' }, { diameter: '67px' }, { align: 'top' }, { color: 'url(x)' }, { 'font-size': '99px' }]) {
+      expect(launcherSummary({ ...extra, ball: { palette: 'jade', custom: invalid } })?.ball).toEqual({ palette: 'jade' });
+    }
     const panel = { palette: 'slate' as const, css: 'private' };
     expect(launcherSummary({ ...extra, panel, panelDial: { palette: 'jade' }, panelButton: { shape: 'round' },
       ball: { palette: 'invalid' as never } })).toEqual({ ...state, panel: { palette: 'slate' },

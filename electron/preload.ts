@@ -87,6 +87,7 @@ const api = {
     ipcRenderer.invoke('vigil:set-focus-expectation', input),
   getFocusState: (): Promise<FocusPresenceSnapshot> => ipcRenderer.invoke('vigil:get-focus-state'),
   onFocusEvent: (cb: (event: FocusPresenceEvent) => void) => subscribe('vigil:focus-event', cb),
+  confirmLauncherLook: (id: number, ok: boolean) => ipcRenderer.invoke('vigil:confirm-launcher-look', id, ok),
   onOrbControl: (listener: (action: string) => void) => subscribe('vigil:orb-control', listener),
   onOrbTransition: (
     listener: (transition: { phase: 'fold' | 'emerge'; dx: number; dy: number; originX: number; originY: number }) => void,

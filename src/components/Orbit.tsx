@@ -1,3 +1,5 @@
+import { Sphere } from './Sphere';
+export { Sphere } from './Sphere';
 import { useLook } from './Appearance';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Minus, MousePointer2, X, type LucideIcon } from 'lucide-react';
@@ -9,12 +11,6 @@ import '../styles/orbit.css';
 import '../styles/projection.css';
 
 type Action = [string, string, LucideIcon, () => void];
-
-export function Sphere({ mood }: { mood?: LauncherMood }) {
-  return <span className="sphere" data-mood={mood && mood !== 'calm' ? mood : undefined} aria-hidden="true">
-    <span className="eyes"><i/><i/></span>
-  </span>;
-}
 
 export function StreakHalo({ rounds, goalUnread }: { rounds?: number; goalUnread?: boolean }) {
   const count = Math.min(8, Math.max(0, rounds ?? 0));

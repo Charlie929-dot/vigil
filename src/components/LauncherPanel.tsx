@@ -1,9 +1,30 @@
 import { Activity, ArrowUpRight, Clock, Compass, Inbox, MessageSquare, X } from 'lucide-react';
 import { clockLabel, deadlineLabel, hasProgress, isCountUp, timerTotalSeconds, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
-import type { LauncherLook, Look } from '../engine/themeOptions';
+import type { CSSProperties } from 'react';
+import { ballDiameter, type LauncherLook, type Look } from '../engine/themeOptions';
 import { TimerModes, TimerToggle } from './TimerControls';
 import '../styles/launcher.css';
+
+export function customStyle(look?: Look): CSSProperties | undefined {
+  const custom = look?.custom;
+  if (!custom) return;
+  return {
+    color: custom.color, background: custom['background-color'],
+    borderColor: custom['border-color'], borderRadius: custom['border-radius'],
+    fontSize: custom['font-size'],
+    ...(custom['border-color'] && { borderStyle: 'solid', borderWidth: 1 }),
+  };
+}
+
+export function ballStyle(look?: Look): CSSProperties | undefined {
+  const style = customStyle(look);
+  const diameter = look?.custom?.diameter ?? ballDiameter.default + 'px';
+  return { ...style, width: diameter, height: diameter, justifySelf: look?.custom?.align ?? 'center',
+    '--ball-size': diameter, '--ball-bg': style?.background, '--ball-ink': style?.color,
+    '--ball-edge': style?.borderColor, '--ball-radius': style?.borderRadius,
+    '--ball-font': style?.fontSize } as CSSProperties;
+}
 
 export function surfaceLook(state: LauncherLook | null, area: 'ball' | 'panel') {
   return {
@@ -20,7 +41,7 @@ export function MiniDial({ timer, seconds, compact = false, look }: {
   const remaining = countUp ? 1 : Math.min(1, seconds / Math.max(1, timerTotalSeconds(timer)));
   const autoPaused = timer.autoPaused;
   const pausedLabel = autoPaused === 'device' ? '锁屏暂停' : autoPaused === 'offTarget' ? '等待回到允许范围' : '';
-  return <span className="mini-dial" data-palette={look?.palette} data-shape={look?.shape}>
+  return <span className="mini-dial" style={customStyle(look)} data-palette={look?.palette} data-shape={look?.shape}>
     <svg viewBox="0 0 100 100" aria-hidden="true">
       <circle cx="50" cy="50" r="48" pathLength="60" strokeDasharray=".15 .85" strokeOpacity=".18" strokeWidth="2"/>
       <circle cx="50" cy="50" r="47" pathLength="12" strokeDasharray=".06 .94" strokeOpacity=".45" strokeWidth="4"/>
@@ -29,7 +50,7 @@ export function MiniDial({ timer, seconds, compact = false, look }: {
         stroke={timer.mode === 'focus' ? 'var(--accent)' : 'var(--brass)'} strokeWidth="3" strokeLinecap="round"/>
     </svg>
     {!compact && <span className="dial-phase">{autoPaused ? '暂停' : countUp ? 'FLOW' : timer.deadlineAt ? 'UNTIL ' + deadlineLabel(timer.deadlineAt) : mode.phase}</span>}
-    <strong className="dial-clock" data-wide={seconds >= 6000 || undefined} role="timer">{clockLabel(seconds)}</strong>
+    <strong className="dial-clock" style={{ fontSize: look?.custom?.['font-size'], color: look?.custom?.color }} data-wide={seconds >= 6000 || undefined} role="timer">{clockLabel(seconds)}</strong>
     {!compact && <small>{autoPaused ? pausedLabel : !countUp && seconds === 0 ? '已到时' : timer.endsAt ? mode.short + '中' : hasProgress(timer) ? '已暂停' : mode.label}</small>}
   </span>;
 }
@@ -42,9 +63,9 @@ export function LauncherPanel({ state, seconds, send }: {
   const expired = !!timer.deadlineAt && !seconds;
   const updateLabel = state.update === 'ready' ? '待安装' : state.update === 'available' ? '有更新' : '';
   return (
-    <section className="quick-panel" aria-label="快捷操作">
+    <section className="quick-panel" style={customStyle(state.panel)} aria-label="快捷操作">
       <header>
-        <span className="quick-status">{state.status}</span>
+        <span className="quick-status" style={{ fontSize: state.panel?.custom?.['font-size'], color: state.panel?.custom?.color }}>{state.status}</span>
         {updateLabel && !state.modal
           ? <button className="quick-update" onClick={() => send('updates')} data-tool="command">{updateLabel}<ArrowUpRight size={13}/></button>
           : state.remaining !== null && <small>额外 {state.remaining} 分钟</small>}
@@ -79,8 +100,8 @@ export function LauncherPanel({ state, seconds, send }: {
           </span> : <span>今日专注 <b>{state.focus} 分钟</b></span>}
           <span>待办 <b>{state.tasks} 项</b></span>
           <div className="quick-action" data-palette={state.panelButton?.palette} data-shape={state.panelButton?.shape}>
-            {expired ? <button className="btn timer-toggle" onClick={() => send(state.modal ? 'open' : 'today')} data-tool="command">重选时刻</button>
-              : <TimerToggle timer={timer} act={send}/>}
+            {expired ? <button style={customStyle(state.panelButton)} className="btn timer-toggle" onClick={() => send(state.modal ? 'open' : 'today')} data-tool="command">重选时刻</button>
+              : <TimerToggle style={customStyle(state.panelButton)} timer={timer} act={send}/>}
           </div>
         </div>
       </div>

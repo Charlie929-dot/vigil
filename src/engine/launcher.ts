@@ -1,4 +1,4 @@
-import { launcherAreas, palettes, shapes, type LauncherArea, type LauncherLook, type Look } from './themeOptions';
+import { validLauncherStyle, launcherAreas, palettes, shapes, type LauncherArea, type LauncherLook, type Look } from './themeOptions';
 import type { Timer } from './focusTimer';
 import { sanitizeLauncherThoughts, type LauncherThought } from './thoughts';
 
@@ -11,7 +11,15 @@ export const launcherTabs = ['today', 'guardian', 'rules', 'review'] as const;
 export const launcherControls = ['start', 'pause', 'reset', 'focus', 'short', 'long', 'finish', 'pomodoro', 'flow', 'deadline', 'earlier', 'later'] as const;
 export type LauncherControl = typeof launcherControls[number];
 export type LauncherTab = typeof launcherTabs[number];
+export function pickedLauncherArea(action: string, fromBall: boolean): LauncherArea | undefined {
+  if (fromBall) return action === 'pick:ball' ? 'ball' : undefined;
+  if (action === 'pick:panel') return 'panel';
+  if (action === 'pick:panelDial') return 'panelDial';
+  if (action === 'pick:panelButton') return 'panelButton';
+}
+
 export type LauncherState = LauncherLook & {
+  picking?: boolean;
   status: typeof statuses[number];
   tone: typeof tones[number];
   timer: Timer;
@@ -53,12 +61,14 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
       ...(typeof timer.totalSeconds === 'number' ? { totalSeconds: count(timer.totalSeconds) } : {}),
     },
   };
+  if (input.picking === true && !summary.modal) summary.picking = true;
   Object.assign(summary, sanitizeLook(input));
   for (const area of Object.keys(launcherAreas) as LauncherArea[]) {
     const value = input[area];
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const look = sanitizeLook(value);
-    if (look.palette || look.shape) summary[area] = look;
+    if (validLauncherStyle(area, value.custom)) look.custom = { ...value.custom };
+    if (look.palette || look.shape || look.custom) summary[area] = look;
   }
   if (timer.pausedAtStart === true && timer.mode === 'focus' && !timer.kind && !timer.endsAt) {
     summary.timer.pausedAtStart = true;
