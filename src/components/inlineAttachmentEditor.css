@@ -1,0 +1,316 @@
+.iae-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.gt-board .task-add-row > .iae-shell {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.iae-shell:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+  background: var(--surface-elevated, var(--surface));
+}
+
+.iae-shell.is-dragging {
+  border-color: var(--accent);
+}
+
+.iae-shell.is-disabled {
+  opacity: 0.72;
+}
+
+.iae-drop-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: inherit;
+  border: 1.5px dashed var(--accent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent-soft));
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.iae-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+
+.iae-thumb-card {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--surface) 75%, var(--accent-soft));
+  flex: none;
+}
+
+.iae-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.iae-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.iae-thumb-card .iae-strip-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 28, 0.72);
+  color: #fff;
+  opacity: 0.88;
+}
+
+.iae-thumb-card .iae-strip-remove:hover {
+  opacity: 1;
+  background: rgba(15, 23, 28, 0.92);
+}
+
+.iae-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 196px;
+  height: 26px;
+  padding: 0 5px 0 7px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--surface) 82%, var(--accent-soft));
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1;
+  min-width: 0;
+}
+
+.iae-file-pill.is-existing {
+  background: color-mix(in srgb, var(--surface) 94%, var(--border));
+  color: var(--ink-secondary, var(--ink));
+}
+
+.iae-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+
+.iae-file-pill.is-existing .iae-file-icon {
+  color: var(--ink-tertiary, var(--ink-secondary));
+}
+
+.iae-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.iae-strip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-tertiary, var(--ink-secondary));
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.iae-strip-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger, #b95839) 14%, transparent);
+  color: var(--danger, #b95839);
+}
+
+.iae-body {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iae-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.iae-content {
+  min-height: 36px;
+  max-height: min(138px, 20vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 8px 4px 8px 10px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink);
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.iae-shell.is-note .iae-content {
+  min-height: 58px;
+  max-height: min(180px, 28vh);
+}
+
+.iae-content p {
+  margin: 0;
+}
+
+.iae-placeholder {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 8px;
+  color: var(--ink-tertiary);
+  font-size: 13.5px;
+  line-height: 20px;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.iae-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 4px 5px 4px 0;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-tertiary, var(--ink-secondary));
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.iae-attach-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.iae-attach-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.iae-file-input {
+  display: none;
+}
+
+.iae-chip-host {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.iae-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 158px;
+  height: 20px;
+  padding: 0 4px 0 5px;
+  margin: 0 2px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--surface));
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1;
+  user-select: none;
+  vertical-align: middle;
+}
+
+.iae-inline-chip-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: cover;
+  flex: none;
+}
+
+.iae-inline-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  flex: none;
+}
+
+.iae-inline-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.iae-inline-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-tertiary, var(--ink-secondary));
+  cursor: pointer;
+  flex: none;
+}
+
+.iae-inline-chip-remove:hover {
+  background: color-mix(in srgb, var(--danger, #b95839) 16%, transparent);
+  color: var(--danger, #b95839);
+}
+
+.iae-multi-hint {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+  margin: 2px 2px 0;
+}
