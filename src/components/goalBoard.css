@@ -2412,11 +2412,8 @@
 }
 
 .gt-board .gt-popup.gt-menu:has(.gt-copy-popover) {
-  width: min(272px, calc(100vw - 16px));
+  width: min(292px, calc(100vw - 16px));
   padding: 10px;
-}
-.gt-board .gt-popup.gt-menu:has(.gt-copy-tree-list) {
-  width: min(304px, calc(100vw - 16px));
 }
 .gt-copy-popover {
   display: flex;
