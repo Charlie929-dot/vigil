@@ -136,7 +136,7 @@ export function GoalPopover({
       else place();
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.isComposing || !el.matches(':popover-open')) return;
+      if (e.isComposing || !el.matches(':popover-open') || el.querySelector('dialog:modal')) return;
       if (e.key === 'Escape') {
         if (isBusy()) return;
         e.preventDefault();
@@ -215,7 +215,7 @@ export function GoalPopover({
             onMouseDown={e => e.preventDefault()}
             onClick={() => {
               setExpanded(value => !value);
-              ref.current?.querySelector('textarea')?.focus({ preventScroll: true });
+              ref.current?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus({ preventScroll: true });
             }} data-tool="command">
             {expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
           </button>}

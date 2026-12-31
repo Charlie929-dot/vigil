@@ -10,7 +10,7 @@ import {
 } from './GoalAttachments';
 import { GoalLines, useGoalLines } from './GoalLines';
 import {
-  InlineAttachmentEditor,
+  InlineAttachmentEditor, cachedFiles, composerKey,
   normalizeExtractedPlainText,
   resolveGoalTitleFromDraft,
   type InlineAttachmentEditorHandle,
@@ -52,7 +52,8 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
   const { today, tomorrow } = goals.calendar;
   const { read, subscribe, update } = goals.composer;
   const { name, timed, date, from, until, busy, warning, split } = useSyncExternalStore(subscribe, read, read);
-  const [stagedAttachments, setStagedAttachments] = useState<StagedAttachmentItem[]>([]);
+  const draftKey = composerKey(goals.composer, 'new');
+  const [stagedAttachments, setStagedAttachments] = useState<StagedAttachmentItem[]>(() => cachedFiles(draftKey, name));
   const lines = useGoalLines(name, split, value => update({ split: value }));
   const setWarning = (nextWarning: string) => update({ warning: nextWarning });
   const mounted = useRef(false);
@@ -278,6 +279,8 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
     }}>
       <InlineAttachmentEditor
         ref={editorRef}
+        scope={goals.composer}
+        draftKey={draftKey}
         variant="composer"
         submitMode="enter"
         maxLength={64000}

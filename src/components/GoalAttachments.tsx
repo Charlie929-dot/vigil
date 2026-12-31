@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useRef, type MouseEvent } from 'react';
+import { AttachmentFilePreview } from './AttachmentFilePreview';
 import { inTour } from '../engine/tourFrame';
 import {
   ArrowLeft,
@@ -132,6 +133,7 @@ export async function uploadGoalAttachmentFiles(params: {
   defaultSource?: 'drop' | 'paste' | 'pick';
   simulated?: boolean;
   isCancelled?: () => boolean;
+  onUploaded?: (item: Attachment, index: number) => void;
   onProgress?: (index: number, total: number, label: string) => void;
   notify?: boolean;
 }): Promise<UploadGoalAttachmentResult> {
@@ -140,7 +142,6 @@ export async function uploadGoalAttachmentFiles(params: {
     goalId,
     files,
     defaultSource = 'drop',
-    simulated = false,
     isCancelled,
     onProgress,
     notify = true,
@@ -160,6 +161,10 @@ export async function uploadGoalAttachmentFiles(params: {
 
   for (let i = 0; i < files.length; i++) {
     if (isCancelled?.()) break;
+    const recordUpload = (item: Attachment) => {
+      uploaded.push(item);
+      params.onUploaded?.(item, i);
+    };
     const raw = files[i];
     const isNativeClipboard = !(raw instanceof File) && 'nativeClipboard' in raw && raw.nativeClipboard === true;
     const file = raw instanceof File ? raw : 'file' in raw ? raw.file : undefined;
@@ -169,45 +174,25 @@ export async function uploadGoalAttachmentFiles(params: {
     onProgress?.(i, files.length, label);
 
     try {
-      if (isNativeClipboard) {
-        if (simulated) throw new Error('当前预览模式无法直接读取系统剪贴板截图');
-        const res = await api.goalAttachments({ goalId, action: 'screenshot', name: raw.name || undefined });
-        if (isCancelled?.()) break;
-        if (res.item) uploaded.push(res.item);
-        else throw new Error('剪贴板中没有可用的图片');
-        continue;
-      }
-
+      if (isNativeClipboard) throw new Error('未能保留截图，请重新粘贴或选择文件');
       if (!file) continue;
 
       if (source === 'paste' && isImageFile(file)) {
-        let data: string | undefined;
-        try {
-          data = await imageToPngBase64(file);
-        } catch (imgErr) {
-          if (simulated) throw imgErr;
-          const fallback = await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined });
-          if (isCancelled?.()) break;
-          if (fallback.item) {
-            uploaded.push(fallback.item);
-            continue;
-          }
-          throw imgErr;
-        }
+        const data = await imageToPngBase64(file);
         if (isCancelled?.()) break;
         const res = await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined, data });
-        if (res.item) uploaded.push(res.item);
+        if (res.item) recordUpload(res.item);
       } else {
         if (file.size > MAX_BYTES) throw new Error('单个文件不能超过 16 MiB');
         if (api.dropGoalAttachment) {
           const res = await api.dropGoalAttachment(goalId, file);
           if (isCancelled?.()) break;
-          if (res.item) uploaded.push(res.item);
+          if (res.item) recordUpload(res.item);
         } else {
           const data = await readAsBase64(file);
           if (isCancelled?.()) break;
           const res = await api.goalAttachments({ goalId, action: 'upload', name: file.name || '未命名文件', data });
-          if (res.item) uploaded.push(res.item);
+          if (res.item) recordUpload(res.item);
         }
       }
     } catch (err) {
@@ -282,6 +267,7 @@ export function AttachmentButton({
 export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: string[] }) {
   const api = useLibrary();
   const simulated = useContext(AttachmentPreviewContext);
+  const [preview, setPreview] = useState<Attachment>();
   const [page, setPage] = useState(0);
   const [hasNext, setHasNext] = useState(false);
   const [items, setItems] = useState<Attachment[]>([]);
@@ -532,6 +518,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
         if (files.length) void importFiles(files, 'drop');
       }}
     >
+      {preview && <AttachmentFilePreview item={preview} goalId={goalId} close={() => setPreview(undefined)} />}
       {dragging && <div className="gt-lib-drop-mask">松开添加到此目标</div>}
 
       {history ? (
@@ -646,15 +633,17 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                   <button
                     className="gt-lib-open"
                     disabled={busy || i.removed}
-                    title={i.removed ? i.name : `${i.name}${i.original && i.kind === 'file' ? '（点击打开原件）' : ''}`}
+                    title={i.removed || i.kind === 'folder' || i.kind === 'url' ? i.name : '预览 ' + i.name}
                     onClick={() => {
                       if (i.kind === 'folder') {
                         setPage(0);
                         setPath([...path, i]);
                         setQuery('');
                         setShowRemoved(false);
-                      } else {
+                      } else if (i.kind === 'url') {
                         void run('open', i);
+                      } else {
+                        setPreview(i);
                       }
                     }} data-tool="command"
                   >
@@ -669,6 +658,11 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                       </button>
                     ) : (
                       <>
+                        {(i.kind === 'file' || i.kind === 'screenshot') && (
+                          <button className="gt-lib-chip" disabled={busy} onClick={() => run('open', i)} data-tool="command">
+                            打开
+                          </button>
+                        )}
                         {i.working && (
                           <button className="gt-lib-chip is-save" disabled={busy} onClick={() => run('save', i)} data-tool="command">
                             <Save size={12} />回存副本

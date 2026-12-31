@@ -166,7 +166,10 @@ function cleanNoteAttachments(raw?: GoalNoteAttachment[]): GoalNoteAttachment[] 
     if (!validNoteAttachmentKinds.has(item.kind)) continue;
     if (seen.has(item.id)) continue;
     seen.add(item.id);
-    list.push({ id: item.id, name: item.name, kind: item.kind });
+    const offsets = Array.isArray(item.offsets)
+      ? item.offsets.slice(0, 1024).filter(n => Number.isSafeInteger(n) && n >= 0)
+      : [];
+    list.push({ id: item.id, name: item.name, kind: item.kind, ...(offsets.length ? { offsets } : {}) });
   }
   return list.length ? list : undefined;
 }
@@ -174,7 +177,8 @@ function cleanNoteAttachments(raw?: GoalNoteAttachment[]): GoalNoteAttachment[] 
 function sameNoteAttachments(a?: GoalNoteAttachment[], b?: GoalNoteAttachment[]) {
   if (!a?.length && !b?.length) return true;
   if (!a || !b || a.length !== b.length) return false;
-  return a.every((item, i) => item.id === b[i].id && item.name === b[i].name && item.kind === b[i].kind);
+  return a.every((item, i) => item.id === b[i].id && item.name === b[i].name && item.kind === b[i].kind &&
+    item.offsets?.join() === b[i].offsets?.join());
 }
 
 export function changeTree(s: GoalState, a: TreeAction, now: number) {

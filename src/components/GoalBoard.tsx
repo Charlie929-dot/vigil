@@ -1,3 +1,5 @@
+import { ComposerContextActions, ComposerContextReferenceChip } from './composer/contextChipParts';
+import { AttachmentFilePreview } from './AttachmentFilePreview';
 import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { useLook } from './Appearance';
 import { GoalComposer } from './GoalComposer';
@@ -10,7 +12,7 @@ import {
   type UploadGoalAttachmentInput,
 } from './GoalAttachments';
 import {
-  InlineAttachmentEditor,
+  InlineAttachmentEditor, cachedFiles, composerKey, inlineParts,
   normalizeExtractedPlainText,
   type InlineAttachmentEditorHandle,
   type StagedAttachmentItem,
@@ -48,9 +50,6 @@ import {
   StickyNote,
   NotebookPen,
   FileText,
-  Folder,
-  Image as ImageIcon,
-  Link2,
   Pencil,
   ListChecks,
   ListTree,
@@ -788,6 +787,8 @@ export function GoalBoard({
   const [noteDraftText, setNoteDraftText] = useState('');
   const [noteStaged, setNoteStaged] = useState<StagedAttachmentItem[]>([]);
   const [noteError, setNoteError] = useState('');
+  const [previewNote, setPreviewNote] = useState<GoalNoteAttachment>();
+  const editEditorRef = useRef<InlineAttachmentEditorHandle>(null);
   const noteEditorRef = useRef<InlineAttachmentEditorHandle>(null);
   const [editingNote, setEditingNote] = useState<{
     id: string;
@@ -797,13 +798,22 @@ export function GoalBoard({
     stagedAttachments: StagedAttachmentItem[];
     error?: string;
   } | null>(null);
+  const [noteOwner, setNoteOwner] = useState<string>();
   const notePopupId = popup?.mode === 'note' ? popup.id : undefined;
+  const activeNote = useRef(notePopupId);
+  useLayoutEffect(() => {
+    activeNote.current = notePopupId;
+    return () => { activeNote.current = undefined; };
+  }, [notePopupId]);
   useEffect(() => {
     setEditingNote(null);
-    setNoteStaged([]);
+    setPreviewNote(undefined);
+    const text = notePopupId ? (notes.get(notePopupId) ?? '') : '';
+    setNoteOwner(notePopupId);
+    setNoteStaged(notePopupId ? cachedFiles(composerKey(goals.composer, 'note/' + notePopupId), text) : []);
     setNoteError('');
-    setNoteDraftText(notePopupId ? (notes.get(notePopupId) ?? '') : '');
-  }, [notePopupId, notes]);
+    setNoteDraftText(text);
+  }, [notePopupId, notes, goals.composer]);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
   const [now, setNow] = useState(() => Date.now());
@@ -2255,27 +2265,10 @@ export function GoalBoard({
                       : { file: item.file!, source: item.source, name: item.name },
                   );
 
-                const openNoteAttachment = async (att: GoalNoteAttachment) => {
-                  if (!library?.goalAttachments) {
-                    onNotify?.('crimson', '无法打开附件', '请在桌面端打开目标附件');
-                    return;
-                  }
-                  try {
-                    await library.goalAttachments({ goalId: popup.root, action: 'open', attachmentId: att.id });
-                    if (simulatedAttachments) {
-                      onNotify?.('slate', '当前会话中的资料', att.name);
-                    }
-                  } catch (err) {
-                    const msg =
-                      (err instanceof Error ? err.message : String(err)).replace(/^Error:\s*/i, '').trim() ||
-                      '打开附件失败';
-                    onNotify?.('crimson', '无法打开附件', msg);
-                  }
-                };
-
                 const submitNewNote = async () => {
                   const text = normalizeExtractedPlainText(noteDraftText).trim();
                   if ((!text && noteStaged.length === 0) || noteBusy) return;
+                  const positions = noteEditorRef.current!.positions();
                   setNoteBusy(true);
                   setNoteError('');
                   try {
@@ -2291,12 +2284,13 @@ export function GoalBoard({
                         api: library,
                         goalId: popup.root,
                         files: buildUploadInputs(noteStaged),
+                        onUploaded: (item, index) => positions.set(item.id, positions.get(noteStaged[index].id) ?? []),
                         simulated: simulatedAttachments,
                         notify: true,
                       });
                       if (result.uploaded.length === 0 && result.failed.length > 0) {
                         const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
-                        setNoteError(`附件上传失败，备注未保存：${detail}`);
+                        if (activeNote.current === target.id) setNoteError(`附件上传失败，备注未保存：${detail}`);
                         onNotify?.('crimson', '附件上传失败，备注未保存', detail);
                         return;
                       }
@@ -2304,6 +2298,7 @@ export function GoalBoard({
                         id: item.id,
                         name: item.name,
                         kind: item.kind,
+                        offsets: positions.get(item.id),
                       }));
                       if (result.failed.length > 0) {
                         const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
@@ -2319,6 +2314,7 @@ export function GoalBoard({
                     });
                     if (ok) {
                       notes.delete(target.id);
+                      if (activeNote.current !== target.id) return;
                       setNoteDraftText('');
                       setNoteStaged([]);
                       setNoteError('');
@@ -2332,7 +2328,8 @@ export function GoalBoard({
                 const submitEditNote = async (entry: (typeof entries)[number]) => {
                   if (!editingNote || noteBusy) return;
                   const nextText = normalizeExtractedPlainText(editingNote.text).trim();
-                  const keptExisting = editingNote.existingAttachments;
+                  const positions = editEditorRef.current!.positions();
+                  const keptExisting = editingNote.existingAttachments.map(item => ({ ...item, offsets: positions.get(item.id) }));
                   const staged = editingNote.stagedAttachments;
                   if (!nextText && keptExisting.length === 0 && staged.length === 0) return;
                   setNoteBusy(true);
@@ -2350,12 +2347,13 @@ export function GoalBoard({
                         api: library,
                         goalId: popup.root,
                         files: buildUploadInputs(staged),
+                        onUploaded: (item, index) => positions.set(item.id, positions.get(staged[index].id) ?? []),
                         simulated: simulatedAttachments,
                         notify: true,
                       });
                       if (result.uploaded.length === 0 && result.failed.length > 0) {
                         const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
-                        setEditingNote((prev) => (prev ? { ...prev, error: `附件上传失败，备注未保存：${detail}` } : prev));
+                        if (activeNote.current === target.id) setEditingNote((prev) => (prev ? { ...prev, error: `附件上传失败，备注未保存：${detail}` } : prev));
                         onNotify?.('crimson', '附件上传失败，备注未保存', detail);
                         return;
                       }
@@ -2363,6 +2361,7 @@ export function GoalBoard({
                         id: item.id,
                         name: item.name,
                         kind: item.kind,
+                        offsets: positions.get(item.id),
                       }));
                       if (result.failed.length > 0) {
                         const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
@@ -2393,7 +2392,7 @@ export function GoalBoard({
                           text: nextText,
                           attachments: finalAttachments,
                         });
-                    if (ok) setEditingNote(null);
+                    if (ok && activeNote.current === target.id) setEditingNote(null);
                   } finally {
                     setNoteBusy(false);
                   }
@@ -2487,13 +2486,16 @@ export function GoalBoard({
                                     disabled={noteBusy}
                                     dataTool="draft"
                                     autoFocus
+                                    ref={editEditorRef}
                                     existingAttachments={editingNote.existingAttachments}
-                                    onRemoveExistingAttachment={(attId) =>
+                                    scope={goals.composer}
+                                    goalId={popup.root}
+                                    onExistingAttachmentsChange={(items) =>
                                       setEditingNote((prev) =>
                                         prev
                                           ? {
                                               ...prev,
-                                              existingAttachments: prev.existingAttachments.filter((a) => a.id !== attId),
+                                              existingAttachments: items,
                                               error: '',
                                             }
                                           : prev,
@@ -2527,37 +2529,18 @@ export function GoalBoard({
                                 </form>
                               ) : (
                                 <>
-                                  {entry.text && (
-                                    <div className="gt-note-text">{entry.text}</div>
-                                  )}
-                                  {!!entry.attachments?.length && (
-                                    <div className="gt-note-attachments" aria-label="备注附件">
-                                      {entry.attachments.map((att) => (
-                                        <button
-                                          key={att.id}
-                                          type="button"
-                                          className="gt-note-att-pill"
-                                          title={`打开附件：${att.name}`}
-                                          disabled={noteBusy}
-                                          onClick={() => void openNoteAttachment(att)}
-                                          data-tool="command"
-                                        >
-                                          <span className="gt-note-att-icon" aria-hidden="true">
-                                            {att.kind === 'folder' ? (
-                                              <Folder size={12} />
-                                            ) : att.kind === 'screenshot' ? (
-                                              <ImageIcon size={12} />
-                                            ) : att.kind === 'url' ? (
-                                              <Link2 size={12} />
-                                            ) : (
-                                              <FileText size={12} />
-                                            )}
-                                          </span>
-                                          <span className="gt-note-att-name">{att.name}</span>
-                                        </button>
+                                  <div className="gt-note-text">
+                                    <ComposerContextActions.Provider value={{
+                                      disabled: noteBusy,
+                                      preview: item => { if ('kind' in item) setPreviewNote(item); },
+                                    }}>
+                                      {inlineParts(entry.text, entry.attachments ?? []).map((att, index) => typeof att === 'string' ? att : (
+                                        <span className="iae-inline-chip gt-note-att-pill" key={index}>
+                                          <ComposerContextReferenceChip item={att} />
+                                        </span>
                                       ))}
-                                    </div>
-                                  )}
+                                    </ComposerContextActions.Provider>
+                                  </div>
                                 </>
                               )}
                             </div>
@@ -2572,8 +2555,12 @@ export function GoalBoard({
                         void submitNewNote();
                       }}
                     >
-                      <InlineAttachmentEditor
+                      {previewNote && <AttachmentFilePreview item={previewNote} goalId={popup.root} close={() => setPreviewNote(undefined)} />}
+                      {noteOwner === target.id && <InlineAttachmentEditor
                         ref={noteEditorRef}
+                        scope={goals.composer}
+                        draftKey={composerKey(goals.composer, 'note/' + target.id)}
+                        autoFocus
                         key={`new-note-${target.id}`}
                         variant="note"
                         submitMode="mod-enter"
@@ -2598,7 +2585,7 @@ export function GoalBoard({
                           void submitNewNote();
                         }}
                         onError={(msg) => setNoteError(msg)}
-                      />
+                      />}
                       {noteError && (
                         <small className="gt-note-error" role="alert">
                           {noteError}
@@ -2612,6 +2599,7 @@ export function GoalBoard({
                             style={{ marginLeft: 0 }}
                             disabled={noteBusy}
                             onClick={() => {
+                              noteEditorRef.current?.clear();
                               notes.delete(target.id);
                               setNoteDraftText('');
                               setNoteStaged([]);

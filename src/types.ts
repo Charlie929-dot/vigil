@@ -153,6 +153,7 @@ export interface PolicyEvaluation {
 }
 
 export interface GoalNoteAttachment {
+  offsets?: number[];
   id: string;
   name: string;
   kind: 'file' | 'folder' | 'url' | 'screenshot';

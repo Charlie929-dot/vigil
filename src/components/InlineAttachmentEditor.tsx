@@ -1,64 +1,34 @@
-import {
-  forwardRef,
-  useCallback,
-  useContext,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type MutableRefObject,
-  type ReactNode,
-} from 'react';
-import {
-  $createLineBreakNode,
-  $createParagraphNode,
-  $createTextNode,
-  $getNodeByKey,
-  $getRoot,
-  $getSelection,
-  $insertNodes,
-  $isElementNode,
-  $isLineBreakNode,
-  $isNodeSelection,
-  $isParagraphNode,
-  $isRangeSelection,
-  $isTextNode,
-  COMMAND_PRIORITY_HIGH,
-  COMMAND_PRIORITY_LOW,
-  DecoratorNode,
-  KEY_BACKSPACE_COMMAND,
-  KEY_DELETE_COMMAND,
-  KEY_ENTER_COMMAND,
-  PASTE_COMMAND,
-  type EditorConfig,
-  type EditorState,
-  type LexicalEditor,
-  type LexicalNode,
-  type NodeKey,
-  type SerializedLexicalNode,
-  type Spread,
-} from 'lexical';
-import { LexicalComposer, type InitialConfigType } from '@lexical/react/LexicalComposer';
-import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
-import { ContentEditable } from '@lexical/react/LexicalContentEditable';
-import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
-import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
-import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
-import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { FileText, Folder, Image as ImageIcon, Link2, Paperclip, X } from 'lucide-react';
+import { clipboardHtmlImageContent, clipboardImageNotReady, imagesToAttachBesidePastedText, shouldHandleComposerAttachmentPaste } from './composer/composerAttachmentFiles';
+import { ComposerChipSelectionExtension, installSteadyIdleCaret } from './composer/composerSelection';
+import { copyContext, pasteContext } from './composer/composerClipboard';
+import { restoreComposerDraftEditorState, saveComposerDraftEditorState } from './composer/draftHistory';
+import { draftHistoryByKey, markComposerDraftMounted, deleteEntry } from './composer/draftHistoryCache';
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { Editor, Extension, Node } from '@tiptap/core';
+import { EditorContent, ReactNodeViewRenderer } from '@tiptap/react';
+import { ComposerContextActions, ComposerContextReferenceNodeView } from './composer/contextChipParts';
+import Document from '@tiptap/extension-document';
+import Paragraph from '@tiptap/extension-paragraph';
+import Text from '@tiptap/extension-text';
+import { EditorState, Plugin, TextSelection } from '@tiptap/pm/state';
+import { history, undo, redo } from '@tiptap/pm/history';
+import { keymap } from '@tiptap/pm/keymap';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { Paperclip } from 'lucide-react';
+import { caretLineDirection, ComposerTextDirectionExtension, moveToComposerBoundary } from './composer/composerTextDirection';
+import { captureComposerAttachmentInsertion, leadingBoundary, type ComposerAttachmentInsertion } from './composer/attachmentInsertion';
+import { groupUndoByChangeKind, COMPOSER_UNDO_GROUP_DELAY, type ComposerChangeKind } from './composer/undoGrouping';
+import { AttachmentFilePreview } from './AttachmentFilePreview';
 import type { Attachment } from '../goalAttachments';
 import {
   ATTACHMENT_MAX_BYTES,
-  AttachmentPreviewContext,
   extractTransferFiles,
   isImageFile,
-  useLibrary,
 } from './GoalAttachments';
 import './inlineAttachmentEditor.css';
 
 export interface ExistingAttachmentItem {
+  offsets?: number[];
   id: string;
   name: string;
   kind: Attachment['kind'];
@@ -71,10 +41,11 @@ export interface StagedAttachmentItem {
   nativeClipboard?: boolean;
   source: 'paste' | 'drop' | 'pick';
   isImage: boolean;
-  previewUrl?: string;
+
 }
 
 export interface InlineAttachmentEditorHandle {
+  positions: () => Map<string, number[]>;
   focus: () => void;
   clear: () => void;
   addFiles: (files: File[], source?: 'paste' | 'drop' | 'pick') => void;
@@ -86,7 +57,10 @@ export interface InlineAttachmentEditorProps {
   stagedAttachments: StagedAttachmentItem[];
   onStagedAttachmentsChange: (next: StagedAttachmentItem[]) => void;
   existingAttachments?: ExistingAttachmentItem[];
-  onRemoveExistingAttachment?: (id: string) => void;
+  goalId?: string;
+  draftKey?: string;
+  scope?: object;
+  onExistingAttachmentsChange?: (items: ExistingAttachmentItem[]) => void;
   onSubmit?: () => void;
   onError?: (message: string) => void;
   submitMode: 'enter' | 'mod-enter';
@@ -98,205 +72,6 @@ export interface InlineAttachmentEditorProps {
   variant?: 'composer' | 'note';
   dataTool?: string;
   autoFocus?: boolean;
-}
-
-export type SerializedAttachmentChipNode = Spread<
-  {
-    attachmentId: string;
-    name: string;
-    isImage: boolean;
-    previewUrl?: string;
-  },
-  SerializedLexicalNode
->;
-
-function AttachmentChipView({
-  editor,
-  nodeKey,
-  attachmentId,
-  name,
-  isImage,
-  previewUrl,
-}: {
-  editor: LexicalEditor;
-  nodeKey: NodeKey;
-  attachmentId: string;
-  name: string;
-  isImage: boolean;
-  previewUrl?: string;
-}) {
-  return (
-    <span
-      className="iae-inline-chip"
-      data-attachment-id={attachmentId}
-      contentEditable={false}
-      data-tool="readonly"
-      title={name}
-    >
-      {isImage && previewUrl ? (
-        <img className="iae-inline-chip-thumb" src={previewUrl} alt="" />
-      ) : (
-        <span className="iae-inline-chip-icon" aria-hidden="true">
-          {isImage ? <ImageIcon size={11} /> : <FileText size={11} />}
-        </span>
-      )}
-      <span className="iae-inline-chip-name">{name}</span>
-      <button
-        type="button"
-        className="iae-inline-chip-remove"
-        aria-label={`移除附件 ${name}`}
-        tabIndex={-1}
-        data-tool="command"
-        onMouseDown={e => e.preventDefault()}
-        onClick={e => {
-          e.preventDefault();
-          e.stopPropagation();
-          editor.update(() => {
-            const node = $getNodeByKey(nodeKey);
-            if (node) node.remove();
-          });
-        }}
-      >
-        <X size={10} />
-      </button>
-    </span>
-  );
-}
-
-export class AttachmentChipNode extends DecoratorNode<ReactNode> {
-  __attachmentId: string;
-  __name: string;
-  __isImage: boolean;
-  __previewUrl?: string;
-
-  static getType(): string {
-    return 'attachment-chip';
-  }
-
-  static clone(node: AttachmentChipNode): AttachmentChipNode {
-    return new AttachmentChipNode(
-      node.__attachmentId,
-      node.__name,
-      node.__isImage,
-      node.__previewUrl,
-      node.__key,
-    );
-  }
-
-  static importJSON(serializedNode: SerializedAttachmentChipNode): AttachmentChipNode {
-    return $createAttachmentChipNode({
-      attachmentId: serializedNode.attachmentId,
-      name: serializedNode.name,
-      isImage: serializedNode.isImage,
-      previewUrl: serializedNode.previewUrl,
-    });
-  }
-
-  constructor(
-    attachmentId: string,
-    name: string,
-    isImage: boolean,
-    previewUrl?: string,
-    key?: NodeKey,
-  ) {
-    super(key);
-    this.__attachmentId = attachmentId;
-    this.__name = name;
-    this.__isImage = isImage;
-    this.__previewUrl = previewUrl;
-  }
-
-  exportJSON(): SerializedAttachmentChipNode {
-    return {
-      type: 'attachment-chip',
-      version: 1,
-      attachmentId: this.__attachmentId,
-      name: this.__name,
-      isImage: this.__isImage,
-      previewUrl: this.__previewUrl,
-    };
-  }
-
-  getAttachmentId(): string {
-    return this.__attachmentId;
-  }
-
-  getName(): string {
-    return this.__name;
-  }
-
-  createDOM(_config: EditorConfig): HTMLElement {
-    const span = document.createElement('span');
-    span.className = 'iae-chip-host';
-    span.contentEditable = 'false';
-    span.dataset.attachmentId = this.__attachmentId;
-    return span;
-  }
-
-  updateDOM(): false {
-    return false;
-  }
-
-  isInline(): true {
-    return true;
-  }
-
-  isKeyboardSelectable(): true {
-    return true;
-  }
-
-  getTextContent(): string {
-    return '';
-  }
-
-  decorate(editor: LexicalEditor): ReactNode {
-    return (
-      <AttachmentChipView
-        editor={editor}
-        nodeKey={this.__key}
-        attachmentId={this.__attachmentId}
-        name={this.__name}
-        isImage={this.__isImage}
-        previewUrl={this.__previewUrl}
-      />
-    );
-  }
-}
-
-export function $createAttachmentChipNode(params: {
-  attachmentId: string;
-  name: string;
-  isImage: boolean;
-  previewUrl?: string;
-}): AttachmentChipNode {
-  return new AttachmentChipNode(params.attachmentId, params.name, params.isImage, params.previewUrl);
-}
-
-export function $isAttachmentChipNode(node: LexicalNode | null | undefined): node is AttachmentChipNode {
-  return node instanceof AttachmentChipNode;
-}
-
-/**
- * Extract plain text from the active Lexical editor state, stripping all AttachmentChipNodes
- * while preserving line breaks and indentation.
- */
-export function $extractEditorPlainText(): string {
-  const root = $getRoot();
-  const lines: string[] = [];
-  for (const block of root.getChildren()) {
-    if ($isElementNode(block)) {
-      let buf = '';
-      for (const child of block.getChildren()) {
-        if ($isAttachmentChipNode(child)) continue;
-        if ($isLineBreakNode(child)) buf += '\n';
-        else buf += child.getTextContent();
-      }
-      lines.push(buf);
-    } else if (!$isAttachmentChipNode(block)) {
-      lines.push(block.getTextContent());
-    }
-  }
-  return lines.join('\n');
 }
 
 /**
@@ -359,733 +134,447 @@ export function shouldSubmitOnKeyDown(
   return Boolean((event.ctrlKey || event.metaKey) && !event.altKey);
 }
 
-function $collectChipIds(): Set<string> {
-  const ids = new Set<string>();
-  const walk = (node: LexicalNode) => {
-    if ($isAttachmentChipNode(node)) {
-      ids.add(node.getAttachmentId());
-      return;
-    }
-    if ($isElementNode(node)) {
-      for (const child of node.getChildren()) walk(child);
-    }
-  };
-  walk($getRoot());
-  return ids;
-}
 
-function $removeChipsById(targetIds: Set<string>): boolean {
-  let removed = false;
-  const walk = (node: LexicalNode) => {
-    if ($isAttachmentChipNode(node)) {
-      if (targetIds.has(node.getAttachmentId())) {
-        node.remove();
-        removed = true;
+export type InlineItem = ExistingAttachmentItem | StagedAttachmentItem;
+const reference = 'composer-context-reference';
+
+export function readDraft(doc: PMNode, positions?: Map<string, number[]>) {
+  let base = 0;
+  const items: InlineItem[] = [];
+  const lines: string[] = [];
+  doc.forEach(block => {
+    let line = '';
+    let afterReference = false;
+    block.forEach(node => {
+      if (node.type.name === reference) {
+        const item = node.attrs.item;
+        items.push(item);
+        if (positions) {
+          const offsets = positions.get(item.id) ?? [];
+          offsets.push(base + line.length);
+          positions.set(item.id, offsets);
+        }
+        afterReference = true;
+      } else {
+        // Omit the chip's separator from the goal, keeping it in the editable document.
+        const text = node.textContent;
+        const rest = afterReference && text.startsWith(' ') ? text.slice(1) : text;
+        line += rest;
+        if (rest) afterReference = false;
       }
-      return;
-    }
-    if ($isElementNode(node)) {
-      for (const child of [...node.getChildren()]) walk(child);
-    }
-  };
-  walk($getRoot());
-  return removed;
+    });
+    lines.push(afterReference ? line.trimEnd() : line);
+    base += lines[lines.length - 1].length + 1;
+  });
+  return { text: lines.join('\n'), items: Array.from(new Map(items.map(item => [item.id, item])).values()) };
 }
 
-function $setRootPlainText(text: string): void {
-  const root = $getRoot();
-  root.clear();
-  const paragraph = $createParagraphNode();
-  if (text) {
-    const parts = text.replace(/\r\n?/g, '\n').split('\n');
-    parts.forEach((part, index) => {
-      if (index > 0) paragraph.append($createLineBreakNode());
-      if (part) paragraph.append($createTextNode(part));
-    });
+const scopes = new WeakMap<object, string>();
+export function composerKey(scope: object, name: string) {
+  let prefix = scopes.get(scope);
+  if (!prefix) {
+    prefix = crypto.randomUUID();
+    scopes.set(scope, prefix);
   }
-  root.append(paragraph);
+  return prefix + '/' + name;
 }
 
-function ExistingKindIcon({ kind }: { kind: Attachment['kind'] }) {
-  if (kind === 'folder') return <Folder size={12} />;
-  if (kind === 'screenshot') return <ImageIcon size={12} />;
-  if (kind === 'url') return <Link2 size={12} />;
-  return <FileText size={12} />;
+export function cachedFiles(key: string, text: string) {
+  const state = draftHistoryByKey.get(key)?.editorState;
+  if (!state) return [];
+  const draft = readDraft(state.doc);
+  return draft.text === text ? draft.items.filter((i): i is StagedAttachmentItem => 'source' in i) : [];
 }
 
-function EditorControllerPlugin({
-  editorRef,
-  value,
-  stagedAttachments,
-  submitMode,
-  disabled,
-  autoFocus,
-  composingRef,
-  lastEmittedTextRef,
-  insertedChipIdsRef,
-  onSubmit,
-  onPasteFiles,
-  onPasteEmptyClipboard,
-  onChipIdsRemoved,
-}: {
-  editorRef: MutableRefObject<LexicalEditor | null>;
-  value: string;
-  stagedAttachments: StagedAttachmentItem[];
-  submitMode: 'enter' | 'mod-enter';
-  disabled: boolean;
-  autoFocus?: boolean;
-  composingRef: MutableRefObject<boolean>;
-  lastEmittedTextRef: MutableRefObject<string>;
-  insertedChipIdsRef: MutableRefObject<Set<string>>;
-  onSubmit?: () => void;
-  onPasteFiles: (files: File[]) => void;
-  onPasteEmptyClipboard: () => void;
-  onChipIdsRemoved: (removedIds: string[]) => void;
-}) {
-  const [editor] = useLexicalComposerContext();
+export function inlineParts<T extends { id: string; offsets?: number[] }>(text: string, items: T[]) {
+  const refs = items.flatMap(item => (item.offsets?.length ? item.offsets : [text.length])
+    .map(offset => ({ item, offset: Math.min(text.length, Math.max(0, offset)) })))
+    .sort((a, b) => a.offset - b.offset);
+  let cursor = 0;
+  const parts: (string | T)[] = [];
+  for (const { item, offset } of refs) {
+    parts.push(text.slice(cursor, offset), item);
+    cursor = offset;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
+}
 
-  useEffect(() => {
-    editorRef.current = editor;
-    return () => {
-      if (editorRef.current === editor) editorRef.current = null;
-    };
-  }, [editor, editorRef]);
-
-  useEffect(() => {
-    editor.setEditable(!disabled);
-  }, [editor, disabled]);
-
-  useEffect(() => {
-    if (autoFocus && !disabled) {
-      editor.focus();
-    }
-  }, [editor, autoFocus, disabled]);
-
-  // Sync external value changes (e.g., reset after submit, tour demo fill, or loading saved note)
-  useEffect(() => {
-    if (value === lastEmittedTextRef.current) return;
-    lastEmittedTextRef.current = value;
-    editor.update(() => {
-      $setRootPlainText(value);
-    });
-  }, [editor, value, lastEmittedTextRef]);
-
-  // Remove inline chips whose staged attachment was removed via preview strip or reset
-  useEffect(() => {
-    const validIds = new Set(stagedAttachments.map(item => item.id));
-    const toRemove = new Set<string>();
-    for (const id of insertedChipIdsRef.current) {
-      if (!validIds.has(id)) {
-        toRemove.add(id);
-        insertedChipIdsRef.current.delete(id);
-      }
-    }
-    if (toRemove.size === 0) return;
-    editor.update(() => {
-      $removeChipsById(toRemove);
-    });
-  }, [editor, stagedAttachments, insertedChipIdsRef]);
-
-  // Atomic Backspace / Delete for AttachmentChipNode + Enter submit + Paste interception
-  useEffect(() => {
-    const unregisterEnter = editor.registerCommand<KeyboardEvent | null>(
-      KEY_ENTER_COMMAND,
-      event => {
-        if (!event) return false;
-        if (composingRef.current || event.isComposing || event.keyCode === 229) {
-          return false;
-        }
-        const matchesEnter =
-          submitMode === 'enter'
-            ? !event.shiftKey && !event.altKey
-            : Boolean((event.ctrlKey || event.metaKey) && !event.altKey);
-        if (!matchesEnter) return false;
-        event.preventDefault();
-        if (shouldSubmitOnKeyDown(event, submitMode, composingRef.current)) {
-          onSubmit?.();
-        }
-        return true;
-      },
-      COMMAND_PRIORITY_HIGH,
-    );
-
-    const removeAdjacentChip = (direction: 'backward' | 'forward', event: KeyboardEvent | null): boolean => {
-      const selection = $getSelection();
-      if ($isNodeSelection(selection)) {
-        const chips = selection.getNodes().filter($isAttachmentChipNode);
-        if (chips.length > 0) {
-          event?.preventDefault();
-          chips.forEach(chip => chip.remove());
-          return true;
-        }
-        return false;
-      }
-      if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
-      const anchor = selection.anchor;
-      const node = anchor.getNode();
-      if ($isTextNode(node)) {
-        if (direction === 'backward' && anchor.offset === 0) {
-          const prev = node.getPreviousSibling();
-          if ($isAttachmentChipNode(prev)) {
-            event?.preventDefault();
-            prev.remove();
-            return true;
-          }
-        }
-        if (direction === 'forward' && anchor.offset === node.getTextContentSize()) {
-          const next = node.getNextSibling();
-          if ($isAttachmentChipNode(next)) {
-            event?.preventDefault();
-            next.remove();
-            return true;
-          }
-        }
-      } else if ($isElementNode(node)) {
-        const targetIndex = direction === 'backward' ? anchor.offset - 1 : anchor.offset;
-        const target = node.getChildAtIndex(targetIndex);
-        if ($isAttachmentChipNode(target)) {
-          event?.preventDefault();
-          target.remove();
-          return true;
-        }
-      }
-      return false;
-    };
-
-    const unregisterBackspace = editor.registerCommand<KeyboardEvent>(
-      KEY_BACKSPACE_COMMAND,
-      event => removeAdjacentChip('backward', event),
-      COMMAND_PRIORITY_LOW,
-    );
-
-    const unregisterDelete = editor.registerCommand<KeyboardEvent>(
-      KEY_DELETE_COMMAND,
-      event => removeAdjacentChip('forward', event),
-      COMMAND_PRIORITY_LOW,
-    );
-
-    const unregisterPaste = editor.registerCommand<ClipboardEvent | InputEvent | KeyboardEvent>(
-      PASTE_COMMAND,
-      event => {
-        if (!('clipboardData' in event) || !event.clipboardData) return false;
-        const files = extractTransferFiles(event.clipboardData);
-        if (files.length > 0) {
-          event.preventDefault();
-          onPasteFiles(files);
-          return true;
-        }
-        const plainText = event.clipboardData.getData('text/plain') ?? '';
-        const html = event.clipboardData.getData('text/html') ?? '';
-        if (!plainText && !html) {
-          event.preventDefault();
-          onPasteEmptyClipboard();
-          return true;
-        }
-        return false;
-      },
-      COMMAND_PRIORITY_HIGH,
-    );
-
-    const unregisterMutation = editor.registerMutationListener(AttachmentChipNode, mutations => {
-      let hasDestroyed = false;
-      for (const mutation of mutations.values()) {
-        if (mutation === 'destroyed') {
-          hasDestroyed = true;
-          break;
-        }
-      }
-      if (!hasDestroyed) return;
-      editor.getEditorState().read(() => {
-        const remaining = $collectChipIds();
-        const removed: string[] = [];
-        for (const id of [...insertedChipIdsRef.current]) {
-          if (!remaining.has(id)) {
-            insertedChipIdsRef.current.delete(id);
-            removed.push(id);
-          }
-        }
-        if (removed.length > 0) onChipIdsRemoved(removed);
+export function content(text: string, items: InlineItem[]) {
+  const blocks: { type: string; content: object[] }[] = [{ type: 'paragraph', content: [] }];
+  for (const part of inlineParts(text.replace(/\r\n?/g, '\n'), items)) {
+    if (typeof part === 'string') {
+      part.split('\n').forEach((line, i) => {
+        if (i) blocks.push({ type: 'paragraph', content: [] });
+        if (line) blocks[blocks.length - 1].content.push({ type: 'text', text: line });
       });
-    });
-
-    return () => {
-      unregisterEnter();
-      unregisterBackspace();
-      unregisterDelete();
-      unregisterPaste();
-      unregisterMutation();
-    };
-  }, [
-    editor,
-    submitMode,
-    composingRef,
-    insertedChipIdsRef,
-    onSubmit,
-    onPasteFiles,
-    onPasteEmptyClipboard,
-    onChipIdsRemoved,
-  ]);
-
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    const handleDevSetDraft = (event: Event) => {
-      const nextText = (event as CustomEvent<string>).detail;
-      if (typeof nextText !== 'string') return;
-      editor.update(() => {
-        $setRootPlainText(nextText);
-      });
-    };
-    return editor.registerRootListener((rootElement, prevRootElement) => {
-      prevRootElement?.removeEventListener('vigil-set-draft', handleDevSetDraft);
-      rootElement?.addEventListener('vigil-set-draft', handleDevSetDraft);
-    });
-  }, [editor]);
-
-  return null;
+    } else {
+      const nodes = blocks[blocks.length - 1].content;
+      if (!('offsets' in part) && leadingBoundary(text)) nodes.push({ type: 'text', text: ' ' });
+      nodes.push({ type: reference, attrs: { item: part } }, { type: 'text', text: ' ' });
+    }
+  }
+  return { type: 'doc', content: blocks };
 }
+
+export const AttachmentReference = Node.create({
+  name: reference,
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerContextReferenceNodeView);
+  },
+  addAttributes: () => ({ item: { rendered: false } }),
+  // Never transfer local handles or reconstruct attachments from clipboard HTML.
+  renderHTML: ({ node }) => ['span', {}, node.attrs.item.name],
+});
+
+const ids = (items: InlineItem[]) => items.map(i => i.id).join('|');
 
 export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, InlineAttachmentEditorProps>(
-  function InlineAttachmentEditor(
-    {
-      value,
-      onChange,
-      stagedAttachments,
-      onStagedAttachmentsChange,
-      existingAttachments,
-      onRemoveExistingAttachment,
-      onSubmit,
-      onError,
-      submitMode,
-      maxLength,
-      placeholder,
-      ariaLabel,
-      disabled = false,
-      className,
-      variant = 'composer',
-      dataTool = 'draft',
-      autoFocus = false,
-    },
-    ref,
-  ) {
-    const api = useLibrary();
-    const simulated = useContext(AttachmentPreviewContext);
-    const editorRef = useRef<LexicalEditor | null>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-    const composingRef = useRef(false);
-    const lastEmittedTextRef = useRef(value);
-    const lastValidStateRef = useRef<EditorState | null>(null);
-    const insertedChipIdsRef = useRef<Set<string>>(new Set());
-    const ownedUrlsRef = useRef<Map<string, string>>(new Map());
-    const stagedRef = useRef(stagedAttachments);
-    stagedRef.current = stagedAttachments;
-
-    const dragDepthRef = useRef(0);
+  function InlineAttachmentEditor(props, ref) {
+    const { value, disabled = false, variant = 'composer', stagedAttachments, existingAttachments = [] } = props;
+    const latest = useRef(props);
+    latest.current = props;
+    const [mountedEditor, setMountedEditor] = useState<Editor | null>(null);
+    const picker = useRef<HTMLInputElement>(null);
+    const editor = useRef<Editor | null>(null);
+    const focusAfterSave = useRef(false);
+    const epoch = useRef(0);
+    const pending = useRef<ComposerAttachmentInsertion | null>(null);
+    const [preview, setPreview] = useState<InlineItem>();
     const [dragging, setDragging] = useState(false);
 
-    // Revoke any object URLs whose staged attachment was removed
-    useEffect(() => {
-      const activeIds = new Set(stagedAttachments.map(item => item.id));
-      for (const [id, url] of [...ownedUrlsRef.current.entries()]) {
-        if (!activeIds.has(id)) {
-          URL.revokeObjectURL(url);
-          ownedUrlsRef.current.delete(id);
+    const pasteAsText = useRef(false);
+
+    function capture() {
+      return captureComposerAttachmentInsertion(editor.current!, () => String(epoch.current));
+    }
+
+    function addFiles(files: File[], source: StagedAttachmentItem['source'] = 'pick', at = capture()) {
+      const items: StagedAttachmentItem[] = [];
+      for (const file of files) {
+        if (file.size > ATTACHMENT_MAX_BYTES) {
+          latest.current.onError?.('单个文件不能超过 16 MiB：' + file.name);
+          continue;
+        }
+        items.push({ id: crypto.randomUUID(), name: file.name || '未命名文件', isImage: isImageFile(file), file, source });
+      }
+      if (!latest.current.disabled && items.length) {
+        if (!at.insert(items) && editor.current && !editor.current.isDestroyed) {
+          latest.current.onError?.('插入位置已改变，请重新添加附件。');
         }
       }
-    }, [stagedAttachments]);
+      else at.dispose();
+    }
 
-    // Revoke all remaining object URLs on unmount
-    useEffect(() => {
-      const urls = ownedUrlsRef.current;
-      return () => {
-        for (const url of urls.values()) {
-          URL.revokeObjectURL(url);
+    async function pasteClipboard() {
+      const at = capture();
+      const current = epoch.current;
+      try {
+        const files: File[] = [];
+        for (const entry of await navigator.clipboard.read()) {
+          const type = entry.types.find(t => t.startsWith('image/'));
+          if (!type) continue;
+          const blob = await entry.getType(type);
+          files.push(new File([blob], '剪贴板截图.' + type.slice(6).replace(/[^a-z0-9]/gi, ''), { type }));
         }
-        urls.clear();
-      };
-    }, []);
+        if (current !== epoch.current || latest.current.disabled) return;
+        if (files.length) return addFiles(files, 'paste', at);
+      } catch { /* Report unavailable clipboard data below. */ }
+      finally { at.dispose(); }
+      if (current !== epoch.current || latest.current.disabled) return;
+      latest.current.onError?.('没有读到图片，请重新粘贴或选择文件。');
+    }
 
-    const insertChipsIntoEditor = useCallback((items: StagedAttachmentItem[]) => {
-      const editor = editorRef.current;
-      if (!editor || items.length === 0) return;
-      editor.update(() => {
-        const nodes = items.map(item => {
-          insertedChipIdsRef.current.add(item.id);
-          return $createAttachmentChipNode({
-            attachmentId: item.id,
-            name: item.name,
-            isImage: item.isImage,
-            previewUrl: item.previewUrl,
-          });
-        });
-        const selection = $getSelection();
-        if ($isRangeSelection(selection)) {
-          $insertNodes(nodes);
-        } else {
-          const root = $getRoot();
-          const last = root.getLastChild();
-          const paragraph = $isParagraphNode(last) ? last : $createParagraphNode();
-          if (paragraph !== last) {
-            root.append(paragraph);
-          }
-          for (const node of nodes) {
-            paragraph.append(node);
-          }
-        }
-      });
-    }, []);
+    function reset(text: string, items: InlineItem[]) {
+      const e = editor.current!;
+      epoch.current++;
+      pending.current?.dispose();
+      pending.current = null;
+      if (latest.current.draftKey) deleteEntry(latest.current.draftKey);
+      setPreview(undefined);
+      e.view.updateState(EditorState.create({
+        doc: e.schema.nodeFromJSON(content(text, items)), plugins: e.state.plugins,
+      }));
+    }
 
-    const addFiles = useCallback(
-      (files: File[], source: 'paste' | 'drop' | 'pick' = 'pick') => {
-        if (disabled || files.length === 0) return;
-        const oversized: string[] = [];
-        const accepted: StagedAttachmentItem[] = [];
-        for (const file of files) {
-          if (file.size > ATTACHMENT_MAX_BYTES) {
-            oversized.push(file.name || '未命名文件');
-            continue;
-          }
-          const id = crypto.randomUUID();
-          const image = isImageFile(file);
-          const previewUrl = image && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-            ? URL.createObjectURL(file)
-            : undefined;
-          if (previewUrl) ownedUrlsRef.current.set(id, previewUrl);
-          accepted.push({
-            id,
-            name: file.name || (image ? '剪贴板截图.png' : '未命名文件'),
-            file,
-            source,
-            isImage: image,
-            previewUrl,
-          });
+    useImperativeHandle(ref, () => ({
+      positions: () => {
+        const result = new Map<string, number[]>();
+        const { text } = readDraft(editor.current!.state.doc, result);
+        // Goal notes collapse runs of spaces and trim each line on save.
+        // Map every boundary once so later chips stay beside the same words.
+        const saved = normalizeExtractedPlainText(text).trim();
+        const boundaries = new Uint32Array(text.length + 1);
+        let cursor = 0;
+        for (let i = 0; i < text.length; i++) {
+          if (text[i] === saved[cursor] || (text[i] === '\t' && saved[cursor] === ' ')) cursor++;
+          boundaries[i + 1] = cursor;
         }
-        if (oversized.length > 0) {
-          onError?.(`单个文件不能超过 16 MiB：${oversized.join('、')}`);
+        for (const offsets of result.values()) {
+          offsets.forEach((offset, i) => { offsets[i] = boundaries[offset]; });
         }
-        if (accepted.length > 0) {
-          onStagedAttachmentsChange([...stagedRef.current, ...accepted]);
-          insertChipsIntoEditor(accepted);
-        }
+        return result;
       },
-      [disabled, insertChipsIntoEditor, onError, onStagedAttachmentsChange],
-    );
+      focus: () => {
+        if (editor.current?.isEditable) editor.current.view.focus();
+        else focusAfterSave.current = true;
+      },
+      clear: () => {
+        reset('', []);
+        props.onChange('');
+        props.onStagedAttachmentsChange([]);
+      },
+      addFiles,
+    }));
 
-    const handlePasteEmptyClipboard = useCallback(() => {
-      if (disabled) return;
-      const stageNativeFallback = () => {
-        if (simulated || !api?.goalAttachments) return;
-        const id = crypto.randomUUID();
-        const item: StagedAttachmentItem = {
-          id,
-          name: '剪贴板截图.png',
-          nativeClipboard: true,
-          source: 'paste',
-          isImage: true,
-        };
-        onStagedAttachmentsChange([...stagedRef.current, item]);
-        insertChipsIntoEditor([item]);
-      };
-
-      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.read === 'function') {
-        void navigator.clipboard
-          .read()
-          .then(async clipItems => {
-            const found: File[] = [];
-            for (const clipItem of clipItems) {
-              const imgType = clipItem.types.find(t => t.startsWith('image/'));
-              if (imgType) {
-                const blob = await clipItem.getType(imgType);
-                const ext = imgType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
-                found.push(new File([blob], `剪贴板截图.${ext}`, { type: imgType }));
+    useLayoutEffect(() => {
+      const { draftKey, scope } = latest.current;
+      const unmark = draftKey ? markComposerDraftMounted(draftKey) : undefined;
+      let previous: ComposerChangeKind | null = null;
+      const e = new Editor({
+        element: document.createElement('div'),
+        injectCSS: false,
+        editable: !latest.current.disabled,
+        content: content(latest.current.value, [...(latest.current.existingAttachments ?? []), ...latest.current.stagedAttachments]),
+        extensions: [
+          Document, Paragraph, Text, ComposerTextDirectionExtension,
+          AttachmentReference, ComposerChipSelectionExtension,
+          Extension.create({
+            name: 'composerHistory',
+            addProseMirrorPlugins: () => [
+              new Plugin({
+                filterTransaction(tr) {
+                  const { maxLength, onError } = latest.current;
+                  if (tr.docChanged && maxLength !== undefined && readDraft(tr.doc).text.length > maxLength) {
+                    onError?.('内容超过 ' + maxLength + ' 字，请分批输入。');
+                    return false;
+                  }
+                  previous = groupUndoByChangeKind(tr, previous);
+                  return true;
+                },
+              }),
+              history({ depth: 50, newGroupDelay: COMPOSER_UNDO_GROUP_DELAY }),
+              keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo }),
+            ],
+          }),
+        ],
+        editorProps: {
+          attributes: {
+            class: 'iae-content', role: 'textbox', 'aria-multiline': 'true',
+            'aria-label': latest.current.ariaLabel ?? '', 'data-tool': latest.current.dataTool ?? 'draft',
+          },
+          handleDOMEvents: {
+            keydown: (_, event) => {
+              pasteAsText.current = event.shiftKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v';
+              return false;
+            },
+            keyup: () => { pasteAsText.current = false; return false; },
+            copy: (view, event) => !!scope && copyContext(view, event, scope, latest.current.goalId),
+            cut: (view, event) => !!scope && copyContext(view, event, scope, latest.current.goalId),
+            // Chromium shares the native undo stack across editable controls.
+            beforeinput(view, event) {
+              if ((event.inputType === 'historyUndo' || event.inputType === 'historyRedo') && !view.hasFocus()) {
+                event.preventDefault();
+                return true;
+              }
+              return false;
+            },
+          },
+          handleKeyDown(view, event) {
+            if (view.composing || event.isComposing || event.keyCode === 229) return false;
+            if (moveToComposerBoundary(view, event)) return true;
+            const { selection } = view.state;
+            // ComposerPromptEditorTiptap: step across an atomic reference without
+            // selecting it. Leave range extension and word navigation to the browser.
+            if (selection.empty && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
+              (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+              const { $from } = selection;
+              const backArrow = caretLineDirection(view.state) === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+              const direction = event.key === backArrow ? -1 : 1;
+              const adjacent = direction === -1 ? $from.nodeBefore : $from.nodeAfter;
+              if (adjacent?.type.name === reference) {
+                event.preventDefault();
+                event.stopPropagation();
+                view.dispatch(view.state.tr.setSelection(
+                  TextSelection.create(view.state.doc, $from.pos + direction * adjacent.nodeSize),
+                ).scrollIntoView());
+                return true;
               }
             }
-            if (found.length > 0) addFiles(found, 'paste');
-            else stageNativeFallback();
-          })
-          .catch(() => {
-            stageNativeFallback();
-          });
-      } else {
-        stageNativeFallback();
-      }
-    }, [addFiles, api, disabled, insertChipsIntoEditor, onStagedAttachmentsChange, simulated]);
-
-    const handleChipIdsRemoved = useCallback(
-      (removedIds: string[]) => {
-        const removedSet = new Set(removedIds);
-        const next = stagedRef.current.filter(item => !removedSet.has(item.id));
-        if (next.length !== stagedRef.current.length) {
-          onStagedAttachmentsChange(next);
-        }
-      },
-      [onStagedAttachmentsChange],
-    );
-
-    const removeStagedItem = useCallback(
-      (id: string) => {
-        insertedChipIdsRef.current.delete(id);
-        const editor = editorRef.current;
-        if (editor) {
-          editor.update(() => {
-            $removeChipsById(new Set([id]));
-          });
-        }
-        onStagedAttachmentsChange(stagedRef.current.filter(item => item.id !== id));
-      },
-      [onStagedAttachmentsChange],
-    );
-
-    useImperativeHandle(
-      ref,
-      () => ({
-        focus: () => {
-          editorRef.current?.focus();
+            if (event.key !== 'Enter') return false;
+            const p = latest.current;
+            if (shouldSubmitOnKeyDown(event, p.submitMode, false)) p.onSubmit?.();
+            else if (!event.repeat) {
+              const tr = view.state.tr.deleteSelection();
+              view.dispatch(tr.split(tr.selection.from).scrollIntoView());
+            }
+            return true;
+          },
+          handlePaste(view, event) {
+            const data = event.clipboardData;
+            if (!data) return false;
+            const bypassAutoAttachment = pasteAsText.current;
+            pasteAsText.current = false;
+            if (!bypassAutoAttachment && scope && pasteContext(view, data, scope, latest.current.onExistingAttachmentsChange ? latest.current.goalId : undefined)) return true;
+            const files = extractTransferFiles(data);
+            const plainText = data.getData('text/plain');
+            const html = data.getData('text/html');
+            if (!files.length) {
+              if (plainText || html) return false;
+              void pasteClipboard();
+              return true;
+            }
+            if (clipboardImageNotReady({ types: data.types, files, folders: [], unreadyImages: 0 })) {
+              latest.current.onError?.('剪贴板图片尚未就绪，请稍后重新粘贴。');
+              return true;
+            }
+            const kind = clipboardHtmlImageContent(html);
+            const input = { files, plainText, bypassAutoAttachment };
+            if (shouldHandleComposerAttachmentPaste({ ...input, htmlIsOnlyImage: kind === 'only-image' })) {
+              addFiles(files, 'paste');
+              return true;
+            }
+            const images = imagesToAttachBesidePastedText({ ...input, htmlHasImageAndText: kind === 'image-and-text' });
+            if (images.length) addFiles(images, 'paste');
+            return false;
+          },
+          handleDrop(view, event) {
+            const files = extractTransferFiles(event.dataTransfer);
+            if (!files.length) return false;
+            setDragging(false);
+            const point = view.posAtCoords({ left: event.clientX, top: event.clientY });
+            if (point) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(point.pos))));
+            addFiles(files, 'drop');
+            view.focus();
+            return true;
+          },
         },
-        clear: () => {
-          lastEmittedTextRef.current = '';
-          insertedChipIdsRef.current.clear();
-          editorRef.current?.update(() => {
-            $setRootPlainText('');
-          });
-          onChange('');
-          onStagedAttachmentsChange([]);
+        onUpdate({ editor: instance }) {
+          const p = latest.current;
+          const { text, items } = readDraft(instance.state.doc);
+          const staged = items.filter((i): i is StagedAttachmentItem => 'source' in i);
+          const saved = items.filter((i): i is ExistingAttachmentItem => 'kind' in i);
+          if (ids(staged) !== ids(p.stagedAttachments)) p.onStagedAttachmentsChange(staged);
+          if (ids(saved) !== ids(p.existingAttachments ?? [])) p.onExistingAttachmentsChange?.(saved);
+          if (text !== p.value) p.onChange(text);
         },
-        addFiles,
-      }),
-      [addFiles, onChange, onStagedAttachmentsChange],
-    );
-
-    const initialConfig = useMemo<InitialConfigType>(
-      () => ({
-        namespace: `vigil-iae-${variant}`,
-        nodes: [AttachmentChipNode],
-        editable: !disabled,
-        editorState: () => {
-          $setRootPlainText(value);
-        },
-        onError: err => {
-          onError?.(err.message || '编辑器发生异常');
-        },
-      }),
-      // LexicalComposer reads initialConfig once on mount.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [],
-    );
-
-    const handleEditorChange = useCallback(
-      (editorState: EditorState, editor: LexicalEditor) => {
-        let extracted = '';
-        editorState.read(() => {
-          extracted = $extractEditorPlainText();
+      });
+      if (draftKey) {
+        const restored = restoreComposerDraftEditorState({
+          draftKey, mode: 'plain', expectedValue: latest.current.value,
+          serialize: state => readDraft(state.doc).text,
+          targetSchema: e.schema, targetPlugins: e.state.plugins,
         });
-        if (maxLength !== undefined && extracted.length > maxLength) {
-          onError?.(`内容超过 ${maxLength} 字，请分批输入。`);
-          if (lastValidStateRef.current) {
-            editor.setEditorState(lastValidStateRef.current);
-          }
-          return;
+        if (restored) e.view.updateState(restored);
+      }
+      const stopIdleCaret = installSteadyIdleCaret(e);
+      editor.current = e;
+      setMountedEditor(e);
+      const setDraft = (event: Event) => {
+        const text = (event as CustomEvent).detail;
+        if (typeof text === 'string') e.commands.setContent(content(text, readDraft(e.state.doc).items));
+      };
+      if (import.meta.env.DEV) e.view.dom.addEventListener('vigil-set-draft', setDraft);
+
+      return () => {
+        epoch.current++;
+        pending.current?.dispose();
+        e.view.dom.removeEventListener('vigil-set-draft', setDraft);
+        stopIdleCaret?.();
+        unmark?.();
+        if (draftKey) {
+          // Retain ProseMirror history, not closures from the unmounted React view.
+          const clean = e.state.reconfigure({ plugins: e.state.plugins.filter(plugin => plugin.spec.config?.newGroupDelay) });
+          saveComposerDraftEditorState(draftKey, clean, 'plain');
         }
-        lastValidStateRef.current = editorState;
-        if (extracted !== lastEmittedTextRef.current) {
-          lastEmittedTextRef.current = extracted;
-          onChange(extracted);
+        e.destroy();
+        editor.current = null;
+      };
+    }, []);
+
+    useLayoutEffect(() => {
+      if (!mountedEditor || !latest.current.autoFocus) return;
+      // EditorContent reparents the ProseMirror DOM while the parent popover is opening.
+      const frame = requestAnimationFrame(() => {
+        if (!mountedEditor.isDestroyed && mountedEditor.isEditable && mountedEditor.view.dom.isConnected) {
+          mountedEditor.view.focus();
         }
-      },
-      [maxLength, onChange, onError],
-    );
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [mountedEditor]);
 
-    const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      e.preventDefault();
-      dragDepthRef.current++;
-      setDragging(true);
-    };
-
-    const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-    };
-
-    const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      e.preventDefault();
-      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) setDragging(false);
-    };
-
-    const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      e.preventDefault();
-      e.stopPropagation();
-      dragDepthRef.current = 0;
-      setDragging(false);
-      const files = extractTransferFiles(e.dataTransfer);
-      if (files.length > 0) addFiles(files, 'drop');
-    };
-
-    const hasStrip =
-      (existingAttachments && existingAttachments.length > 0) || stagedAttachments.length > 0;
-    const showPlaceholder = Boolean(placeholder && !value && stagedAttachments.length === 0);
+    useLayoutEffect(() => {
+      const e = editor.current!;
+      if (disabled === e.isEditable) {
+        epoch.current++;
+        e.setEditable(!disabled, false);
+      }
+      const draft = readDraft(e.state.doc);
+      const items = [...existingAttachments, ...stagedAttachments];
+      if (draft.text !== value || ids(draft.items.filter(i => 'source' in i)) !== ids(stagedAttachments) ||
+        ids(draft.items.filter(i => 'kind' in i)) !== ids(existingAttachments)) reset(value, items);
+      if (!disabled && focusAfterSave.current) {
+        focusAfterSave.current = false;
+        e.view.focus();
+      }
+    }, [disabled, value, stagedAttachments, existingAttachments]);
 
     return (
-      <div
-        className={
-          'iae-shell' +
-          (variant === 'note' ? ' is-note' : '') +
-          (dragging ? ' is-dragging' : '') +
-          (disabled ? ' is-disabled' : '') +
-          (className ? ' ' + className : '')
-        }
-        onDragEnter={handleDragEnter}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        onCompositionStart={() => {
-          composingRef.current = true;
+      <div className={['iae-shell', variant === 'note' && 'is-note', disabled && 'is-disabled',
+        dragging && 'is-dragging', props.className].filter(Boolean).join(' ')}
+        onDragOver={event => {
+          if (!disabled && event.dataTransfer.types.includes('Files')) {
+            event.preventDefault();
+            setDragging(true);
+          }
         }}
-        onCompositionEnd={() => {
-          composingRef.current = false;
+        onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as HTMLElement)) setDragging(false); }}
+        onDrop={event => {
+          setDragging(false);
+          if (event.defaultPrevented || disabled) return;
+          const files = extractTransferFiles(event.dataTransfer);
+          if (files.length) {
+            event.preventDefault();
+            addFiles(files, 'drop');
+          }
         }}
       >
-        {dragging && (
-          <div className="iae-drop-mask" role="status">
-            松开添加附件
-          </div>
-        )}
-
-        {hasStrip && (
-          <div className="iae-strip" aria-label="已添加附件">
-            {existingAttachments?.map(item => (
-              <span key={`existing-${item.id}`} className="iae-file-pill is-existing" title={item.name}>
-                <span className="iae-file-icon" aria-hidden="true">
-                  <ExistingKindIcon kind={item.kind} />
-                </span>
-                <span className="iae-file-name">{item.name}</span>
-                {onRemoveExistingAttachment && (
-                  <button
-                    type="button"
-                    className="iae-strip-remove"
-                    disabled={disabled}
-                    aria-label={`取消关联 ${item.name}`}
-                    title="取消关联（不删除目标附件库文件）"
-                    data-tool="command"
-                    onClick={() => onRemoveExistingAttachment(item.id)}
-                  >
-                    <X size={11} />
-                  </button>
-                )}
-              </span>
-            ))}
-            {stagedAttachments.map(item =>
-              item.isImage ? (
-                <span key={item.id} className="iae-thumb-card" title={item.name}>
-                  {item.previewUrl ? (
-                    <img className="iae-thumb-img" src={item.previewUrl} alt={item.name} />
-                  ) : (
-                    <span className="iae-thumb-fallback" aria-hidden="true">
-                      <ImageIcon size={16} />
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="iae-strip-remove"
-                    disabled={disabled}
-                    aria-label={`移除附件 ${item.name}`}
-                    data-tool="command"
-                    onClick={() => removeStagedItem(item.id)}
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              ) : (
-                <span key={item.id} className="iae-file-pill" title={item.name}>
-                  <span className="iae-file-icon" aria-hidden="true">
-                    <FileText size={12} />
-                  </span>
-                  <span className="iae-file-name">{item.name}</span>
-                  <button
-                    type="button"
-                    className="iae-strip-remove"
-                    disabled={disabled}
-                    aria-label={`移除附件 ${item.name}`}
-                    data-tool="command"
-                    onClick={() => removeStagedItem(item.id)}
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              ),
-            )}
-          </div>
-        )}
-
+        {dragging && <div className="iae-drop-mask" role="status">松开添加附件</div>}
         <div className="iae-body">
           <div className="iae-input-wrap">
-            <LexicalComposer initialConfig={initialConfig}>
-              <PlainTextPlugin
-                contentEditable={
-                  <ContentEditable
-                    className="iae-content"
-                    aria-label={ariaLabel}
-                    aria-multiline="true"
-                    data-tool={dataTool}
-                  />
-                }
-                placeholder={null}
-                ErrorBoundary={LexicalErrorBoundary}
-              />
-              <HistoryPlugin />
-              <OnChangePlugin onChange={handleEditorChange} ignoreSelectionChange />
-              <EditorControllerPlugin
-                editorRef={editorRef}
-                value={value}
-                stagedAttachments={stagedAttachments}
-                submitMode={submitMode}
-                disabled={disabled}
-                autoFocus={autoFocus}
-                composingRef={composingRef}
-                lastEmittedTextRef={lastEmittedTextRef}
-                insertedChipIdsRef={insertedChipIdsRef}
-                onSubmit={onSubmit}
-                onPasteFiles={files => addFiles(files, 'paste')}
-                onPasteEmptyClipboard={handlePasteEmptyClipboard}
-                onChipIdsRemoved={handleChipIdsRemoved}
-              />
-            </LexicalComposer>
-            {showPlaceholder && (
-              <div className="iae-placeholder" aria-hidden="true">
-                {placeholder}
-              </div>
-            )}
+            <ComposerContextActions.Provider value={{ preview: setPreview, disabled }}>
+              <EditorContent editor={mountedEditor} />
+            </ComposerContextActions.Provider>
+            {!value && !stagedAttachments.length && !existingAttachments.length && props.placeholder &&
+              <div className="iae-placeholder" aria-hidden="true">{props.placeholder}</div>}
           </div>
-
-          <button
-            type="button"
-            className="iae-attach-btn"
-            disabled={disabled}
-            aria-label="添加附件"
-            title="添加附件（支持图片、文档或拖拽/粘贴）"
-            data-tool="command"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Paperclip size={14} />
+          <button type="button" className="iae-attach-btn" disabled={disabled} aria-label="添加附件"
+            title="添加附件，也可拖入或粘贴" data-tool="command"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              pending.current?.dispose();
+              pending.current = capture();
+              picker.current?.click();
+            }}>
+            <Paperclip size={15} />
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            tabIndex={-1}
-            aria-hidden="true"
-            className="iae-file-input"
+          <input ref={picker} type="file" multiple tabIndex={-1} aria-hidden="true" className="iae-file-input"
             data-tool="protected"
-            onChange={e => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = '';
-              if (files.length > 0) addFiles(files, 'pick');
-            }}
-          />
+            onChange={event => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = '';
+              addFiles(files, 'pick', pending.current ?? capture());
+              pending.current = null;
+              editor.current?.view.focus();
+            }} />
         </div>
+        {preview && <AttachmentFilePreview key={preview.id} item={preview} goalId={props.goalId}
+          siblings={mountedEditor ? readDraft(mountedEditor.state.doc).items : []}
+          select={setPreview} close={() => setPreview(undefined)} />}
       </div>
     );
   },

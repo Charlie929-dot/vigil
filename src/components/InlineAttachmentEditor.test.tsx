@@ -1,14 +1,16 @@
+import { clipboardImageNotReady, imagesToAttachBesidePastedText, shouldHandleComposerAttachmentPaste } from './composer/composerAttachmentFiles';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  $createLineBreakNode,
-  $createParagraphNode,
-  $createTextNode,
-  $getRoot,
-  createEditor,
-} from 'lexical';
+import { getSchema } from '@tiptap/core';
+import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { inlineContextReferenceReplacement } from './composer/attachmentInsertion';
+import { caretLineDirection } from './composer/composerTextDirection';
+import Document from '@tiptap/extension-document';
+import Paragraph from '@tiptap/extension-paragraph';
+import Text from '@tiptap/extension-text';
+import { filePreviewKind, readSavedFile } from './AttachmentFilePreview';
 import type { Attachment, AttachmentAPI } from '../goalAttachments';
 import {
   ATTACHMENT_MAX_BYTES,
@@ -17,10 +19,8 @@ import {
   uploadGoalAttachmentFiles,
 } from './GoalAttachments';
 import {
-  $createAttachmentChipNode,
-  $extractEditorPlainText,
-  $isAttachmentChipNode,
-  AttachmentChipNode,
+  AttachmentReference,
+  readDraft, content, inlineParts,
   InlineAttachmentEditor,
   normalizeExtractedPlainText,
   resolveGoalTitleFromDraft,
@@ -38,80 +38,60 @@ function makePngFile(name = 'shot.png'): File {
   return new File([pngHeader], name, { type: 'image/png' });
 }
 
-describe('AttachmentChipNode 与 Lexical 纯文本提取', () => {
-  it('AttachmentChipNode 是原子内联节点，支持序列化且不污染纯文本', () => {
-    const editor = createEditor({
-      namespace: 'test-chip',
-      nodes: [AttachmentChipNode],
-      onError: err => { throw err; },
-    });
+describe('Tiptap 内联引用', () => {
+  it('原子引用和文件一起保留，纯文本只含正文和缩进', () => {
+    const schema = getSchema([Document, Paragraph, Text, AttachmentReference]);
+    const item = { id: 'one', name: '报告.png', file: makePngFile(), source: 'paste', isImage: true };
+    const chip = schema.node('composer-context-reference', { item });
+    expect(chip.isAtom && chip.isInline).toBe(true);
+    const doc = schema.node('doc', null, [
+      schema.node('paragraph', null, [schema.text('评审'), chip, schema.text('细节')]),
+      schema.node('paragraph', null, [schema.text('  - 检查按钮间距')]),
+    ]);
+    expect(readDraft(doc)).toEqual({ text: '评审细节\n  - 检查按钮间距', items: [item] });
+    expect(doc.toJSON().content[0].content[1].attrs.item.file).toBe(item.file);
+  });
 
-    let extracted = '';
-    let serialized: ReturnType<AttachmentChipNode['exportJSON']> | undefined;
-    let isInline = false;
-    let isKeyboardSelectable = false;
+  it.each([
+    ['', 0, 0, '■ ', ''],
+    ['前', 1, 1, '前 ■ ', '前'],
+    ['前 后', 1, 1, '前 ■ 后', '前 后'],
+    ['前 后', 2, 2, '前 ■ 后', '前 后'],
+    ['前选中 后', 1, 3, '前 ■ 后', '前 后'],
+    ['后', 0, 0, '■ 后', '后'],
+    ['前\t后', 2, 2, '前\t■ 后', '前\t后'],
+  ] as const)('插入附件时保留可点击空格并复用右侧空格：%s [%i,%i]', (raw, start, end, visible, plain) => {
+    const schema = getSchema([Document, Paragraph, Text, AttachmentReference]);
+    const doc = schema.node('doc', null, [schema.node('paragraph', null, raw ? schema.text(raw) : [])]);
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, start + 1, end + 1) });
+    const item = { id: 'file', name: 'test.txt', kind: 'file' } as const;
+    const { tr } = inlineContextReferenceReplacement(state, start + 1, end + 1, [item]);
+    expect(tr.doc.textBetween(0, tr.doc.content.size, '\n', '■')).toBe(visible);
+    expect(tr.selection.from).toBe(visible.indexOf('■') + 3);
+    expect(tr.selection.empty).toBe(true);
+    expect(readDraft(tr.doc)).toEqual({ text: plain, items: [item] });
+  });
 
-    editor.update(
-      () => {
-        const root = $getRoot();
-        const p = $createParagraphNode();
-        const chip = $createAttachmentChipNode({
-          attachmentId: 'att-1',
-          name: '设计稿.png',
-          isImage: true,
-          previewUrl: 'blob:test-1',
-        });
-        isInline = chip.isInline();
-        isKeyboardSelectable = chip.isKeyboardSelectable();
-        serialized = chip.exportJSON();
+  it('多附件以单空格分隔，异步返回不抢走已移开的光标，行方向忽略文件名', () => {
+    const schema = getSchema([Document, Paragraph, Text, AttachmentReference]);
+    const doc = schema.node('doc', null, [schema.node('paragraph', null, schema.text('مرحبا'))]);
+    const state = EditorState.create({ doc, selection: TextSelection.atStart(doc) });
+    const items = ['a', 'b'].map(id => ({ id, name: id + '.txt', kind: 'file' as const }));
+    const { tr } = inlineContextReferenceReplacement(state, 6, 6, items);
+    expect(tr.doc.textBetween(0, tr.doc.content.size, '\n', '■')).toBe('مرحبا ■ ■ ');
+    expect(tr.selection.from).toBe(1);
+    expect(caretLineDirection(state.apply(tr))).toBe('rtl');
+    expect(readDraft(tr.doc)).toEqual({ text: 'مرحبا', items });
+  });
 
-        p.append($createTextNode('评审 '));
-        p.append(chip);
-        p.append($createTextNode(' 细节'));
-        p.append($createLineBreakNode());
-        p.append($createTextNode('  - 检查按钮间距'));
-        root.append(p);
-
-        expect($isAttachmentChipNode(chip)).toBe(true);
-        expect(chip.getTextContent()).toBe('');
-        extracted = $extractEditorPlainText();
-      },
-      { discrete: true },
-    );
-
-    expect(isInline).toBe(true);
-    expect(isKeyboardSelectable).toBe(true);
-    expect(serialized).toEqual({
-      type: 'attachment-chip',
-      version: 1,
-      attachmentId: 'att-1',
-      name: '设计稿.png',
-      isImage: true,
-      previewUrl: 'blob:test-1',
-    });
-    expect(extracted).toBe('评审  细节\n  - 检查按钮间距');
-    expect(normalizeExtractedPlainText(extracted)).toBe('评审 细节\n  - 检查按钮间距');
-
-    // 验证 importJSON 还原及整块删除不残留半截文本
-    editor.update(
-      () => {
-        const restored = AttachmentChipNode.importJSON(serialized!);
-        expect($isAttachmentChipNode(restored)).toBe(true);
-        expect(restored.getAttachmentId()).toBe('att-1');
-        expect(restored.getName()).toBe('设计稿.png');
-
-        const p = $getRoot().getFirstChild();
-        if (p && 'getChildren' in p && typeof p.getChildren === 'function') {
-          for (const child of p.getChildren()) {
-            if ($isAttachmentChipNode(child)) child.remove();
-          }
-        }
-        extracted = $extractEditorPlainText();
-      },
-      { discrete: true },
-    );
-
-    expect(normalizeExtractedPlainText(extracted)).toBe('评审 细节\n  - 检查按钮间距');
+  it('按 MIME 与后缀识别，拒绝跨版本拼接', async () => {
+    expect(filePreviewKind(new File([], 'a.PDF'))).toBe('pdf');
+    expect(filePreviewKind(new File([], 'a.mp3'))).toBe('audio');
+    expect(filePreviewKind(new File([], 'a.html'))).toBe('text');
+    const read: AttachmentAPI['goalAttachments'] = async req => req.action === 'list'
+      ? { items: [{ id: 'i', name: 'a.txt', revision: 'v1', kind: 'file' }] }
+      : { data: 'YQ==', revision: 'v2', offset: 1, eof: true };
+    await expect(readSavedFile(read, 'g', 'i', new AbortController().signal)).rejects.toThrow('已更新');
   });
 });
 
@@ -217,7 +197,7 @@ describe('GoalAttachments 共享上传工具函数', () => {
     expect(calls).toEqual(['screenshot:clip.png', 'drop:plan.md', 'drop:fail.txt']);
   });
 
-  it('uploadGoalAttachmentFiles 支持桌面端原生剪贴板截图回退，并在预览模式 Fail-Closed', async () => {
+  it('uploadGoalAttachmentFiles 在桌面和预览均拒绝延迟读取剪贴板', async () => {
     const api: AttachmentAPI = {
       goalAttachments: vi.fn(async req => ({
         item: { id: 'native-1', name: req.name ?? '剪贴板截图.png', kind: 'screenshot' as const, revision: 'r1' },
@@ -232,8 +212,8 @@ describe('GoalAttachments 共享上传工具函数', () => {
       simulated: false,
       notify: false,
     });
-    expect(desktopRes.uploaded).toHaveLength(1);
-    expect(desktopRes.failed).toHaveLength(0);
+    expect(desktopRes.uploaded).toHaveLength(0);
+    expect(desktopRes.failed).toHaveLength(1);
 
     const simRes = await uploadGoalAttachmentFiles({
       api,
@@ -244,12 +224,13 @@ describe('GoalAttachments 共享上传工具函数', () => {
     });
     expect(simRes.uploaded).toHaveLength(0);
     expect(simRes.failed).toHaveLength(1);
-    expect(simRes.failed[0].error).toContain('预览模式');
+    expect(simRes.failed[0].error).toContain('重新粘贴');
+    expect(api.goalAttachments).not.toHaveBeenCalled();
   });
 });
 
 describe('InlineAttachmentEditor 渲染与 GoalComposer 集成契约', () => {
-  it('渲染附件预览条（已有附件、图片缩略图、普通文件胶囊）与回形针多选上传按钮', () => {
+  it('所有附件只在编辑器内显示，保留多选按钮', () => {
     const existing: ExistingAttachmentItem[] = [
       { id: 'ex-1', name: '历史方案.pdf', kind: 'file' },
     ];
@@ -259,7 +240,6 @@ describe('InlineAttachmentEditor 渲染与 GoalComposer 集成契约', () => {
         name: '报错截图.png',
         source: 'paste',
         isImage: true,
-        previewUrl: 'blob:mock-preview',
       },
       {
         id: 'st-2',
@@ -276,7 +256,7 @@ describe('InlineAttachmentEditor 渲染与 GoalComposer 集成契约', () => {
         stagedAttachments: staged,
         onStagedAttachmentsChange: () => {},
         existingAttachments: existing,
-        onRemoveExistingAttachment: () => {},
+        onExistingAttachmentsChange: () => {},
         submitMode: 'mod-enter',
         variant: 'note',
         placeholder: '补充说明…',
@@ -284,13 +264,8 @@ describe('InlineAttachmentEditor 渲染与 GoalComposer 集成契约', () => {
       }),
     );
 
-    expect(html).toContain('iae-strip');
-    expect(html).toContain('历史方案.pdf');
-    expect(html).toContain('取消关联 历史方案.pdf');
-    expect(html).toContain('iae-thumb-card');
-    expect(html).toContain('blob:mock-preview');
-    expect(html).toContain('移除附件 报错截图.png');
-    expect(html).toContain('日志.txt');
+    expect(html).not.toContain('iae-strip');
+    expect(html).not.toContain('iae-thumb-card');
     expect(html).toContain('aria-label="添加附件"');
     expect(html).toContain('type="file"');
     expect(html).toContain('multiple=""');
@@ -314,12 +289,11 @@ describe('InlineAttachmentEditor 渲染与 GoalComposer 集成契约', () => {
     expect(html).toContain('写下目标');
 
     const editorSrc = read('./InlineAttachmentEditor.tsx');
-    expect(editorSrc).toContain('URL.createObjectURL');
-    expect(editorSrc).toContain('URL.revokeObjectURL');
-    expect(editorSrc).toContain('KEY_BACKSPACE_COMMAND');
-    expect(editorSrc).toContain('KEY_DELETE_COMMAND');
-    expect(editorSrc).toContain('PASTE_COMMAND');
-    expect(editorSrc).toContain('registerMutationListener(AttachmentChipNode');
+    const viewer = read('./AttachmentFilePreview.tsx');
+    expect(viewer).toContain('URL.createObjectURL');
+    expect(viewer).toContain('URL.revokeObjectURL');
+    expect(editorSrc).toContain('captureComposerAttachmentInsertion');
+    expect(editorSrc).toContain('groupUndoByChangeKind');
 
     const composerSrc = read('./GoalComposer.tsx');
     expect(composerSrc).toContain('InlineAttachmentEditor');
@@ -328,4 +302,26 @@ describe('InlineAttachmentEditor 渲染与 GoalComposer 集成契约', () => {
     expect(composerSrc).toContain('附件将归入首个目标');
     expect(composerSrc).toContain('goals.state?.captureUndo');
   });
+});
+
+it('restores repeated references in the middle of multiline notes', () => {
+  const schema = getSchema([Document, Paragraph, Text, AttachmentReference]);
+  const item = { id: 'file', kind: 'file' as const, name: 'a.txt', offsets: [1, 4] };
+  const text = '左右\n前后';
+  const positions = new Map<string, number[]>();
+  expect(readDraft(schema.nodeFromJSON(content(text, [item])), positions)).toEqual({ text, items: [item] });
+  expect(positions.get(item.id)).toEqual([1, 4]);
+  expect(inlineParts(text, [item])).toEqual(['左', item, '右\n前', item, '后']);
+});
+
+it('distinguishes image URLs, mixed messages, text snapshots and unavailable clipboard images', () => {
+  const files = [new File(['png'], 'image.png', { type: 'image/png' })];
+  const mixed = { files, plainText: 'article', htmlHasImageAndText: true };
+  expect(shouldHandleComposerAttachmentPaste(mixed)).toBe(false);
+  expect(imagesToAttachBesidePastedText(mixed)).toEqual(files);
+  expect(imagesToAttachBesidePastedText({ ...mixed, bypassAutoAttachment: true })).toEqual([]);
+  expect(shouldHandleComposerAttachmentPaste({ ...mixed, htmlIsOnlyImage: true })).toBe(true);
+  expect(shouldHandleComposerAttachmentPaste({ files, plainText: 'image.png' })).toBe(true);
+  expect(clipboardImageNotReady({ files: [new File([], 'empty.png', { type: 'image/png' })],
+    types: ['Files'], folders: [], unreadyImages: 0 })).toBe(true);
 });

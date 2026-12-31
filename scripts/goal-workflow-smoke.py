@@ -18,6 +18,79 @@ def start_study(page, errors):
     page.get_by_text("跳过摘要，直接开始", exact=True).click()
 
 
+def check_attachment_history(browser):
+    p = browser.new_page(viewport={"width": 1250, "height": 780})
+    errors = []
+    p.on("pageerror", lambda error: errors.append(str(error)))
+    start_study(p, errors)
+    p.get_by_text("今日专注").filter(visible=True).first.click()
+    e = p.get_by_label("新增今日小目标").first
+    expect(e).to_be_visible()
+    e.fill("测试附件")
+    e.press("Control+Enter")
+    row = p.locator('.gt-live .gt-label').filter(has_text="测试附件").first
+    def note():
+        row.hover()
+        p.get_by_label('备注 测试附件',exact=True).first.click()
+        n = p.get_by_role('textbox',name='备注',exact=True)
+        expect(n).to_be_focused()
+        return n
+    n = note()
+    n.fill("内容")
+    n.press('End')
+    n.locator('xpath=ancestor::div[contains(@class,"iae-shell")]').locator('input[type=file]').set_input_files(dict(name='a.txt',mimeType='text/plain',buffer=b'hello'))
+    expect(n.locator('.iae-zoom')).to_have_count(1)
+    n.press('Control+a')
+    expect(n.locator('.composer-chip-range-selected').first).to_be_attached()
+    n.evaluate("""e=>{window.dt=new DataTransfer();e.dispatchEvent(new ClipboardEvent('copy',{clipboardData:dt,bubbles:true,cancelable:true}));return dt.types}""")
+    n.press('End')
+    n.press('Escape')
+    n = note()
+    expect(n.locator('.iae-zoom')).to_have_count(1)
+    n.press('Control+z')
+    expect(n.locator('.iae-zoom')).to_have_count(0)
+    n.press('Control+y')
+    expect(n.locator('.iae-zoom')).to_have_count(1)
+    n.press('End')
+    n.press_sequentially('after')
+    n.press('Control+Enter')
+    saved = p.locator('.gt-note-text').first
+    expect(saved).to_contain_text('after')
+    assert saved.text_content().index('a.txt') < saved.text_content().index('after')
+    p.get_by_role('button', name='编辑', exact=True).first.click()
+    edit = p.get_by_role('textbox', name='编辑备注', exact=True)
+    expect(edit.locator('.iae-zoom')).to_have_count(1)
+    assert edit.text_content().index('a.txt') < edit.text_content().index('after')
+    edit.press('Escape')
+    e.click()
+    e.focus()
+    e.evaluate("""e=>e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))""")
+    expect(e.locator('.iae-zoom')).to_have_count(1)
+    e.locator('.iae-zoom').click()
+    expect(p.locator('.iae-preview pre')).to_have_text('hello')
+    p.keyboard.press('Escape')
+    e.press('Control+a')
+    e.evaluate("""e=>e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))""")
+    expect(e.locator('.iae-zoom')).to_have_count(0)
+    for html, plain, expected, count in [
+        ('<p>article</p>', 'article', 'article', 0),
+        ('<p>message<img></p>', 'message', 'message', 1),
+        ('<img>', 'https://example.invalid/image', 'image.png', 1),
+    ]:
+        e.fill('')
+        e.evaluate('''(el, [html, plain]) => {
+          const data = new DataTransfer();
+          data.setData('text/html', html);
+          data.setData('text/plain', plain);
+          data.items.add(new File(['png'], 'image.png', {type:'image/png'}));
+          el.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data,bubbles:true,cancelable:true}));
+        }''', [html, plain])
+        expect(e).to_contain_text(expected)
+        expect(e.locator('.iae-zoom')).to_have_count(count)
+    assert not errors, errors
+    p.close()
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=chromium_executable())
     page = browser.new_page(viewport={"width": 1250, "height": 720})
@@ -722,6 +795,75 @@ with sync_playwright() as playwright:
     field = board.get_by_label("新增今日小目标")
     rows = board.locator(".gt-live .gt-label")
 
+    # Images and files are atomic inline references with no separate strip.
+    editor = board.locator(".iae-shell").first
+    # Paste must leave a real caret stop, even after moving away and clicking back.
+    field.fill("正文")
+    field.press("End")
+    field.evaluate("""el => {
+        const data = new DataTransfer();
+        data.items.add(new File(["example"], "notes.txt", {type: "text/plain"}));
+        el.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}));
+    }""")
+    chip = editor.locator(".iae-inline-chip")
+    expect(chip).to_have_count(1)
+    assert field.evaluate("el => el.querySelector('p').lastChild.textContent") == " "
+    field.press("Home")
+    assert field.evaluate("""el => {
+        const s = getSelection();
+        return s.isCollapsed && s.focusOffset === 0 && el.contains(s.focusNode);
+    }""")
+    chip.hover()  # Wait for the panel to finish moving before using screen coordinates.
+    assert chip.locator("button").evaluate("el => getComputedStyle(el).padding") == "0px"
+    box = chip.bounding_box()
+    page.mouse.click(box["x"] + box["width"] + 6, box["y"] + box["height"] / 2)
+    page.wait_for_function("""() => {
+        const s = getSelection();
+        const p = document.querySelector('.gt-board .iae-content p');
+        return s.focusNode === p.lastChild && s.focusOffset === 1 && s.isCollapsed;
+    }""", timeout=3000)
+    page.keyboard.insert_text("继续")
+    assert field.evaluate("el => el.querySelector('p').lastChild.textContent") == " 继续"
+    field.press("End")
+    for _ in range(3):
+        field.press("ArrowLeft")
+    field.press("ArrowLeft")
+    field.press("ArrowRight")
+    page.keyboard.insert_text("右侧")
+    assert field.evaluate("el => el.querySelector('p').lastChild.textContent") == "右侧 继续"
+    expect(editor.locator(".iae-preview")).to_have_count(0)
+    field.fill("附件草稿")
+    field.press("End")
+    editor.locator('input[type="file"]').set_input_files([
+        {"name": "样例.png", "mimeType": "image/png", "buffer": editor.screenshot()},
+        {"name": "很长的评审资料文件名称与修改记录.txt", "mimeType": "text/plain", "buffer": b"example"},
+    ])
+    expect(editor.locator(".iae-inline-chip")).to_have_count(2)
+    expect(editor.locator(".iae-strip, .iae-thumb-card")).to_have_count(0)
+    for index in range(2):
+        editor.locator(".iae-zoom").nth(index).click()
+        expect(editor.locator(".iae-preview")).to_be_visible()
+        if not index:
+            expect(editor.locator(".iae-preview img")).to_be_visible()
+            page.keyboard.press("ArrowRight")
+        expect(editor.locator(".iae-preview pre")).to_have_text("example")
+        page.keyboard.press("Escape")
+        expect(editor.locator(".iae-preview")).to_have_count(0)
+    expect(editor.locator(".iae-inline-chip img")).to_have_count(0)
+    field.press("End")
+    field.press("Backspace")  # The trailing space is editable.
+    expect(editor.locator(".iae-inline-chip")).to_have_count(2)
+    field.press("Backspace")
+    field.press("Control+z")
+    expect(editor.locator(".iae-inline-chip")).to_have_count(2)
+    field.press("Control+y")
+    expect(editor.locator(".iae-inline-chip")).to_have_count(1)
+    field.press("Backspace")
+    field.press("Backspace")
+    expect(editor.locator(".iae-inline-chip")).to_have_count(0)
+    expect(field).to_have_text("附件草稿")
+    field.fill("")
+
     for i in range(26):
         add(f"滚动测试{i}")
     anchor = board.locator(".gt-live .gt-more").nth(12)
@@ -867,6 +1009,7 @@ with sync_playwright() as playwright:
         editor.fill(text)
         editor.press("Control+Enter")
         expect(editor).to_have_text("")
+        expect(editor).to_have_attribute("contenteditable", "true")
     editor.fill("未保存的草稿")
     editor.press("Escape")
     page.evaluate("""Object.defineProperty(navigator, 'clipboard', { configurable:true,
@@ -1023,4 +1166,5 @@ with sync_playwright() as playwright:
     memo.get_by_role("button", name="全部展开", exact=True).click()
     expect(memo.get_by_label("标记完成 买书", exact=True)).to_be_visible()
     memo.close()
+    check_attachment_history(browser)
     browser.close()

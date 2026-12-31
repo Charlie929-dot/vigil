@@ -46,120 +46,6 @@
   pointer-events: none;
 }
 
-.iae-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px 5px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
-}
-
-.iae-thumb-card {
-  position: relative;
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background: color-mix(in srgb, var(--surface) 75%, var(--accent-soft));
-  flex: none;
-}
-
-.iae-thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.iae-thumb-fallback {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--accent);
-}
-
-.iae-thumb-card .iae-strip-remove {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: rgba(15, 23, 28, 0.72);
-  color: #fff;
-  opacity: 0.88;
-}
-
-.iae-thumb-card .iae-strip-remove:hover {
-  opacity: 1;
-  background: rgba(15, 23, 28, 0.92);
-}
-
-.iae-file-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 196px;
-  height: 26px;
-  padding: 0 5px 0 7px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background: color-mix(in srgb, var(--surface) 82%, var(--accent-soft));
-  color: var(--ink);
-  font-size: 11.5px;
-  line-height: 1;
-  min-width: 0;
-}
-
-.iae-file-pill.is-existing {
-  background: color-mix(in srgb, var(--surface) 94%, var(--border));
-  color: var(--ink-secondary, var(--ink));
-}
-
-.iae-file-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  color: var(--accent);
-}
-
-.iae-file-pill.is-existing .iae-file-icon {
-  color: var(--ink-tertiary, var(--ink-secondary));
-}
-
-.iae-file-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.iae-strip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink-tertiary, var(--ink-secondary));
-  cursor: pointer;
-  flex: none;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.iae-strip-remove:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger, #b95839) 14%, transparent);
-  color: var(--danger, #b95839);
-}
-
 .iae-body {
   position: relative;
   display: flex;
@@ -187,6 +73,7 @@
   outline: none;
   white-space: pre-wrap;
   word-break: break-word;
+  outline-offset: -2px;
 }
 
 .iae-shell.is-note .iae-content {
@@ -244,73 +131,194 @@
   display: none;
 }
 
-.iae-chip-host {
-  display: inline-flex;
-  vertical-align: middle;
-}
-
-.iae-inline-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 158px;
-  height: 20px;
-  padding: 0 4px 0 5px;
-  margin: 0 2px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 58%, var(--surface));
-  color: var(--ink);
-  font-size: 11.5px;
-  line-height: 1;
-  user-select: none;
-  vertical-align: middle;
-}
-
-.iae-inline-chip-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  object-fit: cover;
-  flex: none;
-}
-
-.iae-inline-chip-icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent);
-  flex: none;
-}
-
-.iae-inline-chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.iae-inline-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--ink-tertiary, var(--ink-secondary));
-  cursor: pointer;
-  flex: none;
-}
-
-.iae-inline-chip-remove:hover {
-  background: color-mix(in srgb, var(--danger, #b95839) 16%, transparent);
-  color: var(--danger, #b95839);
-}
-
 .iae-multi-hint {
   font-size: 11.5px;
   color: var(--ink-tertiary);
   margin: 2px 2px 0;
+}
+
+/* T3 Code ContextChip.tsx and ComposerPromptEditorTiptap.tsx, MIT (composer/LICENSE.txt). */
+.iae-content .node-composer-context-reference,
+.iae-inline-chip {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  user-select: none;
+  align-items: baseline;
+}
+
+.iae-content[data-idle-caret] { caret-animation: manual; }
+.iae-content .composer-chip-range-selected::after,
+.iae-content .ProseMirror-selectednode::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: Highlight;
+  opacity: .3;
+  border-radius: 4px;
+}
+
+.iae-inline-chip [data-slot="context-chip"] {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: .2em;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: currentColor;
+  font: inherit;
+  font-weight: 500;
+  line-height: normal;
+  cursor: pointer;
+}
+
+.iae-zoom svg {
+  display: block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.iae-zoom [data-slot="context-chip-label"] {
+  display: block;
+  min-width: 0;
+  align-self: baseline;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline 1px transparent;
+  text-underline-offset: .2em;
+  transition: text-decoration-color .15s;
+}
+
+.iae-zoom:hover [data-slot="context-chip-label"] { text-decoration-color: currentColor; }
+.iae-suffix { margin-inline-start: .33em; font-size: .8em; }
+
+.iae-shell button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.iae-preview {
+  margin: auto;
+  padding: 0;
+  width: min(820px, 92vw);
+  max-width: 92vw;
+  max-height: 90vh;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.iae-preview::backdrop {
+  background: rgb(12 17 23 / 65%);
+}
+
+.iae-preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.iae-preview header span {
+  flex: 1;
+  text-align: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iae-preview header button, .iae-pages button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: inherit;
+  cursor: pointer;
+}
+
+
+.iae-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+}
+
+.iae-content .ProseMirror-separator {
+  display: inline !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+}
+
+.iae-viewer {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-height: 120px;
+  max-height: calc(90vh - 50px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--surface) 94%, var(--ink));
+  border-top: 1px solid var(--border);
+}
+
+.iae-viewer img, .iae-viewer video, .iae-viewer audio {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+}
+
+.iae-viewer pre {
+  box-sizing: border-box;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  padding: 18px;
+  align-self: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.65 ui-monospace, monospace;
+  user-select: text;
+}
+
+.iae-viewer canvas { max-width: 100%; }
+
+.iae-pages {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  background: var(--surface);
+  border-radius: 8px;
+}
+
+.iae-viewer [role="alert"] { padding: 20px; }
+.iae-shell.is-disabled .iae-inline-chip { pointer-events: none; }
+
+.app-shell .iae-shell .iae-content:focus-visible { outline: none; box-shadow: none; }
+.iae-viewer { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 520px) {
+  .iae-preview header { gap: 4px; padding-inline: 6px; }
+  .iae-preview header button { width: 24px; }
 }

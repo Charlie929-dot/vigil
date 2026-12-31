@@ -224,7 +224,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
     page.get_by_text('跳过摘要，直接开始', exact=True).click()
     page.locator('[data-tour="orbit-action-0"]').click()
     expect(page.locator('.ag-time')).to_have_text('25:00')
-    page.locator('[data-tour="goals-input"] textarea').fill('已有目标')
+    page.locator('[data-tour="goals-input"] .iae-content').fill('已有目标')
     page.locator('[data-tour="goal-submit-btn"]').click()
     expect(page.locator('.gt-item')).to_contain_text('已有目标')
     page.locator('[data-tour="timer-primary-btn"]').click()
