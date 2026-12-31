@@ -2626,6 +2626,7 @@ if (doctorMode) {
       if (initialize && reply.result && !reply.error) {
         notifyTools = true;
         revision ??= 'pending';
+        if (latestAdapterUpgrade) applyAdapterUpgradeNotice(latestAdapterUpgrade);
         startEventWatch();
       }
     }

@@ -371,6 +371,48 @@ describe('full-mode server & companion integration', () => {
     expect(peerRow.adapterStatus).toBeUndefined();
   });
 
+  it('omits todayGoals on goal write actions while attaching adapterUpgrade on version/catalog mismatch', async () => {
+    await setupServer();
+    const peer = await pairNewPeer('WriteMismatchAgent');
+
+    const mismatchRes = await fetch(`${companionUrl}/api/companion`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${peer.token}`,
+        'Content-Type': 'application/json',
+        [ADAPTER_VERSION_HEADER]: OLD_VERSION,
+        [CATALOG_REVISION_HEADER]: OLD_CATALOG,
+      },
+      body: JSON.stringify({ action: 'vigil_create_goal', id: 'write-mismatch-1', name: '版本不一致写入回归' }),
+    });
+    expect(mismatchRes.status).toBe(200);
+    expect(mismatchRes.headers.get(ADAPTER_UPGRADE_HEADER)).toBe('adapter_outdated');
+    const mismatchData = await mismatchRes.json();
+    expect(mismatchData.ok).toBe(true);
+    expect('todayGoals' in mismatchData.result).toBe(false);
+    expect(mismatchData.result.todayGoals).toBeUndefined();
+    expect(mismatchData.result.adapterUpgrade?.status).toBe('adapter_outdated');
+    expect(mismatchData.result.adapterUpgrade?.upgradeRequired).toBe(true);
+
+    const matchedRes = await fetch(`${companionUrl}/api/companion`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${peer.token}`,
+        'Content-Type': 'application/json',
+        [ADAPTER_VERSION_HEADER]: VIGIL_VERSION,
+        [CATALOG_REVISION_HEADER]: CATALOG_REVISION,
+      },
+      body: JSON.stringify({ action: 'vigil_create_goal', id: 'write-matched-1', name: '版本一致写入回归' }),
+    });
+    expect(matchedRes.status).toBe(200);
+    expect(matchedRes.headers.get(ADAPTER_UPGRADE_HEADER)).toBeNull();
+    const matchedData = await matchedRes.json();
+    expect(matchedData.ok).toBe(true);
+    expect('todayGoals' in matchedData.result).toBe(false);
+    expect(matchedData.result.todayGoals).toBeUndefined();
+    expect(matchedData.result.adapterUpgrade).toBeUndefined();
+  });
+
   it('evaluates adapterVersion & catalogRevision in RelayHub hello/welcome and presence snapshot', async () => {
     const relayDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-relay-'));
     const relay = new VigilRelayHub({

@@ -857,7 +857,8 @@ export function createCompanions(store, config, request, pruneRules) {
       return attach({status:'denied'});
     }
     if (GOAL_WRITE_ACTIONS.has(input.action)) {
-      return result;
+      const upgrade = peerAdapterUpgrade(peer);
+      return upgrade ? { ...result, adapterUpgrade: upgrade } : result;
     }
     const playbook = currentGoalPlaybook();
     if (!requests.online(peer)) {
