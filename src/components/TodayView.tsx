@@ -1561,8 +1561,19 @@ export function TodayView({
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
-              trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})} data-tool="command">
-                <Trash2 size={13}/> 已删除 {goals.state.trash.length}</button>}
+              trash={!!goals.state?.trash.length && (
+                <button
+                  type="button"
+                  className="btn btn-sm gt-bar-icon gt-bar-trash"
+                  aria-label={`已删除 ${goals.state.trash.length} 项`}
+                  title={`已删除 ${goals.state.trash.length} 项`}
+                  onClick={() => showGoalPanel({ kind: 'trash' })}
+                  data-tool="command"
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>{goals.state.trash.length}</span>
+                </button>
+              )}
               />
           </section>
         </div>

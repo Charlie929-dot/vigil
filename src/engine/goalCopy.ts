@@ -10,6 +10,8 @@ export interface SubtreeItem {
   depth: number;
 }
 
+export type SelectionState = 'unchecked' | 'indeterminate' | 'checked';
+
 const MAX_TREE_DEPTH = 32;
 
 function getTaskChildren(tasks: Task[], parentId: string, childrenByParent?: Map<string, Task[]>): Task[] {
@@ -36,6 +38,59 @@ export function subtreeItems(
   };
   visit(root, 0);
   return result;
+}
+
+export function subtreeIds(
+  tasks: Task[],
+  rootId: string,
+  childrenByParent?: Map<string, Task[]>,
+  allowedIds?: ReadonlySet<string>,
+): string[] {
+  const ids = subtreeItems(tasks, rootId, childrenByParent).map((item) => item.task.id);
+  return allowedIds ? ids.filter((id) => allowedIds.has(id)) : ids;
+}
+
+export function getSubtreeSelectionState(
+  tasks: Task[],
+  nodeId: string,
+  selectedIds: ReadonlySet<string>,
+  childrenByParent?: Map<string, Task[]>,
+  allowedIds?: ReadonlySet<string>,
+): SelectionState {
+  const ids = subtreeIds(tasks, nodeId, childrenByParent, allowedIds);
+  if (!ids.length) return 'unchecked';
+  let count = 0;
+  for (const id of ids) {
+    if (selectedIds.has(id)) count++;
+  }
+  if (count === 0) return 'unchecked';
+  if (count === ids.length) return 'checked';
+  return 'indeterminate';
+}
+
+export function toggleSubtreeSelection(
+  tasks: Task[],
+  nodeId: string,
+  selectedIds: readonly string[],
+  childrenByParent?: Map<string, Task[]>,
+  allowedIds?: ReadonlySet<string>,
+): string[] {
+  const ids = subtreeIds(tasks, nodeId, childrenByParent, allowedIds);
+  if (!ids.length) return [...selectedIds];
+  const currentSet = new Set(selectedIds);
+  const allSelected = ids.every((id) => currentSet.has(id));
+  if (allSelected) {
+    const removeSet = new Set(ids);
+    return selectedIds.filter((id) => !removeSet.has(id));
+  }
+  const next = [...selectedIds];
+  for (const id of ids) {
+    if (!currentSet.has(id)) {
+      currentSet.add(id);
+      next.push(id);
+    }
+  }
+  return next;
 }
 
 export function selectUncompletedIds(tasks: Task[]): string[] {

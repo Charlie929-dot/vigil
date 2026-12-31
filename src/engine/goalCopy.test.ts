@@ -3,6 +3,9 @@ import type { FocusTask as Task } from '../types';
 import {
   COPY_FIELDS,
   subtreeItems,
+  subtreeIds,
+  getSubtreeSelectionState,
+  toggleSubtreeSelection,
   selectUncompletedIds,
   rootGoalIdForTask,
   uniqueRootGoalIds,
@@ -291,5 +294,66 @@ describe('goalCopy', () => {
       () => active,
     );
     expect(partial.size).toBe(0);
+  });
+
+  it('computes subtree selection state (unchecked, indeterminate, checked) accurately', () => {
+    const tasks = [
+      makeTask('r1', { name: '父目标', folded: true }),
+      makeTask('c1', { name: '子1', parentId: 'r1' }),
+      makeTask('c2', { name: '子2', parentId: 'r1' }),
+      makeTask('g1', { name: '孙1', parentId: 'c1' }),
+    ];
+
+    expect(subtreeIds(tasks, 'r1')).toEqual(['r1', 'c1', 'g1', 'c2']);
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set())).toBe('unchecked');
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(['r1', 'c1', 'g1', 'c2']))).toBe('checked');
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(['c1', 'g1']))).toBe('indeterminate');
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(['r1']))).toBe('indeterminate');
+    expect(getSubtreeSelectionState(tasks, 'c1', new Set(['c1', 'g1']))).toBe('checked');
+    expect(getSubtreeSelectionState(tasks, 'c1', new Set(['g1']))).toBe('indeterminate');
+    expect(getSubtreeSelectionState(tasks, 'g1', new Set(['g1']))).toBe('checked');
+    expect(getSubtreeSelectionState(tasks, 'g1', new Set())).toBe('unchecked');
+    expect(getSubtreeSelectionState(tasks, 'missing', new Set(['r1']))).toBe('unchecked');
+
+    // Respects allowedIds filter (e.g. search results)
+    const allowed = new Set(['r1', 'c2']);
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(['r1', 'c2']), undefined, allowed)).toBe('checked');
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(['r1']), undefined, allowed)).toBe('indeterminate');
+  });
+
+  it('cascades parent toggle to all descendants (including folded) and unchecks when all checked', () => {
+    const tasks = [
+      makeTask('r1', { name: '父目标', folded: true }),
+      makeTask('c1', { name: '子1', parentId: 'r1' }),
+      makeTask('g1', { name: '孙1', parentId: 'c1' }),
+      makeTask('c2', { name: '子2', parentId: 'r1' }),
+      makeTask('r2', { name: '其他目标' }),
+    ];
+
+    // Toggle unchecked parent -> selects entire subtree while preserving unrelated r2
+    const afterSelectAll = toggleSubtreeSelection(tasks, 'r1', ['r2']);
+    expect(afterSelectAll).toEqual(['r2', 'r1', 'c1', 'g1', 'c2']);
+
+    // Toggle a leaf child -> unchecks only that leaf, parent becomes indeterminate
+    const afterUncheckLeaf = toggleSubtreeSelection(tasks, 'g1', afterSelectAll);
+    expect(afterUncheckLeaf).toEqual(['r2', 'r1', 'c1', 'c2']);
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(afterUncheckLeaf))).toBe('indeterminate');
+    expect(getSubtreeSelectionState(tasks, 'c1', new Set(afterUncheckLeaf))).toBe('indeterminate');
+
+    // Toggle indeterminate parent -> selects all missing descendants
+    const afterReCheckParent = toggleSubtreeSelection(tasks, 'r1', afterUncheckLeaf);
+    expect(afterReCheckParent).toEqual(['r2', 'r1', 'c1', 'c2', 'g1']);
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(afterReCheckParent))).toBe('checked');
+
+    // Toggle fully checked parent -> unchecks entire subtree while keeping r2
+    const afterUncheckAll = toggleSubtreeSelection(tasks, 'r1', afterReCheckParent);
+    expect(afterUncheckAll).toEqual(['r2']);
+    expect(getSubtreeSelectionState(tasks, 'r1', new Set(afterUncheckAll))).toBe('unchecked');
+
+    // With allowedIds, only allowed nodes are toggled
+    const allowed = new Set(['r1', 'c2']);
+    const afterFiltered = toggleSubtreeSelection(tasks, 'r1', [], undefined, allowed);
+    expect(afterFiltered).toEqual(['r1', 'c2']);
+    expect(toggleSubtreeSelection(tasks, 'r1', afterFiltered, undefined, allowed)).toEqual([]);
   });
 });
