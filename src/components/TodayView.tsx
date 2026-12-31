@@ -10,6 +10,7 @@ import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBr
 import {
   enterAppFullscreen,
   exitAppFullscreen,
+  shouldBlockLockedMemoKey,
   waitForFullscreenViewport,
   type ZenFullscreenStatus,
 } from '../engine/fullscreen';
@@ -560,10 +561,13 @@ export function TodayView({
     clearUnlockResetTimer();
   }, [clearPureHintTimer, clearUnlockResetTimer]);
 
-  // When fullscreen lock is active, swallow all keyboard input without waking pure mode.
+  // When fullscreen lock is active, swallow keyboard input without waking pure mode,
+  // except safe typing/editing inside an open Focus Memo dialog or panel.
+  const zenMemoOpen = focusMemo?.mode === 'record' || Boolean(focusMemo?.panel);
   useEffect(() => {
     if (!zen || !zenLocked) return;
     const blockKey = (e: KeyboardEvent) => {
+      if (zenMemoOpen && !shouldBlockLockedMemoKey(e)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation?.();
@@ -576,7 +580,7 @@ export function TodayView({
       window.removeEventListener('keyup', blockKey, true);
       window.removeEventListener('keypress', blockKey, true);
     };
-  }, [zen, zenLocked]);
+  }, [zen, zenLocked, zenMemoOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -859,7 +863,7 @@ export function TodayView({
         </div>
         <div className="afterglow-top-tools">
           <div className="ag-window-tools">
-            {focusMemo && !zenLocked && (
+            {focusMemo && (
               <button type="button" className="ag-tool-btn" aria-label="专注备忘" title="专注备忘"
                 data-tool="command" onClick={focusMemo.open}><NotebookPen size={16} /></button>
             )}
@@ -1610,7 +1614,7 @@ export function TodayView({
           aria-label={effectiveZenPhase === 'exiting' ? undefined : '沉浸专注模式'}
           aria-hidden={effectiveZenPhase === 'exiting' ? true : undefined}
         >
-          {focusMemo?.panel && !zenLocked ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(true)}
+          {focusMemo?.panel ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(true)}
           {pureHint && (
             <div className="ag-pure-hint" role="status">{pureHint}</div>
           )}
@@ -1637,8 +1641,19 @@ export function TodayView({
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
-              trash={!!goals.state?.trash.length && <button onClick={()=>showGoalPanel({kind:'trash'})} data-tool="command">
-                <Trash2 size={13}/> 已删除 {goals.state.trash.length}</button>}
+              trash={!!goals.state?.trash.length && (
+                <button
+                  type="button"
+                  className="btn btn-sm gt-bar-icon gt-bar-trash"
+                  aria-label={`已删除 ${goals.state.trash.length} 项`}
+                  title={`已删除 ${goals.state.trash.length} 项`}
+                  onClick={() => showGoalPanel({ kind: 'trash' })}
+                  data-tool="command"
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>{goals.state.trash.length}</span>
+                </button>
+              )}
               />
           </section>
         </div>

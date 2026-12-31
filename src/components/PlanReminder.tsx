@@ -2,7 +2,7 @@
 import { Bell, BellOff, CalendarClock, Check, ChevronDown, Clock, Crosshair, MoreHorizontal, Plus } from 'lucide-react';
 import { preferences, inTour } from '../engine/tourFrame';
 import type { useGoals } from '../engine/useGoals';
-import { alarmLabel, dueAlerts, groupDueAlerts, type DueAlert, type DueAlertGroup } from '../engine/planAlerts';
+import { alarmLabel, dueAlerts, groupDueAlerts, planAlertPhase, type DueAlert, type DueAlertGroup } from '../engine/planAlerts';
 import { PLAN_ALERTS_KEY, readPlanAlerts } from '../engine/planAlertStore';
 import type { FocusTask } from '../types';
 import './PlanReminder.css';
@@ -519,32 +519,38 @@ export function PlanReminder({
     if (!group.children.length) return null;
     return (
       <div className="plan-reminder-group-children" aria-label="同时到期的子任务">
-        {group.children.map((child) => (
-          <div key={child.id} className="plan-reminder-child">
-            <span className="plan-reminder-child-time">{formatShortTime(Number(child.task.plan))}</span>
-            <span className="plan-reminder-child-name">{child.task.name}</span>
-            <button
-              type="button"
-              className="plan-reminder-mini"
-              disabled={!!busyId}
-              aria-label={`标记完成 ${child.task.name}`}
-              onClick={() => void complete(child, child.dismissIds)} data-tool="command"
-            >
-              <Check size={12} aria-hidden="true" />
-              完成
-            </button>
-            {onLocate && (
+        {group.children.map((child) => {
+          const childPhase = planAlertPhase(child.task, now);
+          return (
+            <div key={child.id} className="plan-reminder-child">
+              <span className="plan-reminder-child-time" data-phase={childPhase}>
+                {formatShortTime(Number(child.task.plan))}
+                {childPhase === 'overdue' ? ' · 已过期' : ''}
+              </span>
+              <span className="plan-reminder-child-name">{child.task.name}</span>
               <button
                 type="button"
                 className="plan-reminder-mini"
-                aria-label={`定位 ${child.task.name}`}
-                onClick={() => onLocate(child.task.id)} data-tool="command"
+                disabled={!!busyId}
+                aria-label={`标记完成 ${child.task.name}`}
+                onClick={() => void complete(child, child.dismissIds)} data-tool="command"
               >
-                定位
+                <Check size={12} aria-hidden="true" />
+                完成
               </button>
-            )}
-          </div>
-        ))}
+              {onLocate && (
+                <button
+                  type="button"
+                  className="plan-reminder-mini"
+                  aria-label={`定位 ${child.task.name}`}
+                  onClick={() => onLocate(child.task.id)} data-tool="command"
+                >
+                  定位
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -583,6 +589,7 @@ export function PlanReminder({
     const group = groups[0];
     const item = group.primary;
     const task = item.task;
+    const phase = planAlertPhase(task, now);
     const planTime = Number(task.plan);
     const planDate = new Date(planTime);
     const extraCount = group.children.length;
@@ -604,8 +611,12 @@ export function PlanReminder({
           </span>
           <div className="plan-reminder-heading">
             <div className="plan-reminder-kicker-row">
-              <span className="plan-reminder-kicker">
-                {item.minutes ? alarmLabel(item.minutes) : '准时提醒'}
+              <span className="plan-reminder-kicker" data-phase={phase}>
+                {phase === 'overdue'
+                  ? '计划已过期'
+                  : phase === 'upcoming' && item.minutes
+                    ? alarmLabel(item.minutes)
+                    : '准时提醒'}
               </span>
               {extraCount > 0 && (
                 <span className="plan-reminder-queue-badge" title={`包含 ${extraCount} 个子任务提醒`}>
@@ -679,7 +690,11 @@ export function PlanReminder({
         </span>
         <div className="plan-reminder-heading">
           <div className="plan-reminder-kicker-row">
-            <span className="plan-reminder-kicker">多项计划提醒已到期</span>
+            <span className="plan-reminder-kicker">
+              {groups.every((g) => planAlertPhase(g.primary.task, now) === 'overdue')
+                ? '多项计划提醒已过期'
+                : '多项计划提醒已到期'}
+            </span>
             <span className="plan-reminder-queue-badge" title={`共 ${groups.length} 组提醒到期`}>
               +{groups.length - 1}
             </span>
@@ -702,6 +717,7 @@ export function PlanReminder({
         {groups.map((group) => {
           const item = group.primary;
           const task = item.task;
+          const phase = planAlertPhase(task, now);
           return (
             <div key={group.rootId} className="plan-reminder-row">
               <div className="plan-reminder-row-head">
@@ -711,9 +727,13 @@ export function PlanReminder({
                   )}
                   <strong>{task.name}</strong>
                 </div>
-                <span className="plan-reminder-row-time">
+                <span className="plan-reminder-row-time" data-phase={phase}>
                   {formatShortTime(Number(task.plan))}
-                  {item.minutes ? ` · ${alarmLabel(item.minutes)}` : ''}
+                  {phase === 'overdue'
+                    ? ' · 已过期'
+                    : phase === 'upcoming' && item.minutes
+                      ? ` · ${alarmLabel(item.minutes)}`
+                      : ''}
                 </span>
               </div>
               {renderChildren(group)}

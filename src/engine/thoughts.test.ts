@@ -8,6 +8,7 @@ import type {
   GuardianOverview,
 } from '../types';
 import { buildLauncherThoughts, sanitizeLauncherThoughts, thoughtActions, thoughtKinds, thoughtNavigation, type LauncherThoughtInput } from './thoughts';
+import { guardianWork } from './guardianWork';
 
 import { migrateGoals } from './goals';
 import { locateThought } from './thoughtTarget';
@@ -110,9 +111,12 @@ describe('launcher thoughts builder', () => {
   });
 
   it('等待补充与审批中分别定位到对应记录', () => {
-    const data = { history: [pendingRow(), pendingRow({
-      key: 'missing', decision: 'need_info', own: true, expires: Date.now() + 60000,
-    })] } as GuardianOverview;
+    const data = { history: [
+      pendingRow({ expires: Date.now() + 60000 }),
+      pendingRow({
+        key: 'missing', decision: 'need_info', own: true, expires: Date.now() + 60000,
+      }),
+    ] } as GuardianOverview;
     const notice = { kind: 'guardian', action: 'guardian', text: '' } as const;
     expect(locateThought({ ...notice, id: 'guardian:missing:1' }, [], undefined, data).record).toBe('missing');
     expect(locateThought({ ...notice, id: 'guardian:pending:1' }, [], undefined, data).record).toBe('device:req-1');
@@ -159,6 +163,92 @@ describe('launcher thoughts builder', () => {
       tasks: [planned],
       alerts: { [alertId]: NOW + 60_000 },
     })).some((thought) => thought.kind === 'plan')).toBe(false);
+  });
+
+  it('计划气泡按真实时间区分即将开始 / 到点 / 已过期，并同步隐私文案与定位', () => {
+    // 有 planEnd
+    const withEnd = task({ plan: NOW + 10 * 60_000, planEnd: NOW + 40 * 60_000, remind: [15, 0] });
+    const upcoming = buildLauncherThoughts(baseInput({ tasks: [withEnd], now: NOW }))[0];
+    expect(upcoming.text).toMatch(/^「整理访谈笔记」将在 \d{2}:\d{2} 开始$/);
+    expect(textOf(baseInput({ tasks: [withEnd], now: NOW, privacy: true }))).toContain('有 1 项计划即将开始');
+
+    const due = buildLauncherThoughts(baseInput({ tasks: [withEnd], now: NOW + 10 * 60_000 }))[0];
+    expect(due.text).toBe('计划时间到了：「整理访谈笔记」');
+    expect(textOf(baseInput({ tasks: [withEnd], now: NOW + 10 * 60_000, privacy: true }))).toContain('有 1 项计划到点提醒');
+
+    const overdue = buildLauncherThoughts(baseInput({ tasks: [withEnd], now: NOW + 40 * 60_000 }))[0];
+    expect(overdue.text).toBe('计划已过期：「整理访谈笔记」');
+    expect(textOf(baseInput({ tasks: [withEnd], now: NOW + 40 * 60_000, privacy: true }))).toContain('有 1 项计划已过期');
+
+    // 无 planEnd：+14m59s 仍为 due，+15m 为 overdue
+    const noEnd = task({ plan: NOW, planEnd: undefined, remind: [0] });
+    expect(textOf(baseInput({ tasks: [noEnd], now: NOW + 14 * 60_000 + 59_000 }))).toContain('计划时间到了：「整理访谈笔记」');
+    expect(textOf(baseInput({ tasks: [noEnd], now: NOW + 15 * 60_000 }))).toContain('计划已过期：「整理访谈笔记」');
+
+    // 仅提前提醒 remind: [15] 过点后自动转为到点与过期
+    const advanceOnly = task({ plan: NOW + 15 * 60_000, planEnd: undefined, remind: [15] });
+    expect(textOf(baseInput({ tasks: [advanceOnly], now: NOW }))).toMatch(/将在 \d{2}:\d{2} 开始/);
+    expect(textOf(baseInput({ tasks: [advanceOnly], now: NOW + 15 * 60_000 }))).toContain('计划时间到了：「整理访谈笔记」');
+    expect(textOf(baseInput({ tasks: [advanceOnly], now: NOW + 30 * 60_000 }))).toContain('计划已过期：「整理访谈笔记」');
+
+    // 重复任务携带 planEnd 时次日准确判断 due / overdue
+    const day1Start = +new Date(2026, 1, 1, 9, 0);
+    const day1End = +new Date(2026, 1, 1, 9, 45);
+    const recurring = task({ plan: day1Start, planEnd: day1End, repeat: 'daily', remind: [0] });
+    expect(textOf(baseInput({ tasks: [recurring], now: +new Date(2026, 1, 2, 9, 30) }))).toContain('计划时间到了：「整理访谈笔记」');
+    expect(textOf(baseInput({ tasks: [recurring], now: +new Date(2026, 1, 2, 9, 45) }))).toContain('计划已过期：「整理访谈笔记」');
+
+    // 各阶段均可通过 locateThought 正确定位到任务
+    expect(locateThought(upcoming, [withEnd]).task).toBe(withEnd.id);
+    expect(locateThought(due, [withEnd]).task).toBe(withEnd.id);
+    expect(locateThought(overdue, [withEnd]).task).toBe(withEnd.id);
+  });
+
+  it.each([
+    ['提前+准时', [15, 0]],
+    ['仅提前', [15]],
+  ])('两档去重（%s）：叉掉即将开始后到点仍提醒，叉掉到点后过期不重播', (_, remind) => {
+    const planned = task({ plan: NOW + 15 * 60_000, planEnd: undefined, remind });
+    const plansAt = (now: number) =>
+      buildLauncherThoughts(baseInput({ tasks: [planned], now })).filter(t => t.kind === 'plan');
+
+    // 未叉掉时从 upcoming -> due -> overdue 持续展示并自动更新文案
+    const tUpcoming = plansAt(NOW);
+    const q1 = reconcileThoughts(emptyThoughtQueue, tUpcoming);
+    expect(q1.pending).toEqual([tUpcoming[0].id]);
+    const tDue = plansAt(NOW + 15 * 60_000);
+    const q2 = reconcileThoughts(q1, tDue);
+    expect(q2.pending).toEqual([tDue[0].id]);
+    const tOverdue = plansAt(NOW + 30 * 60_000);
+    const q3 = reconcileThoughts(q2, tOverdue);
+    expect(q3.pending).toEqual([tOverdue[0].id]);
+    expect(tOverdue[0].id).toBe(tDue[0].id);
+
+    // 叉掉 upcoming 后，进入 due 时再次提醒一次
+    const dismissedUpcoming = consumeThought(q1, tUpcoming[0].id, tUpcoming);
+    expect(dismissedUpcoming.pending).toEqual([]);
+    const wokenAtDue = reconcileThoughts(dismissedUpcoming, tDue);
+    expect(wokenAtDue.pending).toEqual([tDue[0].id]);
+
+    // 叉掉 due 后，进入 overdue 不再重播
+    const dismissedDue = consumeThought(wokenAtDue, tDue[0].id, tDue);
+    expect(dismissedDue.pending).toEqual([]);
+    expect(reconcileThoughts(dismissedDue, tOverdue).pending).toEqual([]);
+  });
+
+  it('guardianWork 与悬浮球过滤已过期的 pending 审批记录', () => {
+    const expired = pendingRow({ key: 'device:expired', id: 'expired', expires: NOW });
+    const active = pendingRow({ key: 'device:active', id: 'active', app: 'steam', expires: NOW + 60_000 });
+    const data = { daily: 45, remaining: 30, fresh: true, history: [expired, active] } as GuardianOverview;
+
+    const work = guardianWork(data, undefined, false, NOW);
+    expect(work.pendingRows.map(r => r.key)).toEqual(['device:active']);
+
+    const onlyExpired = { daily: 45, remaining: 30, fresh: true, history: [expired] } as GuardianOverview;
+    expect(guardianWork(onlyExpired, undefined, false, NOW).pendingRows).toEqual([]);
+    expect(buildLauncherThoughts(baseInput({
+      guardian: { data: onlyExpired, busy: false, pendingProposals: 0, needsSetup: false },
+    })).some(t => t.id.startsWith('guardian:pending:'))).toBe(false);
   });
 
   it('分组新增子任务时提醒，关闭后缩组、重启和切换隐私模式均不重播', () => {

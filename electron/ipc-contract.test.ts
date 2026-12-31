@@ -71,6 +71,7 @@ const DESKTOP_API_NON_SIM_ROLES: Record<
   minimizeOrb: 'desktop_window_or_orb',
   setFullScreen: 'desktop_window_or_orb',
   setZenLock: 'desktop_window_or_orb',
+  setZenMemoInput: 'desktop_window_or_orb',
   setZenDnd: 'desktop_window_or_orb',
   setTheme: 'desktop_window_or_orb',
   onZenLeave: 'desktop_window_or_orb',

@@ -157,3 +157,54 @@ export async function setZenDnd(enabled: boolean, system = false): Promise<boole
   }
   return false;
 }
+
+// Desktop scoped input allowlist for Focus Memo while fullscreen lock remains active.
+export async function setZenMemoInput(allowed: boolean): Promise<boolean> {
+  if (typeof window === 'undefined' || inTour) return false;
+  const desktop = window.vigilDesktop;
+  if (desktop?.setZenMemoInput) {
+    try {
+      return Boolean(await desktop.setZenMemoInput(Boolean(allowed)));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+const LOCKED_MEMO_CTRL_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y']);
+const LOCKED_MEMO_CTRL_NAV_KEYS = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Backspace', 'Delete',
+]);
+const LOCKED_MEMO_CTRL_SHIFT_NAV_KEYS = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End',
+]);
+
+export interface LockedMemoKeyEvent {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  target: EventTarget | null;
+}
+
+// While fullscreen lock is active and Focus Memo is open, only allow safe keys
+// whose target is inside the memo UI; keep blocking escape/system shortcuts and outside targets.
+export function shouldBlockLockedMemoKey(e: LockedMemoKeyEvent): boolean {
+  if (e.altKey || e.metaKey) return true;
+  if (/^F\d+$/i.test(e.key)) return true;
+  const target = e.target as { closest?: (selector: string) => unknown } | null;
+  if (!target || typeof target.closest !== 'function' || !target.closest('.focus-memo, .memo-panel')) {
+    return true;
+  }
+  if (e.ctrlKey) {
+    if (e.key === 'Control') return false;
+    const lower = e.key.toLowerCase();
+    if (e.shiftKey) {
+      return !(lower === 'z' || LOCKED_MEMO_CTRL_SHIFT_NAV_KEYS.has(e.key));
+    }
+    return !(LOCKED_MEMO_CTRL_KEYS.has(lower) || LOCKED_MEMO_CTRL_NAV_KEYS.has(e.key));
+  }
+  return false;
+}

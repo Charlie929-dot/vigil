@@ -1,7 +1,8 @@
 import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Check, GripVertical, NotebookPen, Pencil, Plus, X } from 'lucide-react';
-import { inTour, copyBrowserText } from '../engine/tourFrame';
+import { inTour } from '../engine/tourFrame';
+import { copyGoalText } from '../engine/goalClipboard';
 import { branchEnd, memoRows, memoText, moveMemo, type Placement } from '../engine/focusMemo';
 import type { useGoals } from '../engine/useGoals';
 import './focusMemo.css';
@@ -167,7 +168,7 @@ export function MemoPanel({ memo, leaveZen }: { memo: MemoController; leaveZen: 
     setFeedback('');
     setCopied(undefined);
     try {
-      await copyBrowserText(value);
+      await copyGoalText(value);
       setCopied({ index, text: value });
     } catch { setFeedback('复制失败，请选中文字手动复制'); }
   }

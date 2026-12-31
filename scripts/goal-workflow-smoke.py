@@ -577,11 +577,13 @@ with sync_playwright() as playwright:
     page.evaluate("""Object.defineProperty(navigator, 'clipboard', { configurable:true,
         value: {writeText:async text => {window.testCopy = text}} })""")
     button("复制 发货").click()
+    button("仅本条").click()
     button("复制文字").click()
     assert page.evaluate("window.testCopy") == "发货"
     expect(page.locator(".gt-copy-actions button").first.filter(has_text="已复制")).to_be_visible()
-    button("复制子树").click()
-    expect(page.locator(".gt-copy-actions button").last.filter(has_text="已复制")).to_be_visible()
+    button("全部").click()
+    page.locator(".gt-copy-actions button").first.click()
+    expect(page.locator(".gt-copy-actions button").first.filter(has_text="已复制")).to_be_visible()
     page.keyboard.press("Escape")
     assert page.evaluate("window.testCopy") == "- [ ] 发货\n    - [ ] 核对地址\n    - [ ] 打印运单"
     page.evaluate("delete navigator.clipboard")
@@ -869,12 +871,12 @@ with sync_playwright() as playwright:
     page.evaluate("""Object.defineProperty(navigator, 'clipboard', { configurable:true,
         value: {writeText:async text => {window.testCopy = text}} })""")
     board.get_by_label("复制 核对进度", exact=True).click()
+    expect(page.get_by_label("已保存备注", exact=True)).to_be_hidden()
+    page.locator(".gt-copy-disclosure summary").click()
     page.get_by_label("已保存备注", exact=True).check()
     lines = ["核对进度", "备注：" + raw, "备注：第一条", "第二行", "备注：第二条"]
     page.get_by_role("button", name="复制文字", exact=True).click()
     assert page.evaluate("window.testCopy") == "\n".join(lines)
-    page.get_by_role("button", name="复制子树", exact=True).click()
-    assert page.evaluate("window.testCopy") == "- [ ] " + "\n    ".join(lines)
     page.evaluate("delete navigator.clipboard")
     print("PASS automatic title / note preview / rename / copy saved notes")
     page = browser.new_page(viewport={"width": 1260, "height": 800})
@@ -1015,6 +1017,7 @@ with sync_playwright() as playwright:
     expect(memo.get_by_label("标记完成 读书笔记", exact=True)).to_be_visible()
     memo.get_by_text("全部写入今日目标", exact=True).click()
     expect(memo.locator(".memo-panel")).to_have_count(0)
+    memo.get_by_role("button", name="全部收起", exact=True).click()
     memo.get_by_role("button", name="全部展开", exact=True).click()
     expect(memo.get_by_label("标记完成 买书", exact=True)).to_be_visible()
     memo.close()

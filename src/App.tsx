@@ -71,6 +71,7 @@ import { liveRoundMembers, resolveRoundExpectation, type ResolvedExpectation } f
 import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from './engine/focusStatus';
 
 import { PlanReminder } from './components/PlanReminder';
+import { setZenMemoInput } from './engine/fullscreen';
 import { useZenSession } from './engine/useZenSession';
 import type { GoalCommand } from './components/GoalBoard';
 import { appendToast, removeToast } from './engine/toasts';
@@ -1760,6 +1761,23 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     onBeforeAutoEnter: () => navigateTab('today'),
   });
   zenDndActiveRef.current = zenSession.zenDndActive;
+
+  const zenMemoInputAllowed = zenSession.zenOpen && zenSession.zenLocked && (memoOpen || focusMemo.panel);
+  const zenMemoInputRef = useRef(false);
+  useEffect(() => {
+    if (zenMemoInputAllowed) {
+      zenMemoInputRef.current = true;
+      void setZenMemoInput(true);
+      return () => {
+        zenMemoInputRef.current = false;
+        void setZenMemoInput(false);
+      };
+    }
+    if (zenMemoInputRef.current) {
+      zenMemoInputRef.current = false;
+      void setZenMemoInput(false);
+    }
+  }, [zenMemoInputAllowed]);
 
   const exploration = <FeatureGuide guide={guide} context={guideContext}
     copy={runtime.isDesktop ? handleCopyText : text => navigator.clipboard.writeText(text)}

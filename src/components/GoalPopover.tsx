@@ -1,6 +1,49 @@
 ﻿import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 
+export interface PopoverPlacementInput {
+  anchorRect: Pick<DOMRectReadOnly, 'top' | 'bottom' | 'left' | 'right'>;
+  viewportWidth: number;
+  viewportBottom: number;
+  scrollHeight: number;
+  offsetHeight: number;
+  offsetWidth: number;
+  alignLeft: boolean;
+  lockedUp?: boolean;
+}
+
+export interface PopoverPlacement {
+  up: boolean;
+  left: number;
+  top: number;
+  maxHeight: number;
+}
+
+export function computePopoverPlacement({
+  anchorRect: r,
+  viewportWidth,
+  viewportBottom: bottom,
+  scrollHeight,
+  offsetHeight,
+  offsetWidth,
+  alignLeft,
+  lockedUp,
+}: PopoverPlacementInput): PopoverPlacement {
+  const above = r.top - 14;
+  const below = bottom - r.bottom - 14;
+  const up = lockedUp ?? (below < scrollHeight + 2 && above > below);
+  const left = alignLeft ? r.left : r.right - offsetWidth;
+  const clampedLeft = Math.max(8, Math.min(viewportWidth - offsetWidth - 8, left));
+  if (up) {
+    const maxHeight = Math.max(0, Math.min(above, bottom - 16));
+    const top = Math.max(8, r.top - 6 - Math.min(offsetHeight, maxHeight));
+    return { up, left: clampedLeft, top, maxHeight };
+  }
+  const top = Math.max(8, Math.min(r.bottom + 6, bottom - 8));
+  const maxHeight = Math.max(0, bottom - top - 8);
+  return { up, left: clampedLeft, top, maxHeight };
+}
+
 export function GoalPopover({
   anchor,
   title,
@@ -29,7 +72,7 @@ export function GoalPopover({
   useLayoutEffect(() => {
     const el = ref.current!;
     el.showPopover();
-    // Choose a side once, then follow the live anchor until the viewport edge.
+    // Choose a side once, then follow the live anchor without flipping sides.
     let up: boolean | undefined;
     const place = () => {
       if (!anchor.isConnected || !anchor.getClientRects().length) {
@@ -42,14 +85,20 @@ export function GoalPopover({
         innerHeight,
         anchor.closest('.app-shell')?.getBoundingClientRect().bottom ?? innerHeight,
       );
-      const above = r.top - 14,
-        below = bottom - r.bottom - 14;
-      if (menu || up === undefined) up = below < el.scrollHeight + 2 && above > below;
-      el.style.maxHeight = Math.max(0, bottom - 16) + 'px';
-      const left = anchor.matches('.gt-expect') ? r.left : r.right - el.offsetWidth;
-      el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, left)) + 'px';
-      const top = up ? r.top - 6 - el.offsetHeight : r.bottom + 6;
-      el.style.top = Math.max(8, Math.min(top, bottom - el.offsetHeight - 8)) + 'px';
+      const next = computePopoverPlacement({
+        anchorRect: r,
+        viewportWidth: innerWidth,
+        viewportBottom: bottom,
+        scrollHeight: el.scrollHeight,
+        offsetHeight: el.offsetHeight,
+        offsetWidth: el.offsetWidth,
+        alignLeft: anchor.matches('.gt-expect'),
+        lockedUp: up,
+      });
+      up = next.up;
+      el.style.maxHeight = next.maxHeight + 'px';
+      el.style.left = next.left + 'px';
+      el.style.top = next.top + 'px';
     };
     place();
     const observer = new ResizeObserver(place);
