@@ -232,7 +232,8 @@
   box-shadow: var(--shadow-md);
 }
 
-[data-theme='night'] .orbit .satellite {
+[data-theme='night'] .orbit .satellite,
+[data-theme='night'] .quick-panel nav button {
   --tint: hsl(var(--tone) 68% 76%);
 }
 
@@ -449,7 +450,8 @@
   background: color-mix(in srgb, var(--tint) 24%, var(--surface));
 }
 
-[data-theme='night'] .app-shell .orbit[data-shortcuts=true] .satellite .node-globe {
+[data-theme='night'] .app-shell .orbit[data-shortcuts=true] .satellite .node-globe,
+[data-theme='night'] .quick-panel nav .node-globe {
   color: var(--tint);
   background: color-mix(in srgb, var(--tint) 12%, transparent);
   border: 0;
