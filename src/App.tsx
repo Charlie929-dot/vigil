@@ -44,6 +44,7 @@ import { soundscapeEngine } from './engine/audio';
 import { buildUsageSummary, createEmptyPolicy } from './engine/policy';
 import { evaluateServerCompatibility } from './engine/version';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { MemoRecorder, useFocusMemo } from './components/FocusMemo';
 import { TodayView, QuotaDialog } from './components/TodayView';
 import {
   autoPauseTimer,
@@ -1610,7 +1611,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     return () => { active = false; unsubscribe(); };
   }, [client, dispatchGoal, pushToast, resetAppSession, resetFocusSession, advancePreviewTimer, actOnTimer]);
 
+  const focusMemo = useFocusMemo(focusing, goals);
+  const memoOpen = focusMemo.mode === 'record';
   const zenBlocked =
+    memoOpen || focusMemo.panel ||
     !bootLoaded ||
     showOnboarding ||
     !snapshot ||
@@ -1789,7 +1793,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }
 
   const reminderPaused = emergencyOpen || quotaOpen || settingsOpen;
-  const reminderSuppressed = appChangeModalOpen || updateModalOpen || rulesModalOpen ||
+  const reminderSuppressed = memoOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
   const orbitModal = reminderSuppressed || reminderPaused;
   const roundFocus = buildRoundFocusView({
@@ -1984,6 +1988,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         {showTodayTree && (
           <KeepAlivePane active={tab === 'today'}>
           <TodayView
+            focusMemo={focusMemo}
             isActive={tab === 'today'}
             goalPeers={desk.peers}
             goalCredentials={snapshot.goalExpectationCredentials ?? []}
@@ -2141,6 +2146,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
           </KeepAlivePane>
         )}
       </main>
+      {memoOpen && <MemoRecorder memo={focusMemo} />}
 
       {(settingsOpen || settingsClosing) && (
       <SettingsDrawer
@@ -2272,7 +2278,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         </div>
       )}
 
-      <VerdictToast toasts={zenSession.zenDndActive ? [] : toasts} onDismiss={dismissToast} />
+      <VerdictToast toasts={zenSession.zenDndActive || memoOpen || (tab === 'today' && focusMemo.panel) ? [] : toasts} onDismiss={dismissToast} />
     </div>
   );
 }

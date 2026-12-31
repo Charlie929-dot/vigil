@@ -1,6 +1,7 @@
 import { selection } from '../engine/goalTree';
 import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
+import { MemoPanel, type MemoController } from './FocusMemo';
 import { GoalBoard, type GoalCommand } from './GoalBoard';
 
 import { createPortal } from 'react-dom';
@@ -29,6 +30,7 @@ import {
   Minus,
   Moon,
   Pause,
+  NotebookPen,
   Settings,
   Target,
   Play,
@@ -85,6 +87,7 @@ import type { RoundFocusView } from '../engine/focusStatus';
 import type { useGoals } from '../engine/useGoals';
 
 interface TodayViewProps {
+  focusMemo?: MemoController;
   isActive?: boolean;
   config: PolicyConfig;
   runtime: DesktopRuntimeStatus;
@@ -192,6 +195,7 @@ export function computeNextCurfewHint(config: PolicyConfig, now = new Date()): s
 }
 
 export function TodayView({
+  focusMemo,
   isActive = true,
   config,
   runtime,
@@ -618,7 +622,7 @@ export function TodayView({
   };
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || focusMemo?.panel) return;
     const onShortcut = (e: KeyboardEvent) => {
       if (zen && zenLocked) return;
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -788,6 +792,10 @@ export function TodayView({
         </div>
         <div className="afterglow-top-tools">
           <div className="ag-window-tools">
+            {focusMemo && !zenLocked && (
+              <button type="button" className="ag-tool-btn" aria-label="专注备忘" title="专注备忘"
+                data-tool="command" onClick={focusMemo.open}><NotebookPen size={16} /></button>
+            )}
             {isZen && (
               <ZenLockControl
                 locked={zenLocked}
@@ -1521,7 +1529,7 @@ export function TodayView({
     <div className="today-page" data-guided={inTour || undefined}>
       {zen && createPortal(
         <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
-          {renderAfterglowStage(true)}
+          {focusMemo?.panel && !zenLocked ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(true)}
           {pureHint && (
             <div className="ag-pure-hint" role="status">{pureHint}</div>
           )}
@@ -1532,10 +1540,10 @@ export function TodayView({
       <div className="sanctuary-grid" inert={zen} aria-hidden={zen || undefined}>
         <div className="today-left">
           <div className="schedule-host" ref={setScheduleHost}/>
-          {!zen && renderAfterglowStage(false)}
+          {!zen && (focusMemo?.panel ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(false))}
         </div>
 
-        <div className="sanctuary-right">
+        <div className="sanctuary-right" onDragLeave={focusMemo?.clearLanding} onDragOver={focusMemo?.goalDrop} onDrop={focusMemo?.goalDrop}>
           {/* Today's Focus Tasks */}
             <h2 className="today-heading">
               <CheckCircle2 size={16}/>今日目标

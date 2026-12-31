@@ -2,19 +2,22 @@ import type { BrowserWindow } from 'electron';
 
 export interface LockedInputEvent {
   key?: string;
+  code?: string;
   alt?: boolean;
   control?: boolean;
   meta?: boolean;
 }
 
 export function shouldBlockLockedInput(input: LockedInputEvent): boolean {
-  return Boolean(input.key || input.alt || input.control || input.meta);
+  return Boolean(input.key || input.code || input.alt || input.control || input.meta);
 }
 
 export function createWindowFullscreen(
   getWindow: () => BrowserWindow | null,
   suspendBlurHide: () => (() => void) | undefined,
+  shortcuts?: Pick<Electron.GlobalShortcut, 'register' | 'unregister'>,
 ) {
+  const claimed = new Set<string>();
   let wanted = false;
   let locked = false;
   let lockBlurResume: (() => void) | undefined;
@@ -39,6 +42,10 @@ export function createWindowFullscreen(
     resume?.();
     if (!locked) return;
     locked = false;
+    for (const key of claimed) {
+      try { shortcuts?.unregister(key); } catch { /* app teardown */ }
+    }
+    claimed.clear();
     const win = getWindow();
     if (win && !win.isDestroyed()) {
       try {
@@ -101,6 +108,13 @@ export function createWindowFullscreen(
       win.setMinimizable?.(false);
       win.setClosable?.(false);
       win.focus?.();
+      // Only release accelerators we successfully acquired for this lock.
+      for (const key of ['VolumeUp', 'VolumeDown', 'VolumeMute', 'MediaPlayPause',
+        'MediaNextTrack', 'MediaPreviousTrack', 'MediaStop']) {
+        try {
+          if (shortcuts?.register(key, () => {})) claimed.add(key);
+        } catch { /* OS-reserved or unavailable accelerator */ }
+      }
     } catch {
       releaseLock();
       return false;

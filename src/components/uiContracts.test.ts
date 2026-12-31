@@ -79,7 +79,7 @@ describe('前端交互回归契约', () => {
     const today = source('./TodayView.tsx');
     expect(today).toContain('inert={zen}');
     expect(today).toContain('aria-hidden={zen || undefined}');
-    expect(today).toContain('{!zen && renderAfterglowStage(false)}');
+    expect(today).toMatch(/\{!zen && \(focusMemo\?\.panel \? <MemoPanel [^>]+\/> : renderAfterglowStage\(false\)\)\}/);
     expect(today.match(/renderAfterglowStage\(false\)/g)).toHaveLength(1);
   });
 
