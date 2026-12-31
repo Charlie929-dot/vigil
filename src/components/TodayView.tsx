@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import {
+  confirmAppFullscreenPaint,
   enterAppFullscreen,
   exitAppFullscreen,
   shouldBlockLockedMemoKey,
@@ -280,8 +281,9 @@ export function TodayView({
   const [fullscreenState, setFullscreenState] = useState<ZenFullscreenStatus>('idle');
   const fullscreenStateRef = useRef<ZenFullscreenStatus>('idle');
   fullscreenStateRef.current = fullscreenState;
-  const [zenPhase, setZenPhase] = useState<'closed' | 'entering' | 'open' | 'exiting'>('closed');
+  const [zenPhase, setZenPhase] = useState<'closed' | 'pending-enter' | 'entering' | 'open' | 'exiting'>('closed');
   const zenOpenRef = useRef(false);
+  const zenViewportRef = useRef<{ width: number; height: number } | null>(null);
   const zenTransitionSeqRef = useRef(0);
   const zenTransitionCancelRef = useRef<(() => void) | null>(null);
   const pureHintTimer = useRef<number | null>(null);
@@ -405,9 +407,10 @@ export function TodayView({
   }
 
   // Synchronize fullscreen & pure mode whenever Zen opens (manually or via auto-enter sleep) or closes.
-  // Hold the portal across native fullscreen resize so neither entering nor exiting flashes
-  // intermediate layouts at the wrong window dimensions.
+  // On desktop, keep the portal synced with the native HWND transition mask so neither entering nor
+  // exiting exposes a stale bitmap at the wrong window dimensions.
   useLayoutEffect(() => {
+    const hasDesktopFullscreen = typeof window !== 'undefined' && Boolean(window.vigilDesktop?.setFullScreen);
     if (zen && !zenOpenRef.current) {
       zenOpenRef.current = true;
       const seq = ++zenTransitionSeqRef.current;
@@ -415,25 +418,42 @@ export function TodayView({
       zenTransitionCancelRef.current = null;
       const prevWidth = window.innerWidth;
       const prevHeight = window.innerHeight;
+      zenViewportRef.current = null;
       setEditingIntention(false);
       setZenSettingsOpen(false);
       if (zenSession.zenInitialPure) {
         enterPureMode();
       }
-      setZenPhase('entering');
+      setZenPhase(hasDesktopFullscreen ? 'pending-enter' : 'entering');
       fullscreenStateRef.current = 'pending';
       setFullscreenState('pending');
       void enterAppFullscreen().then((next) => {
         if (seq !== zenTransitionSeqRef.current || !zenOpenRef.current) return;
         fullscreenStateRef.current = next;
         setFullscreenState(next);
+        if (hasDesktopFullscreen) {
+          setZenPhase('open');
+          if (next === 'native') {
+            zenTransitionCancelRef.current = waitForFullscreenViewport(() => {
+              if (seq === zenTransitionSeqRef.current && zenOpenRef.current) {
+                zenTransitionCancelRef.current = null;
+                zenViewportRef.current = { width: window.innerWidth, height: window.innerHeight };
+                void confirmAppFullscreenPaint();
+              }
+            }, { prevWidth, prevHeight, frames: 2, timeoutMs: 220 });
+          } else {
+            void confirmAppFullscreenPaint();
+          }
+          return;
+        }
         if (next === 'native') {
           zenTransitionCancelRef.current = waitForFullscreenViewport(() => {
             if (seq === zenTransitionSeqRef.current && zenOpenRef.current) {
               zenTransitionCancelRef.current = null;
+              zenViewportRef.current = { width: window.innerWidth, height: window.innerHeight };
               setZenPhase('open');
             }
-          }, { prevWidth, prevHeight, timeoutMs: 140 });
+          }, { prevWidth, prevHeight, frames: 2, timeoutMs: 180 });
         } else {
           const raf = window.requestAnimationFrame(() => {
             if (seq === zenTransitionSeqRef.current && zenOpenRef.current) {
@@ -449,9 +469,10 @@ export function TodayView({
       const seq = ++zenTransitionSeqRef.current;
       zenTransitionCancelRef.current?.();
       zenTransitionCancelRef.current = null;
-      const wasNative = fullscreenStateRef.current === 'native';
-      const prevWidth = window.innerWidth;
-      const prevHeight = window.innerHeight;
+      const wasNative = fullscreenStateRef.current === 'native' || fullscreenStateRef.current === 'pending';
+      const prevWidth = zenViewportRef.current?.width ?? window.innerWidth;
+      const prevHeight = zenViewportRef.current?.height ?? window.innerHeight;
+      zenViewportRef.current = null;
       unlockPress.current = false;
       clearUnlockResetTimer();
       exitPureMode();
@@ -462,8 +483,23 @@ export function TodayView({
       setFullscreenState('idle');
       if (!wasNative) {
         setZenPhase('closed');
-        void exitAppFullscreen();
+        void exitAppFullscreen().finally(() => {
+          void confirmAppFullscreenPaint();
+        });
         focusZenToggle();
+      } else if (hasDesktopFullscreen) {
+        setZenPhase('exiting');
+        void exitAppFullscreen().finally(() => {
+          if (seq !== zenTransitionSeqRef.current || zenOpenRef.current) return;
+          setZenPhase('closed');
+          zenTransitionCancelRef.current = waitForFullscreenViewport(() => {
+            if (seq === zenTransitionSeqRef.current && !zenOpenRef.current) {
+              zenTransitionCancelRef.current = null;
+              void confirmAppFullscreenPaint();
+              focusZenToggle();
+            }
+          }, { prevWidth, prevHeight, frames: 2, timeoutMs: 220 });
+        });
       } else {
         setZenPhase('exiting');
         void exitAppFullscreen().finally(() => {
@@ -474,7 +510,7 @@ export function TodayView({
               setZenPhase('closed');
               focusZenToggle();
             }
-          }, { prevWidth, prevHeight, timeoutMs: 160 });
+          }, { prevWidth, prevHeight, frames: 2, timeoutMs: 180 });
         });
       }
     }
@@ -535,7 +571,9 @@ export function TodayView({
     zenTransitionCancelRef.current = null;
     if (!zenOpenRef.current) return;
     zenOpenRef.current = false;
-    void exitAppFullscreen();
+    void exitAppFullscreen().finally(() => {
+      void confirmAppFullscreenPaint();
+    });
   }, []);
 
   useEffect(() => {
@@ -1596,11 +1634,14 @@ export function TodayView({
     </div>
   );
 
+  const isDesktopHost = typeof window !== 'undefined' && Boolean(window.vigilDesktop);
+  const hasDesktopFullscreen = typeof window !== 'undefined' && Boolean(window.vigilDesktop?.setFullScreen);
   const effectiveZenPhase = zen
-    ? (zenPhase === 'open' ? 'open' : 'entering')
+    ? (zenPhase === 'open'
+      ? 'open'
+      : (hasDesktopFullscreen && (zenPhase === 'closed' || zenPhase === 'pending-enter') ? 'closed' : 'entering'))
     : (zenPhase === 'exiting' ? 'exiting' : 'closed');
   const showZenPortal = effectiveZenPhase !== 'closed';
-  const isDesktopHost = typeof window !== 'undefined' && Boolean(window.vigilDesktop);
 
   return (
     <div className="today-page" data-guided={inTour || undefined}>
@@ -1622,10 +1663,10 @@ export function TodayView({
         document.body,
       )}
 
-      <div className="sanctuary-grid" inert={zen} aria-hidden={zen || undefined}>
+      <div className="sanctuary-grid" inert={showZenPortal} aria-hidden={showZenPortal || undefined}>
         <div className="today-left">
           <div className="schedule-host" ref={setScheduleHost}/>
-          {!zen && (focusMemo?.panel ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(false))}
+          {!showZenPortal && (focusMemo?.panel ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(false))}
         </div>
 
         <div className="sanctuary-right" onDragLeave={focusMemo?.clearLanding} onDragOver={focusMemo?.goalDrop} onDrop={focusMemo?.goalDrop}>

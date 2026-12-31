@@ -95,6 +95,7 @@ const api = {
   setOrbPassThrough: (pass: boolean) => ipcRenderer.invoke('vigil:orb-pass', pass),
   minimizeOrb: (reason?: 'background') => ipcRenderer.invoke('vigil:orb-minimize', reason),
   setFullScreen: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-fullscreen', enabled),
+  confirmFullscreenPaint: (): Promise<void> => ipcRenderer.invoke('vigil:fullscreen-painted'),
   setZenLock: (locked: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-lock', locked),
   setZenMemoInput: (allowed: boolean): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-memo-input', allowed),
   setZenDnd: (enabled: boolean, system = false): Promise<boolean> => ipcRenderer.invoke('vigil:set-zen-dnd', enabled, system),

@@ -292,3 +292,43 @@ it('releases system DND exactly once per lock on unlock or teardown', () => {
   controller.reset();
   expect(release).toHaveBeenCalledTimes(2);
 });
+
+it('masks native window before setFullScreen, reapplies after, and releases on error', () => {
+  const order: string[] = [];
+  const win = fakeWindow();
+  win.setFullScreen.mockImplementation((enabled: boolean) => {
+    order.push(`setFullScreen:${enabled}`);
+  });
+  const maskTransition = vi.fn((_w: BrowserWindow, next: boolean) => {
+    order.push(`mask:${next}`);
+    return {
+      reapply: () => order.push(`reapply:${next}`),
+      release: () => order.push(`release:${next}`),
+    };
+  });
+  const controller = createWindowFullscreen(() => win, () => undefined, undefined, undefined, maskTransition);
+
+  expect(controller.set(true)).toBe(true);
+  expect(controller.set(true)).toBe(true); // no-op should not re-mask
+  expect(controller.set(false)).toBe(false);
+  expect(order).toEqual([
+    'mask:true',
+    'setFullScreen:true',
+    'reapply:true',
+    'mask:false',
+    'setFullScreen:false',
+    'reapply:false',
+  ]);
+
+  const failWin = fakeWindow({ fail: true });
+  const failOrder: string[] = [];
+  const failController = createWindowFullscreen(() => failWin, () => undefined, undefined, undefined, (_w, next) => {
+    failOrder.push(`mask:${next}`);
+    return {
+      reapply: () => failOrder.push(`reapply:${next}`),
+      release: () => failOrder.push(`release:${next}`),
+    };
+  });
+  expect(failController.set(true)).toBe(false);
+  expect(failOrder).toEqual(['mask:true', 'release:true']);
+});

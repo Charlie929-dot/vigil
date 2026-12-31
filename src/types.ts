@@ -950,6 +950,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   setOrbPassThrough: (pass: boolean) => Promise<void>;
   minimizeOrb: (reason?: 'background') => Promise<void>;
   setFullScreen?: (enabled: boolean) => Promise<boolean>;
+  confirmFullscreenPaint?: () => Promise<void>;
   setZenLock?: (locked: boolean) => Promise<boolean>;
   setZenMemoInput?: (allowed: boolean) => Promise<boolean>;
   setZenDnd?: (enabled: boolean, system?: boolean) => Promise<boolean>;

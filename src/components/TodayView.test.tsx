@@ -69,11 +69,12 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toMatch(/\.ag-time > \[role=timer\]\s*\{[^}]*pointer-events:\s*none/s);
   });
 
-  it('全屏进出同步视口尺寸，并在桌面透明窗口禁用全屏毛玻璃重采样', () => {
+  it('全屏进出同步视口尺寸与桌面端绘制确认，并在桌面透明窗口禁用全屏毛玻璃重采样', () => {
     const view = read('./TodayView.tsx');
     const appCss = read('../styles/app.css');
     const dsCss = read('../styles/design-system.css');
     expect(view).toContain('waitForFullscreenViewport');
+    expect(view).toContain('confirmAppFullscreenPaint');
     expect(view).toContain("effectiveZenPhase === 'entering'");
     expect(view).toContain("effectiveZenPhase === 'exiting'");
     expect(view).toContain("aria-hidden={effectiveZenPhase === 'exiting' ? true : undefined}");

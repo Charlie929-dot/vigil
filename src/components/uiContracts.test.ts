@@ -77,9 +77,9 @@ describe('前端交互回归契约', () => {
 
   it('沉浸全屏只保留一个 Afterglow 舞台，并让底层界面不可交互', () => {
     const today = source('./TodayView.tsx');
-    expect(today).toContain('inert={zen}');
-    expect(today).toContain('aria-hidden={zen || undefined}');
-    expect(today).toMatch(/\{!zen && \(focusMemo\?\.panel \? <MemoPanel [^>]+\/> : renderAfterglowStage\(false\)\)\}/);
+    expect(today).toContain('inert={showZenPortal}');
+    expect(today).toContain('aria-hidden={showZenPortal || undefined}');
+    expect(today).toMatch(/\{!showZenPortal && \(focusMemo\?\.panel \? <MemoPanel [^>]+\/> : renderAfterglowStage\(false\)\)\}/);
     expect(today.match(/renderAfterglowStage\(false\)/g)).toHaveLength(1);
   });
 

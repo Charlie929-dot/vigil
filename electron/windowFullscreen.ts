@@ -54,11 +54,17 @@ export function shouldBlockLockedInput(input: LockedInputEvent, allowMemoInput =
   return true;
 }
 
+export interface FullscreenTransitionMask {
+  reapply?: () => void;
+  release?: () => void;
+}
+
 export function createWindowFullscreen(
   getWindow: () => BrowserWindow | null,
   suspendBlurHide: () => (() => void) | undefined,
   shortcuts?: Pick<Electron.GlobalShortcut, 'register' | 'unregister'>,
   onUnlock?: () => void,
+  maskTransition?: (win: BrowserWindow, next: boolean) => FullscreenTransitionMask | undefined,
 ) {
   const claimed = new Set<string>();
   let wanted = false;
@@ -128,10 +134,13 @@ export function createWindowFullscreen(
     wanted = next;
     // Frameless transparent windows can emit a transient blur during the fullscreen switch.
     const resume = suspendBlurHide();
+    const mask = maskTransition?.(win, next);
     try {
       win.setFullScreen(next);
+      mask?.reapply?.();
     } catch {
       wanted = previous;
+      mask?.release?.();
       resume?.();
       return previous;
     }

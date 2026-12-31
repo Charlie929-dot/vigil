@@ -3,15 +3,152 @@ import { inTour } from './tourFrame';
 export type ZenFullscreenState = 'native' | 'simulated' | 'window';
 export type ZenFullscreenStatus = ZenFullscreenState | 'idle' | 'pending';
 
+const DESKTOP_FADE_OUT_MS = 85;
+const DESKTOP_FADE_IN_MS = 140;
+const DESKTOP_FADE_SAFETY_MS = 650;
+
+let desktopFadeAnim: Animation | undefined;
+let desktopFadeSeq = 0;
+let desktopFadeOutPromise: Promise<void> | null = null;
+let desktopFadeSafetyTimer: ReturnType<typeof setTimeout> | undefined;
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function waitAnimationFrames(count: number): Promise<void> {
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const step = (remaining: number) => {
+      window.requestAnimationFrame(() => {
+        if (remaining > 1) step(remaining - 1);
+        else resolve();
+      });
+    };
+    step(Math.max(1, count));
+  });
+}
+
+function clearDesktopFadeSafety(): void {
+  if (desktopFadeSafetyTimer !== undefined) {
+    clearTimeout(desktopFadeSafetyTimer);
+    desktopFadeSafetyTimer = undefined;
+  }
+}
+
+function resetDesktopFadeImmediate(): void {
+  clearDesktopFadeSafety();
+  desktopFadeAnim?.cancel();
+  desktopFadeAnim = undefined;
+}
+
+/**
+ * On Windows transparent layered windows, fade document.body to alpha=0 and commit
+ * two frames BEFORE calling native setFullScreen(). That guarantees the HWND backing
+ * bitmap is 100% transparent during Win32 SetWindowPos so no cropped/deformed frame
+ * can ever appear.
+ */
+function fadeOutForDesktopFullscreen(): Promise<void> {
+  if (typeof document === 'undefined' || !document.body || typeof document.body.animate !== 'function') {
+    return Promise.resolve();
+  }
+  const body = document.body;
+  const seq = ++desktopFadeSeq;
+  const from = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+    ? (window.getComputedStyle(body).opacity || '1')
+    : '1';
+  desktopFadeAnim?.cancel();
+  const duration = prefersReducedMotion() ? 0 : DESKTOP_FADE_OUT_MS;
+  const anim = body.animate([{ opacity: from }, { opacity: 0 }], {
+    duration,
+    easing: 'ease-out',
+    fill: 'both',
+  });
+  desktopFadeAnim = anim;
+  clearDesktopFadeSafety();
+  desktopFadeSafetyTimer = setTimeout(() => {
+    if (seq === desktopFadeSeq) resetDesktopFadeImmediate();
+  }, DESKTOP_FADE_SAFETY_MS);
+
+  const p = new Promise<void>((resolve) => {
+    const settle = () => {
+      void waitAnimationFrames(2).then(resolve);
+    };
+    if (duration === 0) {
+      anim.finish();
+      settle();
+      return;
+    }
+    let done = false;
+    const once = () => {
+      if (done) return;
+      done = true;
+      settle();
+    };
+    anim.onfinish = once;
+    anim.oncancel = once;
+    // Safety in case an animation stalls in a throttled tab.
+    setTimeout(once, duration + 60);
+  }).finally(() => {
+    if (desktopFadeOutPromise === p) desktopFadeOutPromise = null;
+  });
+  desktopFadeOutPromise = p;
+  return p;
+}
+
+function fadeInAfterDesktopFullscreen(): void {
+  clearDesktopFadeSafety();
+  if (typeof document === 'undefined' || !document.body || typeof document.body.animate !== 'function') {
+    resetDesktopFadeImmediate();
+    return;
+  }
+  if (!desktopFadeAnim) return;
+  const body = document.body;
+  const seq = ++desktopFadeSeq;
+  const from = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+    ? (window.getComputedStyle(body).opacity || '0')
+    : '0';
+  desktopFadeAnim.cancel();
+  const duration = prefersReducedMotion() ? 0 : DESKTOP_FADE_IN_MS;
+  if (duration === 0) {
+    desktopFadeAnim = undefined;
+    return;
+  }
+  const anim = body.animate([{ opacity: from }, { opacity: 1 }], {
+    duration,
+    easing: 'ease-out',
+    fill: 'both',
+  });
+  desktopFadeAnim = anim;
+  anim.onfinish = () => {
+    if (seq === desktopFadeSeq && desktopFadeAnim === anim) {
+      anim.cancel();
+      desktopFadeAnim = undefined;
+    }
+  };
+}
+
 // Desktop takes the native window fullscreen; browsers fall back to the Fullscreen API.
 export async function enterAppFullscreen(): Promise<ZenFullscreenState> {
   if (typeof window === 'undefined') return 'window';
   if (inTour) return 'simulated';
   const desktop = window.vigilDesktop;
   if (desktop?.setFullScreen) {
+    await fadeOutForDesktopFullscreen();
     try {
-      return (await desktop.setFullScreen(true)) ? 'native' : 'window';
+      const ok = await desktop.setFullScreen(true);
+      if (!ok) fadeInAfterDesktopFullscreen();
+      return ok ? 'native' : 'window';
     } catch {
+      fadeInAfterDesktopFullscreen();
       return 'window';
     }
   }
@@ -31,9 +168,11 @@ export async function exitAppFullscreen(): Promise<void> {
   if (typeof window === 'undefined' || inTour) return;
   const desktop = window.vigilDesktop;
   if (desktop?.setFullScreen) {
+    await fadeOutForDesktopFullscreen();
     try {
       await desktop.setFullScreen(false);
     } catch {
+      fadeInAfterDesktopFullscreen();
       // Leaving zen must still work if the window is already gone.
     }
     return;
@@ -47,17 +186,37 @@ export async function exitAppFullscreen(): Promise<void> {
   }
 }
 
+/**
+ * Notify the desktop host that the renderer has committed a fresh frame at the
+ * post-transition viewport dimensions so any native resize mask can be lifted,
+ * then smoothly fade the document back in.
+ */
+export async function confirmAppFullscreenPaint(): Promise<void> {
+  if (typeof window === 'undefined' || inTour) return;
+  const desktop = window.vigilDesktop;
+  if (desktop?.confirmFullscreenPaint) {
+    try {
+      await desktop.confirmFullscreenPaint();
+    } catch {
+      // Main process safety timer will unmask if the window is tearing down.
+    }
+  }
+  fadeInAfterDesktopFullscreen();
+}
+
 export interface ViewportWaitOptions {
   /** Maximum time to wait for a native resize/fullscreen signal before settling anyway. */
   timeoutMs?: number;
   /** Viewport dimensions captured before calling enter/exit fullscreen. */
   prevWidth?: number;
   prevHeight?: number;
+  /** Number of animation frames to wait after viewport resize so a fresh frame is composited. */
+  frames?: number;
 }
 
 /**
  * Wait until a native fullscreen transition updates the viewport (or times out),
- * then settle after one animation frame so layout is painted at the final size.
+ * then settle after the requested animation frames so layout is painted at the final size.
  * Returns a cancel function that cleans up any pending listener, timer, or rAF.
  */
 export function waitForFullscreenViewport(
@@ -68,20 +227,30 @@ export function waitForFullscreenViewport(
     onReady();
     return () => {};
   }
-  const timeoutMs = opts.timeoutMs ?? 160;
+  const timeoutMs = opts.timeoutMs ?? 200;
   const prevWidth = opts.prevWidth ?? window.innerWidth;
   const prevHeight = opts.prevHeight ?? window.innerHeight;
+  const frames = Math.max(1, opts.frames ?? 2);
   let cancelled = false;
   let settled = false;
   let rafId = 0;
   let timerId: ReturnType<typeof setTimeout> | undefined;
   let desktopUnsub: (() => void) | undefined;
 
-  const scheduleFrame = (cb: () => void) => {
+  const hasViewportChanged = () =>
+    window.innerWidth !== prevWidth || window.innerHeight !== prevHeight;
+
+  const scheduleFrames = (remaining: number, cb: () => void) => {
     if (typeof window.requestAnimationFrame === 'function') {
-      rafId = window.requestAnimationFrame(cb);
+      rafId = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        if (remaining > 1) scheduleFrames(remaining - 1, cb);
+        else cb();
+      });
     } else {
-      timerId = setTimeout(cb, 0);
+      timerId = setTimeout(() => {
+        if (!cancelled) cb();
+      }, 0);
     }
   };
 
@@ -94,9 +263,9 @@ export function waitForFullscreenViewport(
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    window.removeEventListener?.('resize', finish);
+    window.removeEventListener?.('resize', onResize);
     if (typeof document !== 'undefined') {
-      document.removeEventListener?.('fullscreenchange', finish);
+      document.removeEventListener?.('fullscreenchange', onFullscreenSignal);
     }
     desktopUnsub?.();
     desktopUnsub = undefined;
@@ -106,19 +275,26 @@ export function waitForFullscreenViewport(
     if (cancelled || settled) return;
     settled = true;
     cleanup();
-    scheduleFrame(() => {
+    scheduleFrames(frames, () => {
       if (!cancelled) onReady();
     });
   };
 
-  if (window.innerWidth !== prevWidth || window.innerHeight !== prevHeight) {
+  const onResize = () => finish();
+  // Electron emits enter/leave-full-screen before the OS finishes resizing the HWND;
+  // only settle on fullscreen signals once the renderer viewport has actually changed.
+  const onFullscreenSignal = () => {
+    if (hasViewportChanged()) finish();
+  };
+
+  if (hasViewportChanged()) {
     finish();
   } else {
-    window.addEventListener?.('resize', finish);
+    window.addEventListener?.('resize', onResize);
     if (typeof document !== 'undefined') {
-      document.addEventListener?.('fullscreenchange', finish);
+      document.addEventListener?.('fullscreenchange', onFullscreenSignal);
     }
-    desktopUnsub = window.vigilDesktop?.onFullScreenChange?.(() => finish());
+    desktopUnsub = window.vigilDesktop?.onFullScreenChange?.(onFullscreenSignal);
     timerId = setTimeout(finish, timeoutMs);
   }
 
@@ -134,6 +310,11 @@ export async function setZenWindowLock(locked: boolean): Promise<'native' | 'in-
   if (typeof window === 'undefined' || inTour) return 'in-app';
   const desktop = window.vigilDesktop;
   if (desktop?.setZenLock) {
+    // Wait for any in-flight fullscreen fade-out so lockOnEnter never triggers
+    // native setFullScreen(true) while the window bitmap is still opaque.
+    if (locked && desktopFadeOutPromise) {
+      await desktopFadeOutPromise;
+    }
     try {
       const active = await desktop.setZenLock(Boolean(locked));
       return active ? 'native' : 'in-app';

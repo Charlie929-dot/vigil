@@ -11,6 +11,7 @@ if (typeof electron === 'string') {
 }
 const { app, BrowserWindow, ipcMain } = electron;
 const { focusMainWindow } = require('../dist-electron/electron/windowActivation');
+const { createWindowFullscreen } = require('../dist-electron/electron/windowFullscreen');
 const source = fs.readFileSync(path.join(__dirname, '../electron/main.ts'), 'utf8');
 assert.ok(source.split('app.whenReady()')[0].includes("app.commandLine.appendSwitch('disable-gpu-compositing')"));
 app.commandLine.appendSwitch('disable-gpu-compositing');
@@ -130,6 +131,73 @@ app.whenReady().then(async () => {
   wc.send('vigil:window-fade', null);
   await delay(300);
   assert.equal(finished, 5);
+  await check();
+  // Fullscreen enter/exit must mask the layered HWND until the renderer commits
+  // two frames at the new viewport dimensions, preventing cropped/deformed flashes.
+  let fsMasked = false;
+  let fsUnmaskedCount = 0;
+  ipcMain.handle('vigil:fullscreen-painted', () => {
+    if (!fsMasked) return;
+    fsMasked = false;
+    fsUnmaskedCount++;
+    main.setShape([]);
+  });
+  const fsController = createWindowFullscreen(
+    () => main,
+    () => undefined,
+    undefined,
+    undefined,
+    (win) => {
+      fsMasked = true;
+      win.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
+      return {
+        reapply: () => { if (fsMasked) win.setShape([{ x: 0, y: 0, width: 1, height: 1 }]); },
+        release: () => { fsMasked = false; win.setShape([]); },
+      };
+    },
+  );
+  const fadeOutBeforeSwitch = () => wc.executeJavaScript(`new Promise((resolve) => {
+    const anim = document.body.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 40, easing: 'ease-out', fill: 'both' });
+    anim.onfinish = () => requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  })`);
+  const fadeInAfterSwitch = () => wc.executeJavaScript(`new Promise((resolve) => {
+    const anim = document.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 40, easing: 'ease-out', fill: 'both' });
+    anim.onfinish = () => { anim.cancel(); requestAnimationFrame(() => resolve()); };
+  })`);
+  const waitRendererResizeAndConfirm = (prevW, prevH) => wc.executeJavaScript(`new Promise((resolve) => {
+    const done = () => requestAnimationFrame(() => requestAnimationFrame(async () => {
+      await window.vigilDesktop.confirmFullscreenPaint();
+      resolve({ width: window.innerWidth, height: window.innerHeight });
+    }));
+    if (window.innerWidth !== ${prevW} || window.innerHeight !== ${prevH}) return done();
+    const onResize = () => { window.removeEventListener('resize', onResize); done(); };
+    window.addEventListener('resize', onResize);
+  })`);
+  const normBounds = main.getBounds();
+  await fadeOutBeforeSwitch();
+  assert.equal(await alpha(), 0);
+  const enterWait = waitRendererResizeAndConfirm(normBounds.width, normBounds.height);
+  assert.equal(fsController.set(true), true);
+  const fsViewport = await enterWait;
+  assert.ok(fsViewport.width > normBounds.width && fsViewport.height > normBounds.height);
+  assert.equal(fsMasked, false);
+  assert.equal(fsUnmaskedCount, 1);
+  assert.equal(await alpha(), 0);
+  await fadeInAfterSwitch();
+  const fsFrame = await capture();
+  assert.ok(fsFrame.getSize().width >= fsViewport.width);
+  assert.equal(await alpha(), 255);
+
+  await fadeOutBeforeSwitch();
+  assert.equal(await alpha(), 0);
+  const exitWait = waitRendererResizeAndConfirm(fsViewport.width, fsViewport.height);
+  assert.equal(fsController.set(false), false);
+  const restoredViewport = await exitWait;
+  assert.ok(restoredViewport.width < fsViewport.width && restoredViewport.height < fsViewport.height);
+  assert.equal(fsMasked, false);
+  assert.equal(fsUnmaskedCount, 2);
+  assert.equal(await alpha(), 0);
+  await fadeInAfterSwitch();
   await check();
   console.log(app.getGPUFeatureStatus().gpu_compositing);
   assert.ok(app.getGPUFeatureStatus().gpu_compositing.startsWith('disabled'));

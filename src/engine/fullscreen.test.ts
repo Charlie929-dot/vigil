@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  confirmAppFullscreenPaint,
   enterAppFullscreen,
   exitAppFullscreen,
   setZenDnd,
@@ -69,16 +70,26 @@ describe('沉浸全屏', () => {
     await expect(setZenDnd(true)).resolves.toBe(false);
   });
 
-  it('waitForFullscreenViewport 在视口尺寸变化或收到 resize 后下一帧触发，支持取消与超时兜底', () => {
+  it('waitForFullscreenViewport 忽略尺寸未变时的全屏信号，在 resize 后等待两帧绘制完成，支持取消与超时兜底', async () => {
     vi.useFakeTimers();
     const listeners = new Map<string, Set<() => void>>();
+    const fsListeners = new Set<(active: boolean) => void>();
     const rafQueue: Array<() => void> = [];
-    const flushRaf = () => {
-      while (rafQueue.length > 0) rafQueue.shift()?.();
+    const stepRaf = () => {
+      const batch = rafQueue.splice(0, rafQueue.length);
+      batch.forEach(cb => cb());
     };
+    const confirmFullscreenPaint = vi.fn(async () => {});
     const win = {
       innerWidth: 1180,
       innerHeight: 780,
+      vigilDesktop: {
+        onFullScreenChange: vi.fn((cb: (active: boolean) => void) => {
+          fsListeners.add(cb);
+          return () => fsListeners.delete(cb);
+        }),
+        confirmFullscreenPaint,
+      },
       addEventListener: vi.fn((type: string, cb: () => void) => {
         if (!listeners.has(type)) listeners.set(type, new Set());
         listeners.get(type)!.add(cb);
@@ -100,15 +111,22 @@ describe('沉浸全屏', () => {
       removeEventListener: vi.fn(),
     });
 
-    // 1. Waits for resize, then fires on next animation frame.
+    // 1. Premature onFullScreenChange before viewport actually resizes must NOT settle early.
     const onReady = vi.fn();
-    waitForFullscreenViewport(onReady, { prevWidth: 1180, prevHeight: 780, timeoutMs: 160 });
+    waitForFullscreenViewport(onReady, { prevWidth: 1180, prevHeight: 780, timeoutMs: 200 });
+    fsListeners.forEach(cb => cb(true));
+    stepRaf();
+    stepRaf();
     expect(onReady).not.toHaveBeenCalled();
+
+    // Once resize updates dimensions, wait 2 animation frames before settling.
     win.innerWidth = 1920;
     win.innerHeight = 1080;
     listeners.get('resize')?.forEach(cb => cb());
     expect(onReady).not.toHaveBeenCalled();
-    flushRaf();
+    stepRaf();
+    expect(onReady).not.toHaveBeenCalled();
+    stepRaf();
     expect(onReady).toHaveBeenCalledOnce();
 
     // 2. Falls back to timeout when viewport size does not change.
@@ -116,7 +134,9 @@ describe('沉浸全屏', () => {
     waitForFullscreenViewport(onTimeout, { prevWidth: 1920, prevHeight: 1080, timeoutMs: 120 });
     vi.advanceTimersByTime(120);
     expect(onTimeout).not.toHaveBeenCalled();
-    flushRaf();
+    stepRaf();
+    expect(onTimeout).not.toHaveBeenCalled();
+    stepRaf();
     expect(onTimeout).toHaveBeenCalledOnce();
 
     // 3. Cancel prevents firing and cleans up listeners/timers.
@@ -124,8 +144,89 @@ describe('沉浸全屏', () => {
     const cancel = waitForFullscreenViewport(onCancelled, { prevWidth: 1920, prevHeight: 1080, timeoutMs: 120 });
     cancel();
     vi.advanceTimersByTime(200);
-    flushRaf();
+    stepRaf();
+    stepRaf();
     expect(onCancelled).not.toHaveBeenCalled();
+
+    // 4. confirmAppFullscreenPaint invokes desktop IPC safely.
+    await confirmAppFullscreenPaint();
+    expect(confirmFullscreenPaint).toHaveBeenCalledOnce();
+  });
+
+  it('桌面端进出全屏先将文档淡出到透明并等待两帧再调用 setFullScreen，锁定也等待淡出完成', async () => {
+    const order: string[] = [];
+    const animations: Array<{
+      keyframes: unknown;
+      onfinish: (() => void) | null;
+      oncancel: (() => void) | null;
+      cancel: ReturnType<typeof vi.fn>;
+      finish: ReturnType<typeof vi.fn>;
+    }> = [];
+    const animate = vi.fn((keyframes: unknown) => {
+      const anim = {
+        keyframes,
+        onfinish: null as (() => void) | null,
+        oncancel: null as (() => void) | null,
+        cancel: vi.fn(),
+        finish: vi.fn(() => { anim.onfinish?.(); }),
+      };
+      animations.push(anim);
+      order.push(`animate:${JSON.stringify(keyframes)}`);
+      return anim;
+    });
+    const setFullScreen = vi.fn(async (enabled: boolean) => {
+      order.push(`setFullScreen:${enabled}`);
+      return enabled;
+    });
+    const setZenLock = vi.fn(async (locked: boolean) => {
+      order.push(`setZenLock:${locked}`);
+      return locked;
+    });
+    const confirmFullscreenPaint = vi.fn(async () => {
+      order.push('confirmFullscreenPaint');
+    });
+    const rafQueue: Array<() => void> = [];
+    const stepRaf = () => {
+      const batch = rafQueue.splice(0, rafQueue.length);
+      batch.forEach(cb => cb());
+    };
+
+    vi.stubGlobal('window', {
+      vigilDesktop: { setFullScreen, setZenLock, confirmFullscreenPaint },
+      getComputedStyle: () => ({ opacity: '1' }),
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: vi.fn((cb: () => void) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      }),
+    });
+    vi.stubGlobal('document', { body: { animate } });
+
+    const enterP = enterAppFullscreen();
+    const lockP = setZenWindowLock(true);
+    // Neither setFullScreen nor setZenLock should fire before fade-out + 2 rAFs complete.
+    expect(setFullScreen).not.toHaveBeenCalled();
+    expect(setZenLock).not.toHaveBeenCalled();
+
+    animations[0].onfinish?.();
+    await Promise.resolve();
+    expect(setFullScreen).not.toHaveBeenCalled();
+    stepRaf();
+    await Promise.resolve();
+    expect(setFullScreen).not.toHaveBeenCalled();
+    stepRaf();
+
+    await expect(enterP).resolves.toBe('native');
+    await expect(lockP).resolves.toBe('native');
+    expect(order[0]).toContain('"opacity":0');
+    expect(order[1]).toBe('setFullScreen:true');
+    expect(order[2]).toBe('setZenLock:true');
+
+    await confirmAppFullscreenPaint();
+    expect(order[3]).toBe('confirmFullscreenPaint');
+    expect(order[4]).toContain('"opacity":1');
+    animations[1].onfinish?.();
+    expect(animations[1].cancel).toHaveBeenCalledOnce();
   });
 
   it('全屏锁键备忘输入开关在桌面端透传 IPC，在浏览器预览或异常时安全返回 false', async () => {

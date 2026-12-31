@@ -70,6 +70,7 @@ const DESKTOP_API_NON_SIM_ROLES: Record<
   setOrbPassThrough: 'desktop_window_or_orb',
   minimizeOrb: 'desktop_window_or_orb',
   setFullScreen: 'desktop_window_or_orb',
+  confirmFullscreenPaint: 'desktop_window_or_orb',
   setZenLock: 'desktop_window_or_orb',
   setZenMemoInput: 'desktop_window_or_orb',
   setZenDnd: 'desktop_window_or_orb',

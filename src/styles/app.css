@@ -5379,7 +5379,7 @@ input.text-input[type="time"] {
   pointer-events: none;
 }
 
-.zen-backdrop.is-afterglow.is-exiting .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer) {
+.zen-backdrop.is-afterglow.is-exiting:not([data-desktop=true]) .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer) {
   opacity: 0;
   transition: opacity 70ms ease-out;
 }
