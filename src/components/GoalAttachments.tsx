@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useRef, type MouseEvent } from 'react';
+import { AttachmentFilePreview } from './AttachmentFilePreview';
 import { inTour } from '../engine/tourFrame';
 import {
   ArrowLeft,
@@ -19,7 +20,8 @@ import {
 } from 'lucide-react';
 import type { Attachment, AttachmentAPI, AttachmentRequest, AttachmentVersion } from '../goalAttachments';
 
-const MAX_BYTES = 16 * 1024 * 1024;
+export const ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024;
+const MAX_BYTES = ATTACHMENT_MAX_BYTES;
 const changeListeners = new Set<(goalId: string) => void>();
 
 export function notifyChanged(goalId: string) {
@@ -29,7 +31,7 @@ export function notifyChanged(goalId: string) {
 export const AttachmentPreviewContext = createContext<AttachmentAPI | undefined>(undefined);
 export function useLibrary() {
   const preview = useContext(AttachmentPreviewContext);
-  return preview ?? (inTour ? undefined : window.vigilDesktop);
+  return preview ?? (inTour || typeof window === 'undefined' ? undefined : window.vigilDesktop);
 }
 
 function formatError(err: unknown): string {
@@ -43,7 +45,7 @@ function hasPngHeader(bytes: Uint8Array): boolean {
   return bytes.length >= PNG_MAGIC.length && PNG_MAGIC.every((b, i) => bytes[i] === b);
 }
 
-function isImageFile(file: File): boolean {
+export function isImageFile(file: File): boolean {
   if (file.type.startsWith('image/')) return true;
   return /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(file.name);
 }
@@ -87,7 +89,7 @@ async function imageToPngBase64(file: File): Promise<string> {
   }
 }
 
-function extractTransferFiles(data: DataTransfer | null): File[] {
+export function extractTransferFiles(data: DataTransfer | null): File[] {
   if (!data) return [];
   const files: File[] = [];
   if (data.files?.length) {
@@ -106,6 +108,103 @@ function extractTransferFiles(data: DataTransfer | null): File[] {
     }
   }
   return files;
+}
+
+export type UploadGoalAttachmentInput =
+  | File
+  | { file: File; source?: 'drop' | 'paste' | 'pick'; name?: string }
+  | { nativeClipboard: true; name?: string; source?: 'paste' };
+
+export interface UploadGoalAttachmentFailure {
+  file?: File;
+  name: string;
+  error: string;
+}
+
+export interface UploadGoalAttachmentResult {
+  uploaded: Attachment[];
+  failed: UploadGoalAttachmentFailure[];
+}
+
+export async function uploadGoalAttachmentFiles(params: {
+  api: Pick<Partial<AttachmentAPI>, 'goalAttachments' | 'dropGoalAttachment'>;
+  goalId: string;
+  files: ReadonlyArray<UploadGoalAttachmentInput>;
+  defaultSource?: 'drop' | 'paste' | 'pick';
+  simulated?: boolean;
+  isCancelled?: () => boolean;
+  onUploaded?: (item: Attachment, index: number) => void;
+  onProgress?: (index: number, total: number, label: string) => void;
+  notify?: boolean;
+}): Promise<UploadGoalAttachmentResult> {
+  const {
+    api,
+    goalId,
+    files,
+    defaultSource = 'drop',
+    isCancelled,
+    onProgress,
+    notify = true,
+  } = params;
+
+  const uploaded: Attachment[] = [];
+  const failed: UploadGoalAttachmentFailure[] = [];
+
+  if (!api.goalAttachments) {
+    for (const raw of files) {
+      const file = raw instanceof File ? raw : 'file' in raw ? raw.file : undefined;
+      const label = (raw instanceof File ? raw.name : raw.name ?? file?.name) || '截图';
+      failed.push({ file, name: label, error: '当前环境不支持上传附件' });
+    }
+    return { uploaded, failed };
+  }
+
+  for (let i = 0; i < files.length; i++) {
+    if (isCancelled?.()) break;
+    const recordUpload = (item: Attachment) => {
+      uploaded.push(item);
+      params.onUploaded?.(item, i);
+    };
+    const raw = files[i];
+    const isNativeClipboard = !(raw instanceof File) && 'nativeClipboard' in raw && raw.nativeClipboard === true;
+    const file = raw instanceof File ? raw : 'file' in raw ? raw.file : undefined;
+    const source = raw instanceof File ? defaultSource : (raw.source ?? defaultSource);
+    const label = (raw instanceof File ? raw.name : raw.name ?? file?.name) || '截图';
+
+    onProgress?.(i, files.length, label);
+
+    try {
+      if (isNativeClipboard) throw new Error('未能保留截图，请重新粘贴或选择文件');
+      if (!file) continue;
+
+      if (source === 'paste' && isImageFile(file)) {
+        const data = await imageToPngBase64(file);
+        if (isCancelled?.()) break;
+        const res = await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined, data });
+        if (res.item) recordUpload(res.item);
+      } else {
+        if (file.size > MAX_BYTES) throw new Error('单个文件不能超过 16 MiB');
+        if (api.dropGoalAttachment) {
+          const res = await api.dropGoalAttachment(goalId, file);
+          if (isCancelled?.()) break;
+          if (res.item) recordUpload(res.item);
+        } else {
+          const data = await readAsBase64(file);
+          if (isCancelled?.()) break;
+          const res = await api.goalAttachments({ goalId, action: 'upload', name: file.name || '未命名文件', data });
+          if (res.item) recordUpload(res.item);
+        }
+      }
+    } catch (err) {
+      failed.push({ file, name: label, error: formatError(err) });
+    }
+  }
+
+  if (notify && uploaded.length > 0 && !isCancelled?.()) {
+    notifyChanged(goalId);
+  }
+
+  return { uploaded, failed };
 }
 
 function KindIcon({ kind }: { kind: Attachment['kind'] }) {
@@ -168,6 +267,7 @@ export function AttachmentButton({
 export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: string[] }) {
   const api = useLibrary();
   const simulated = useContext(AttachmentPreviewContext);
+  const [preview, setPreview] = useState<Attachment>();
   const [page, setPage] = useState(0);
   const [hasNext, setHasNext] = useState(false);
   const [items, setItems] = useState<Attachment[]>([]);
@@ -294,47 +394,25 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
     setBusy(true);
     setMessage('');
     setIsError(false);
-    const failed: string[] = [];
-    let added = 0;
     try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        if (ticket.current !== n) return;
-        setProgress(files.length > 1 ? `正在添加 (${i + 1}/${files.length})…` : `正在添加 ${file.name || '截图'}…`);
-        try {
-          if (source === 'paste' && isImageFile(file)) {
-            let data: string | undefined;
-            try {
-              data = await imageToPngBase64(file);
-            } catch (imgErr) {
-              if (simulated) throw imgErr;
-              const fallback = await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined });
-              if (fallback.item) {
-                added++;
-                continue;
-              }
-              throw imgErr;
-            }
-            if (ticket.current !== n) return;
-            await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined, data });
-          } else if (api.dropGoalAttachment) {
-            await api.dropGoalAttachment(goalId, file);
-          } else {
-            if (file.size > MAX_BYTES) throw new Error('单个文件不能超过 16 MiB');
-            const data = await readAsBase64(file);
-            if (ticket.current !== n) return;
-            await api.goalAttachments({ goalId, action: 'upload', name: file.name || '未命名文件', data });
-          }
-          added++;
-        } catch (err) {
-          failed.push(`${file.name || '截图'}：${formatError(err)}`);
-        }
-      }
+      const { uploaded, failed } = await uploadGoalAttachmentFiles({
+        api,
+        goalId,
+        files,
+        defaultSource: source,
+        simulated: Boolean(simulated),
+        isCancelled: () => ticket.current !== n,
+        onProgress: (index, total, label) => {
+          setProgress(total > 1 ? `正在添加 (${index + 1}/${total})…` : `正在添加 ${label}…`);
+        },
+        notify: false,
+      });
       if (ticket.current !== n) return;
       await refresh(n);
       if (failed.length) {
         setIsError(true);
-        setMessage((added ? `已添加 ${added} 项，以下失败：\n` : '') + failed.join('\n'));
+        const lines = failed.map(f => `${f.name}：${f.error}`);
+        setMessage((uploaded.length ? `已添加 ${uploaded.length} 项，以下失败：\n` : '') + lines.join('\n'));
       }
     } catch (e) {
       if (ticket.current === n) {
@@ -440,6 +518,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
         if (files.length) void importFiles(files, 'drop');
       }}
     >
+      {preview && <AttachmentFilePreview item={preview} goalId={goalId} close={() => setPreview(undefined)} />}
       {dragging && <div className="gt-lib-drop-mask">松开添加到此目标</div>}
 
       {history ? (
@@ -554,15 +633,17 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                   <button
                     className="gt-lib-open"
                     disabled={busy || i.removed}
-                    title={i.removed ? i.name : `${i.name}${i.original && i.kind === 'file' ? '（点击打开原件）' : ''}`}
+                    title={i.removed || i.kind === 'folder' || i.kind === 'url' ? i.name : '预览 ' + i.name}
                     onClick={() => {
                       if (i.kind === 'folder') {
                         setPage(0);
                         setPath([...path, i]);
                         setQuery('');
                         setShowRemoved(false);
-                      } else {
+                      } else if (i.kind === 'url') {
                         void run('open', i);
+                      } else {
+                        setPreview(i);
                       }
                     }} data-tool="command"
                   >
@@ -577,6 +658,11 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
                       </button>
                     ) : (
                       <>
+                        {(i.kind === 'file' || i.kind === 'screenshot') && (
+                          <button className="gt-lib-chip" disabled={busy} onClick={() => run('open', i)} data-tool="command">
+                            打开
+                          </button>
+                        )}
                         {i.working && (
                           <button className="gt-lib-chip is-save" disabled={busy} onClick={() => run('save', i)} data-tool="command">
                             <Save size={12} />回存副本

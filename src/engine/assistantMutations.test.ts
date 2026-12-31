@@ -34,7 +34,7 @@ it('keeps root IDs stable and returns all nested IDs in preorder on retry', () =
   expect('createdIds' in result && result.createdIds).toEqual(latest(state.goals[0]).items.map(item => item.id));
   expect(applyGoalBatch(state,cmd,11)).toEqual(result);
 });
-it.each([true, false])('keeps create batch order for roots and siblings (ordered=%s)', ordered => {
+it.each([true, false])('keeps create batch order for roots and appends siblings (ordered=%s)', ordered => {
   const s = migrateGoals([], 1);
   const [parentId] = applyGoalBatch(s, { ...cmd, ordered }, 10).goalIds;
   const request = { peerId: 'p', action: cmd.action, id: 'batch1', fingerprint: 'batch1',
@@ -42,16 +42,18 @@ it.each([true, false])('keeps create batch order for roots and siblings (ordered
       { name: 'C' }, { name: 'D', parentId, baseRevision: 1 }] };
   const receipt = applyGoalBatch(s, request, 11);
   expect(applyGoalBatch(s, request, 12)).toEqual(receipt);
-  expect(activeTasks(s).map(t => t.name)).toEqual(['A', 'C', '学习',
-    ...(ordered ? ['听力', 'B', 'D'] : ['B', 'D', '听力'])]);
+  expect(activeTasks(s).map(t => t.name)).toEqual(['A', 'C', '学习', '听力', 'B', 'D']);
 });
-it('inserts a new assistant step before existing siblings without changing its parent position', () => {
+it('appends a new assistant step after existing siblings and preserves order on update', () => {
   const s = migrateGoals([], 1);
   const [parentId] = applyGoalBatch(s, cmd, 10).goalIds;
   updateGoals(s, { type: 'add', id: 'other', name: '阅读' }, 11);
   applyGoalBatch(s, { ...cmd, id: 'abc2', fingerprint: 'fp2', parentId, baseRevision: 1,
     name: '预习', children: [] }, 12);
-  expect(activeTasks(s).map(t => t.name)).toEqual(['阅读', '学习', '预习', '听力']);
+  expect(activeTasks(s).map(t => t.name)).toEqual(['阅读', '学习', '听力', '预习']);
+  applyGoalBatch(s, { peerId: 'p', action: 'vigil_update_goal', id: 'abc3', fingerprint: 'fp3',
+    goalId: parentId, baseRevision: 2, patch: { name: '深度学习' } }, 13);
+  expect(activeTasks(s).map(t => t.name)).toEqual(['阅读', '深度学习', '听力', '预习']);
 });
 it('allows assistant updates to set and clear read-only goal expectations and rejects legacy groups', () => {
   const s = migrateGoals([], 1);

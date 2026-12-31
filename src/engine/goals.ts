@@ -190,31 +190,6 @@ export function record(goal: Goal, items: FocusTask[], at: number, label: string
   });
 }
 
-// Only explicit changes affect position. Keep history, manual moves and derived parent progress intact.
-export function prioritizeGoals(state: GoalState, goals: Goal[], ids: Set<string>, createdBatch = false) {
-  const front = new Set<Goal>();
-  for (const goal of goals) {
-    const version = latest(goal);
-    const previous = new Map(goal.versions.at(-2)?.items.map(t => [t.id, t]));
-    const ordered = new Set(version.items.filter(t => t.ordered).map(t => t.id));
-    const promoted = new Set<FocusTask>();
-    for (const t of version.items) {
-      if (!ids.has(t.id) || typeof t.plan === 'number' || (t.parentId && ordered.has(t.parentId))) continue;
-      const old = previous.get(t.id);
-      if (!createdBatch && old && JSON.stringify({ ...old, folded: undefined, linked: !!old.linked, backlog: !!old.backlog }) ===
-        JSON.stringify({ ...t, folded: undefined, linked: !!t.linked, backlog: !!t.backlog })) continue;
-      if (t.parentId) promoted.add(t);
-      else front.add(goal);
-    }
-    if (promoted.size) {
-      const [root, ...rest] = version.items;
-      // normalizeTree traverses siblings in input order and keeps their descendants together.
-      version.items = normalizeTree([root, ...promoted, ...rest.filter(t => !promoted.has(t))]);
-    }
-  }
-  if (front.size) state.goals = [...front, ...state.goals.filter(g => !front.has(g))];
-}
-
 export function containingGoal(state: GoalState, id: string) {
   return state.goals.find((g) => latest(g).items.some((t) => t.id === id));
 }
@@ -306,7 +281,6 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
       });
     }
     record(goal, normalizeTree([...items, ...created]), at, confirmed ? '已确认追加' : '追加条目', event);
-    prioritizeGoals(state, [goal], new Set(created.map(t => t.id)));
     return;
   }
   if (event.action === 'delete_goal') {
@@ -373,7 +347,6 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
       ));
     if (sameDomains && JSON.stringify(current.expectedApps) === JSON.stringify(next.expectedApps)) return;
     record(goal, normalizeTree(items.map((t, i) => (i === index ? next : t))), at, '设置预期应用与网站', event);
-    prioritizeGoals(state, [goal], new Set([goalId]));
     return;
   }
   if (event.action === 'schedule_goal') {
@@ -392,7 +365,6 @@ function applyEvent(state: GoalState, event: GoalEvent, at: number, confirmed = 
       confirmed ? '已确认改名' : '修改目标',
       event,
     );
-    prioritizeGoals(state, [goal], new Set([goalId]));
   }
 }
 
@@ -572,7 +544,6 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         }
         return { id: goal.id, revision: goal.revision! };
       });
-      prioritizeGoals(state, goals, targets);
       return;
     }
     case 'expire':
@@ -648,7 +619,6 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         now,
         children.length ? '拆分子任务' : '调整子任务顺序',
       );
-      prioritizeGoals(state, [goal], new Set(children.length ? children.map(t => t.id) : [parentId]));
       return;
     }
     case 'add': {
@@ -677,7 +647,6 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
           now,
           '拆分子任务',
         );
-        prioritizeGoals(state, [parent], new Set([next.id]));
       } else {
         const created: Goal = { id: next.id, versions: [] };
         record(created, [next], now, '新增目标');
@@ -730,13 +699,11 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       if (goal.id !== action.id || !isArchivedGoal(goal)) return;
       if (current.abandoned) {
         record(goal, [{ ...current, abandoned: undefined }, ...items.slice(1)], now, '恢复放弃的目标');
-        prioritizeGoals(state, [goal], new Set([goal.id]));
         return;
       }
       if (current.undo || items.length === 1)
         return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
       record(goal, items.map(t => ({ ...t, done: false, undo: undefined })), now, '重新打开全部步骤');
-      prioritizeGoals(state, [goal], new Set([goal.id]));
       return;
     case 'toggle':
       return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);

@@ -6,6 +6,7 @@ import {
   subtreeIds,
   getSubtreeSelectionState,
   toggleSubtreeSelection,
+  toggleSingleSelection,
   selectUncompletedIds,
   rootGoalIdForTask,
   uniqueRootGoalIds,
@@ -355,5 +356,36 @@ describe('goalCopy', () => {
     const afterFiltered = toggleSubtreeSelection(tasks, 'r1', [], undefined, allowed);
     expect(afterFiltered).toEqual(['r1', 'c2']);
     expect(toggleSubtreeSelection(tasks, 'r1', afterFiltered, undefined, allowed)).toEqual([]);
+  });
+
+  it('toggles single node independently for board multi-select without affecting parent or children', () => {
+    const tasks = [
+      makeTask('r1', { name: '父目标' }),
+      makeTask('c1', { name: '子1', parentId: 'r1' }),
+      makeTask('c2', { name: '子2', parentId: 'r1' }),
+    ];
+
+    // Selecting a child does NOT select its parent
+    const pickedChild = toggleSingleSelection([], 'c1');
+    expect(pickedChild).toEqual(['c1']);
+    expect(pickedChild.includes('r1')).toBe(false);
+
+    // Selecting a parent does NOT cascade to its children
+    const pickedParentAndChild = toggleSingleSelection(pickedChild, 'r1');
+    expect(pickedParentAndChild).toEqual(['c1', 'r1']);
+    expect(pickedParentAndChild.includes('c2')).toBe(false);
+
+    // Unselecting parent leaves child intact
+    const onlyChildAgain = toggleSingleSelection(pickedParentAndChild, 'r1');
+    expect(onlyChildAgain).toEqual(['c1']);
+
+    // Markdown formatting cleanly lifts the independently selected child
+    expect(
+      formatSelectedGoalsMarkdown({
+        tasks,
+        roots: [tasks[0]],
+        selectedIds: new Set(onlyChildAgain),
+      }),
+    ).toBe('- [ ] 子1');
   });
 });

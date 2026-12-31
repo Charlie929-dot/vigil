@@ -17,8 +17,8 @@ function fixture() {
   add('a');
   add('b');
   add('c', 'a');
-  add('e', 'c');
   add('d', 'c');
+  add('e', 'c');
   const find = (id: string) => activeTasks(s).find((t) => t.id === id)!;
   return { s, run, find };
 }
@@ -453,4 +453,84 @@ it('长任务取开头作标题，保留原文，改名不影响备注，超限�
   expect(activeTasks(s).find(t => t.parentId === 'a' && t.note === text)?.name).toBe(goal.name);
   expect(parseList('甲'.repeat(80) + '\n' + '乙'.repeat(81), 1).map(group => group[0].note))
     .toEqual([undefined, '乙'.repeat(81)]);
+});
+
+describe('协作备注附件与遗留备注迁移', () => {
+  const att1 = { id: 'att-1', name: 'spec.pdf', kind: 'file' as const };
+  const att2 = { id: 'att-2', name: 'shot.png', kind: 'screenshot' as const };
+
+  it('支持纯附件备注、文字+附件备注、去重校验及空附件省略', () => {
+    const { run, find } = fixture();
+    // Empty text without attachments is rejected
+    expect(() => run({ type: 'tree', op: 'collabNote', id: 'a', text: '   ' })).toThrow('1–2000');
+    expect(() => run({ type: 'tree', op: 'collabNote', id: 'a', text: '', attachments: [] })).toThrow('1–2000');
+    // Text > 2000 is rejected even with attachments
+    expect(() => run({ type: 'tree', op: 'collabNote', id: 'a', text: 'x'.repeat(2001), attachments: [att1] })).toThrow('1–2000');
+
+    // Empty text with valid attachment succeeds
+    run({ type: 'tree', op: 'collabNote', id: 'a', text: '  ', attachments: [att1, att1] });
+    expect(find('a').collabNotes).toHaveLength(1);
+    expect(find('a').collabNotes?.[0]).toMatchObject({ text: '', attachments: [att1] });
+
+    // Non-empty text with empty attachments omits the attachments property
+    run({ type: 'tree', op: 'collabNote', id: 'a', text: '纯文字', attachments: [] });
+    const plain = find('a').collabNotes?.[1]!;
+    expect(plain.text).toBe('纯文字');
+    expect('attachments' in plain).toBe(false);
+  });
+
+  it('editCollabNote 支持更新/保留/清空附件，无变化不新增版本', () => {
+    const { s, run, find } = fixture();
+    const goalA = s.goals.find(g => g.id === 'a')!;
+    run({ type: 'tree', op: 'collabNote', id: 'a', text: '初稿', attachments: [att1] });
+    const noteId = find('a').collabNotes![0].id;
+    const revAfterAdd = goalA.versions.length;
+
+    // No-op edit (same text & same attachments) does not add a version
+    run({ type: 'tree', op: 'editCollabNote', id: 'a', noteId, text: '初稿', attachments: [att1] });
+    expect(goalA.versions.length).toBe(revAfterAdd);
+
+    // Omitting attachments preserves existing attachments, even when clearing text
+    run({ type: 'tree', op: 'editCollabNote', id: 'a', noteId, text: '' });
+    expect(find('a').collabNotes![0]).toMatchObject({ text: '', attachments: [att1] });
+    expect(goalA.versions.length).toBe(revAfterAdd + 1);
+
+    // Clearing both text and attachments is rejected
+    expect(() => run({ type: 'tree', op: 'editCollabNote', id: 'a', noteId, text: '', attachments: [] })).toThrow('1–2000');
+
+    // Updating attachments only records a version
+    run({ type: 'tree', op: 'editCollabNote', id: 'a', noteId, text: '', attachments: [att1, att2] });
+    expect(find('a').collabNotes![0].attachments).toEqual([att1, att2]);
+
+    // Clearing attachments with non-empty text omits the attachments property
+    run({ type: 'tree', op: 'editCollabNote', id: 'a', noteId, text: '仅留文字', attachments: [] });
+    const updated = find('a').collabNotes![0];
+    expect(updated.text).toBe('仅留文字');
+    expect('attachments' in updated).toBe(false);
+  });
+
+  it('clearLegacyNote 在同一版本内原子清空旧 note 并前置为带附件的协作备注', () => {
+    const { s, run, find } = fixture();
+    run({ type: 'tree', op: 'edit', ids: ['a'], patch: { note: '历史备注' } });
+    run({ type: 'tree', op: 'collabNote', id: 'a', text: '后续跟进' });
+    const goalA = s.goals.find(g => g.id === 'a')!;
+    const beforeVersions = goalA.versions.length;
+
+    run({
+      type: 'tree',
+      op: 'collabNote',
+      id: 'a',
+      text: '历史备注（已补图）',
+      attachments: [att2],
+      clearLegacyNote: true,
+    });
+
+    expect(goalA.versions.length).toBe(beforeVersions + 1);
+    expect(latest(goalA).label).toBe('编辑备注');
+    expect('note' in find('a')).toBe(false);
+    expect(find('a').collabNotes?.map(n => ({ text: n.text, attachments: n.attachments }))).toEqual([
+      { text: '历史备注（已补图）', attachments: [att2] },
+      { text: '后续跟进', attachments: undefined },
+    ]);
+  });
 });

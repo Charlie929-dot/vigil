@@ -152,12 +152,20 @@ export interface PolicyEvaluation {
   steps: DecisionTraceStep[];
 }
 
+export interface GoalNoteAttachment {
+  offsets?: number[];
+  id: string;
+  name: string;
+  kind: 'file' | 'folder' | 'url' | 'screenshot';
+}
+
 export interface GoalCollabNote {
   id: string;
   at: number;
   actor: string;
   actorId?: string;
   text: string;
+  attachments?: GoalNoteAttachment[];
 }
 
 export interface GoalAttachmentSummary {

@@ -97,9 +97,11 @@ export function GuardianOrbit(p: Props) {
     const frame = requestAnimationFrame(() => {
       setFocusGoal(false);
       if (document.querySelector('dialog[open]')) return;
-      const field = document.querySelector<HTMLTextAreaElement>('[data-tour="goals-input"] textarea');
+      const field = document.querySelector<HTMLElement>(
+        '[data-tour="goals-input"] [contenteditable="true"], [data-tour="goals-input"] textarea',
+      );
       field?.focus({ preventScroll: true });
-      field?.form?.scrollIntoView({ block: 'nearest' });
+      field?.closest('form')?.scrollIntoView({ block: 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
   }, [focusGoal, page]);

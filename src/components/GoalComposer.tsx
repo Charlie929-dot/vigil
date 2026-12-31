@@ -1,8 +1,21 @@
 import { CalendarDays, Plus } from 'lucide-react';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { useGoals } from '../engine/useGoals';
 import { tourLive } from '../engine/tourLive';
+import {
+  AttachmentPreviewContext,
+  uploadGoalAttachmentFiles,
+  useLibrary,
+  type UploadGoalAttachmentInput,
+} from './GoalAttachments';
 import { GoalLines, useGoalLines } from './GoalLines';
+import {
+  InlineAttachmentEditor, cachedFiles, composerKey,
+  normalizeExtractedPlainText,
+  resolveGoalTitleFromDraft,
+  type InlineAttachmentEditorHandle,
+  type StagedAttachmentItem,
+} from './InlineAttachmentEditor';
 
 type Destination = 'today' | 'waiting';
 
@@ -26,20 +39,46 @@ function nextQuarterWindow(now = new Date()): { from: string; until: string } {
   return { from: formatHHMM(start), until: formatHHMM(end) };
 }
 
-export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView = false }: {
+export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView = false, onNotify }: {
   laterView: boolean;
   waitingView?: boolean;
   onAddTask: (name: string, plan: 'none' | number, end?: number, plannedDay?: string) => Promise<boolean>;
   goals: ReturnType<typeof useGoals>;
   onSaved: (destination: Destination | 'later') => void;
+  onNotify?: (tone: 'emerald' | 'slate' | 'crimson', title: string, detail?: string) => void;
 }) {
+  const api = useLibrary();
+  const simulated = useContext(AttachmentPreviewContext);
   const { today, tomorrow } = goals.calendar;
   const { read, subscribe, update } = goals.composer;
   const { name, timed, date, from, until, busy, warning, split } = useSyncExternalStore(subscribe, read, read);
+  const draftKey = composerKey(goals.composer, 'new');
+  const [stagedAttachments, setStagedAttachments] = useState<StagedAttachmentItem[]>(() => cachedFiles(draftKey, name));
   const lines = useGoalLines(name, split, value => update({ split: value }));
-  const setWarning = (warning: string) => update({ warning });
+  const setWarning = (nextWarning: string) => update({ warning: nextWarning });
   const mounted = useRef(false);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const editorRef = useRef<InlineAttachmentEditorHandle>(null);
+  const goalsStateRef = useRef(goals.state);
+  goalsStateRef.current = goals.state;
+
+  const pendingImportRef = useRef<{
+    token: string;
+    resolve: (goalId: string | undefined) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+
+  useEffect(() => {
+    const pending = pendingImportRef.current;
+    if (!pending) return;
+    const undo = goals.state?.captureUndo;
+    if (undo && undo.token === pending.token) {
+      clearTimeout(pending.timer);
+      pendingImportRef.current = null;
+      pending.resolve(undo.rows[0]?.id);
+    }
+  }, [goals.state?.captureUndo]);
+
   useEffect(() => {
     mounted.current = true;
     const unsubscribe = tourLive.subscribe(next => {
@@ -48,11 +87,19 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
         onSaved('today');
       }
     });
-    return () => { mounted.current = false; unsubscribe(); };
+    return () => {
+      mounted.current = false;
+      if (pendingImportRef.current) {
+        clearTimeout(pendingImportRef.current.timer);
+        pendingImportRef.current.resolve(undefined);
+        pendingImportRef.current = null;
+      }
+      unsubscribe();
+    };
   }, [onSaved, read, update]);
 
   useEffect(() => {
-    const form = field.current?.form;
+    const form = formRef.current;
     if ((lines.multiline || timed) && form?.contains(document.activeElement)) {
       form.scrollIntoView({ block: 'nearest' });
     }
@@ -64,31 +111,160 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
   const defaultWaiting = target === 'waiting' && !timed;
   const previousView = useRef(fallback);
   useEffect(() => {
-    if (previousView.current !== fallback && !name && !timed && !(fallback === 'tomorrow' && date > today && date.includes('-'))) {
+    if (previousView.current !== fallback && !name && !timed && stagedAttachments.length === 0 &&
+        !(fallback === 'tomorrow' && date > today && date.includes('-'))) {
       update({ date: '' });
     }
     previousView.current = fallback;
-  }, [fallback, name, timed, date, today, update]);
-  const valid = !!name.trim() && !lines.error && (!timed || (!!from && until > from));
+  }, [fallback, name, timed, stagedAttachments.length, date, today, update]);
+
+  const hasText = !!name.trim();
+  const hasAttachments = stagedAttachments.length > 0;
+  const valid = (hasText || hasAttachments) && !lines.error && (!timed || (!!from && until > from));
+
+  function beginWaitForImportGoalId(token: string): {
+    promise: Promise<string | undefined>;
+    cancel: () => void;
+  } {
+    if (pendingImportRef.current) {
+      clearTimeout(pendingImportRef.current.timer);
+      pendingImportRef.current.resolve(undefined);
+      pendingImportRef.current = null;
+    }
+    let resolveFn!: (goalId: string | undefined) => void;
+    const promise = new Promise<string | undefined>(resolve => {
+      resolveFn = resolve;
+    });
+    const timer = setTimeout(() => {
+      if (pendingImportRef.current?.token === token) {
+        const undo = goalsStateRef.current?.captureUndo;
+        const id = undo?.token === token ? undo.rows[0]?.id : undefined;
+        pendingImportRef.current = null;
+        resolveFn(id);
+      }
+    }, 1500);
+    pendingImportRef.current = { token, resolve: resolveFn, timer };
+    return {
+      promise,
+      cancel: () => {
+        if (pendingImportRef.current?.token === token) {
+          clearTimeout(pendingImportRef.current.timer);
+          pendingImportRef.current = null;
+          resolveFn(undefined);
+        }
+      },
+    };
+  }
+
   async function save(destination: Destination) {
     if (busy || !valid) return;
+    const effectiveText = hasText
+      ? normalizeExtractedPlainText(name)
+      : resolveGoalTitleFromDraft(name, stagedAttachments);
+    if (!effectiveText) return;
+
+    const attachmentsToUpload = [...stagedAttachments];
     update({ busy: true, warning: '' });
     try {
       const plan = timed ? +new Date(day + 'T' + from) : undefined;
       const planEnd = timed ? +new Date(day + 'T' + until) : undefined;
       const plannedDay = !timed && destination === 'today' ? day : undefined;
-      const ok = lines.long || lines.multiple || destination === 'waiting'
-        ? await goals.dispatch({ type: 'tree', op: 'import', text: name, destination, token: crypto.randomUUID(),
-            single: !lines.multiple, plannedDay, plan, planEnd })
-        : await onAddTask(name.trim(), plan ?? 'none', planEnd, plannedDay);
-      if (!ok) {
-        setWarning('未能保存，内容已保留。请检查后重试。');
-        return;
+      const useImport = lines.long || lines.multiple || destination === 'waiting';
+
+      let createdGoalId: string | undefined;
+      if (useImport) {
+        const importToken = crypto.randomUUID();
+        const waiter = attachmentsToUpload.length > 0 ? beginWaitForImportGoalId(importToken) : undefined;
+        const ok = await goals.dispatch({
+          type: 'tree',
+          op: 'import',
+          text: effectiveText,
+          destination,
+          token: importToken,
+          single: !lines.multiple,
+          plannedDay,
+          plan,
+          planEnd,
+        });
+        if (!ok) {
+          waiter?.cancel();
+          setWarning('未能保存，内容已保留。请检查后重试。');
+          return;
+        }
+        if (waiter) {
+          const immediate = goalsStateRef.current?.captureUndo;
+          if (immediate?.token === importToken) {
+            waiter.cancel();
+            createdGoalId = immediate.rows[0]?.id;
+          } else {
+            createdGoalId = await waiter.promise;
+          }
+        }
+      } else if (attachmentsToUpload.length > 0) {
+        const id = crypto.randomUUID();
+        const ok = await goals.dispatch({
+          type: 'add',
+          id,
+          name: effectiveText.trim(),
+          plan: plan ?? 'none',
+          planEnd,
+          plannedDay,
+        });
+        if (!ok) {
+          setWarning('未能保存，内容已保留。请检查后重试。');
+          return;
+        }
+        createdGoalId = id;
+      } else {
+        const ok = await onAddTask(effectiveText.trim(), plan ?? 'none', planEnd, plannedDay);
+        if (!ok) {
+          setWarning('未能保存，内容已保留。请检查后重试。');
+          return;
+        }
       }
-      update({ name: '', timed: false, date: day > today ? day : '', from: '', until: '', split: undefined });
+
+      let uploadWarning = '';
+      if (attachmentsToUpload.length > 0) {
+        if (!api?.goalAttachments || !createdGoalId) {
+          uploadWarning = '目标已创建，但当前环境无法上传附件，请在桌面端目标附件面板中添加。';
+        } else {
+          const inputs: UploadGoalAttachmentInput[] = attachmentsToUpload.map(item =>
+            item.nativeClipboard
+              ? { nativeClipboard: true, name: item.name, source: 'paste' }
+              : { file: item.file!, source: item.source, name: item.name },
+          );
+          const result = await uploadGoalAttachmentFiles({
+            api,
+            goalId: createdGoalId,
+            files: inputs,
+            simulated: Boolean(simulated),
+            notify: true,
+          });
+          if (result.failed.length > 0) {
+            const detail = result.failed.map(f => `${f.name}（${f.error}）`).join('；');
+            uploadWarning = result.uploaded.length > 0
+              ? `目标已创建，已上传 ${result.uploaded.length} 项附件，以下失败（可在目标附件面板重试）：${detail}`
+              : `目标已创建，但附件上传失败（可在目标附件面板重试）：${detail}`;
+          }
+        }
+      }
+
+      update({
+        name: '',
+        timed: false,
+        date: day > today ? day : '',
+        from: '',
+        until: '',
+        split: undefined,
+        ...(uploadWarning ? { warning: uploadWarning } : {}),
+      });
+      setStagedAttachments([]);
+      if (uploadWarning) {
+        onNotify?.('crimson', '目标已创建，附件上传存在失败', uploadWarning);
+      }
       if (!mounted.current) return;
       onSaved(destination === 'today' && day > today ? 'later' : destination);
-      field.current?.focus({ preventScroll: true });
+      editorRef.current?.focus();
     } catch {
       setWarning('未能保存，内容已保留。请重试。');
     } finally {
@@ -97,28 +273,44 @@ export function GoalComposer({ onAddTask, goals, onSaved, laterView, waitingView
   }
 
   return <div className="today-goals">
-    <form className="task-add-row" data-tour="goals-input" onSubmit={event => {
+    <form ref={formRef} className="task-add-row" data-tour="goals-input" onSubmit={event => {
       event.preventDefault();
       void save(defaultWaiting ? 'waiting' : 'today');
     }}>
-      <textarea ref={field} rows={1} className="text-input" aria-label="新增今日小目标" readOnly={busy}
-        placeholder="写下目标 · 回车添加，Shift+回车换行" value={name}
-        onChange={event => {
-          if (event.target.value.length > 64000) {
-            setWarning('内容超过 64000 字，请分批输入。');
-            return;
-          }
-          const value = event.target.value;
-          update({ name: value, warning: '', date: value || timed ? target : '',
-            split: value.trim().includes('\n') ? split : undefined });
+      <InlineAttachmentEditor
+        ref={editorRef}
+        scope={goals.composer}
+        draftKey={draftKey}
+        variant="composer"
+        submitMode="enter"
+        maxLength={64000}
+        ariaLabel="新增今日小目标"
+        placeholder="写下目标 · 回车添加，Shift+回车换行，可粘贴或拖入附件"
+        value={name}
+        disabled={busy}
+        dataTool="draft"
+        stagedAttachments={stagedAttachments}
+        onStagedAttachmentsChange={next => {
+          setStagedAttachments(next);
+          if (warning) setWarning('');
         }}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.shiftKey) {
-            event.preventDefault();
-            if (!event.repeat) event.currentTarget.form?.requestSubmit();
-          }
-        }} data-tool="draft"/>
+        onChange={value => {
+          update({
+            name: value,
+            warning: '',
+            date: value || timed ? target : '',
+            split: value.trim().includes('\n') ? split : undefined,
+          });
+        }}
+        onSubmit={() => {
+          formRef.current?.requestSubmit();
+        }}
+        onError={msg => setWarning(msg)}
+      />
       <GoalLines lines={lines} busy={busy}/>
+      {lines.multiple && hasAttachments && (
+        <div className="iae-multi-hint">附件将归入首个目标</div>
+      )}
       <div className="goal-days">
         <button type="button" disabled={busy} aria-pressed={!defaultWaiting && day === today} onClick={() => update({ date: 'today' })} data-tool="command">今天</button>
         <button type="button" disabled={busy} aria-pressed={day === tomorrow} onClick={() => update({ date: 'tomorrow' })} data-tool="command">明天</button>

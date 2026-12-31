@@ -74,7 +74,7 @@ describe('跨日处理', () => {
     expect(s.selected).toBe('p');
     updateGoals(s, { type: 'select', id: 'c2' }, day);
     updateGoals(s, { type: 'tree', op: 'pick', id: 'c1' }, day);
-    expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c2', 'c1']);
+    expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c1', 'c2']);
     updateGoals(s, { type: 'toggle', id: 'c1' }, day);
     expect(s.selected).toBe('c2');
     expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c2']);

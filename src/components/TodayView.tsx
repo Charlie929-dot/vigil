@@ -3,6 +3,7 @@ import { unreadGoals } from '../engine/goals';
 import { inTour } from '../engine/tourFrame';
 import { MemoPanel, type MemoController } from './FocusMemo';
 import { GoalBoard, type GoalCommand } from './GoalBoard';
+import type { NotifyToast } from './VerdictToast';
 
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -132,6 +133,7 @@ interface TodayViewProps {
   goalCredentials?: GoalExpectationCredential[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   onDeleteTask: (id: string) => void;
+  onNotify?: NotifyToast;
   goalCommand?: GoalCommand;
 }
 
@@ -232,6 +234,7 @@ export function TodayView({
   onToggleTask,
   attachmentPeers, goalPeers, goalCredentials, onAddTask,
   onDeleteTask,
+  onNotify,
   goalCommand,
 }: TodayViewProps) {
   const unreadCount = unreadGoals(goals.state).length;
@@ -1682,6 +1685,7 @@ export function TodayView({
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}
+              onNotify={onNotify}
               trash={!!goals.state?.trash.length && (
                 <button
                   type="button"

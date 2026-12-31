@@ -1,0 +1,324 @@
+.iae-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.gt-board .task-add-row > .iae-shell {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.iae-shell:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+  background: var(--surface-elevated, var(--surface));
+}
+
+.iae-shell.is-dragging {
+  border-color: var(--accent);
+}
+
+.iae-shell.is-disabled {
+  opacity: 0.72;
+}
+
+.iae-drop-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: inherit;
+  border: 1.5px dashed var(--accent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent-soft));
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.iae-body {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iae-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.iae-content {
+  min-height: 36px;
+  max-height: min(138px, 20vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 8px 4px 8px 10px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink);
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline-offset: -2px;
+}
+
+.iae-shell.is-note .iae-content {
+  min-height: 58px;
+  max-height: min(180px, 28vh);
+}
+
+.iae-content p {
+  margin: 0;
+}
+
+.iae-placeholder {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 8px;
+  color: var(--ink-tertiary);
+  font-size: 13.5px;
+  line-height: 20px;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.iae-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 4px 5px 4px 0;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-tertiary, var(--ink-secondary));
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.iae-attach-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.iae-attach-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.iae-file-input {
+  display: none;
+}
+
+.iae-multi-hint {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+  margin: 2px 2px 0;
+}
+
+/* T3 Code ContextChip.tsx and ComposerPromptEditorTiptap.tsx, MIT (composer/LICENSE.txt). */
+.iae-content .node-composer-context-reference,
+.iae-inline-chip {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  user-select: none;
+  align-items: baseline;
+}
+
+.iae-content[data-idle-caret] { caret-animation: manual; }
+.iae-content .composer-chip-range-selected::after,
+.iae-content .ProseMirror-selectednode::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: Highlight;
+  opacity: .3;
+  border-radius: 4px;
+}
+
+.iae-inline-chip [data-slot="context-chip"] {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: .2em;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: currentColor;
+  font: inherit;
+  font-weight: 500;
+  line-height: normal;
+  cursor: pointer;
+}
+
+.iae-zoom svg {
+  display: block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.iae-zoom [data-slot="context-chip-label"] {
+  display: block;
+  min-width: 0;
+  align-self: baseline;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline 1px transparent;
+  text-underline-offset: .2em;
+  transition: text-decoration-color .15s;
+}
+
+.iae-zoom:hover [data-slot="context-chip-label"] { text-decoration-color: currentColor; }
+.iae-suffix { margin-inline-start: .33em; font-size: .8em; }
+
+.iae-shell button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.iae-preview {
+  margin: auto;
+  padding: 0;
+  width: min(820px, 92vw);
+  max-width: 92vw;
+  max-height: 90vh;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.iae-preview::backdrop {
+  background: rgb(12 17 23 / 65%);
+}
+
+.iae-preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.iae-preview header span {
+  flex: 1;
+  text-align: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iae-preview header button, .iae-pages button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: inherit;
+  cursor: pointer;
+}
+
+
+.iae-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+}
+
+.iae-content .ProseMirror-separator {
+  display: inline !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+}
+
+.iae-viewer {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-height: 120px;
+  max-height: calc(90vh - 50px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--surface) 94%, var(--ink));
+  border-top: 1px solid var(--border);
+}
+
+.iae-viewer img, .iae-viewer video, .iae-viewer audio {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+}
+
+.iae-viewer pre {
+  box-sizing: border-box;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  padding: 18px;
+  align-self: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.65 ui-monospace, monospace;
+  user-select: text;
+}
+
+.iae-viewer canvas { max-width: 100%; }
+
+.iae-pages {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  background: var(--surface);
+  border-radius: 8px;
+}
+
+.iae-viewer [role="alert"] { padding: 20px; }
+.iae-shell.is-disabled .iae-inline-chip { pointer-events: none; }
+
+.app-shell .iae-shell .iae-content:focus-visible { outline: none; box-shadow: none; }
+.iae-viewer { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 520px) {
+  .iae-preview header { gap: 4px; padding-inline: 6px; }
+  .iae-preview header button { width: 24px; }
+}

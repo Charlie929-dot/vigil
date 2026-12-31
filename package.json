@@ -46,7 +46,16 @@
     "dist": "npm run build && npm run pack:extension && electron-builder --win --publish never",
     "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@tiptap/core": "3.35.4",
+    "@tiptap/extension-document": "3.35.4",
+    "@tiptap/extension-paragraph": "3.35.4",
+    "@tiptap/extension-text": "3.35.4",
+    "@tiptap/pm": "3.35.4",
+    "@tiptap/react": "3.35.4",
+    "jszip": "3.10.2",
+    "pdfjs-dist": "6.5.438"
+  },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
