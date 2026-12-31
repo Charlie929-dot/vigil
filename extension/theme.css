@@ -1,21 +1,21 @@
 /* Kept inside the extension bundle so it can load the same theme as VIGIL without a build step. */
 :root, [data-palette=jade] {
-  --bg: light-dark(#f7f4eb, #182321);
-  --surface: light-dark(#fffef9, #21312e);
-  --surface-soft: light-dark(#f1f4ec, #283b36);
-  --surface-muted: light-dark(#e2ebe1, #364c44);
-  --ink: light-dark(#243e38, #eae7e0);
-  --ink-secondary: light-dark(#52655e, #bdccc4);
-  --ink-tertiary: light-dark(#607068, #acbeb5);
-  --border: light-dark(rgba(27, 42, 36, 0.095), rgba(226, 236, 230, 0.11));
-  --border-strong: light-dark(rgba(27, 42, 36, 0.18), rgba(226, 236, 230, 0.21));
-  --surface-elevated: light-dark(#ffffff, #263935);
-  --glass-surface: light-dark(rgba(255, 254, 249, 0.84), rgba(33, 49, 46, 0.84));
-  --glass-border: light-dark(rgba(48, 108, 93, 0.16), rgba(164, 220, 193, 0.18));
-  --focus-ring: light-dark(rgba(48, 108, 93, 0.34), rgba(164, 220, 193, 0.38));
-  --accent: light-dark(#306c5d, #a4dcc1);
-  --accent-hover: light-dark(#245446, #bcead2);
-  --accent-soft: light-dark(rgba(28, 93, 78, 0.09), rgba(78, 201, 166, 0.13));
+  --bg: light-dark(#f7f4eb, #292633);
+  --surface: light-dark(#fffef9, #383442);
+  --surface-soft: light-dark(#f1f4ec, #423d4d);
+  --surface-muted: light-dark(#e2ebe1, #514958);
+  --ink: light-dark(#243e38, #f6eee9);
+  --ink-secondary: light-dark(#52655e, #d9ced9);
+  --ink-tertiary: light-dark(#607068, #c5b9cc);
+  --border: light-dark(rgba(27, 42, 36, 0.095), rgba(244, 227, 238, 0.11));
+  --border-strong: light-dark(rgba(27, 42, 36, 0.18), rgba(244, 227, 238, 0.21));
+  --surface-elevated: light-dark(#ffffff, #403a4a);
+  --glass-surface: light-dark(rgba(255, 254, 249, 0.84), rgba(56, 52, 66, 0.84));
+  --glass-border: light-dark(rgba(48, 108, 93, 0.16), rgba(183, 222, 207, 0.18));
+  --focus-ring: light-dark(rgba(48, 108, 93, 0.34), rgba(183, 222, 207, 0.38));
+  --accent: light-dark(#306c5d, #b7decf);
+  --accent-hover: light-dark(#245446, #d0ebdd);
+  --accent-soft: light-dark(rgba(28, 93, 78, 0.09), rgba(167, 215, 199, 0.13));
   --accent-ink: light-dark(#ffffff, #081c17);
 }
 

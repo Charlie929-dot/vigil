@@ -218,18 +218,21 @@
   position: relative;
 }
 
-/* Home (spread) satellite refinement */
+.orbit .satellite {
+  --entry-surface: linear-gradient(155deg, color-mix(in srgb, var(--tint) 9%, var(--surface)), var(--surface) 80%);
+}
+
 .orbit.spread .satellite {
   --tint: hsl(var(--tone) 48% 34%);
   gap: 7px;
   padding: clamp(6px, 1.6vh, 16px) 4px;
   border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--tint) 22%, var(--surface));
-  background: linear-gradient(155deg, color-mix(in srgb, var(--tint) 9%, var(--surface)), var(--surface) 80%);
+  background: var(--entry-surface);
   box-shadow: var(--shadow-md);
 }
 
-[data-theme='night'] .orbit.spread .satellite {
+[data-theme='night'] .orbit .satellite {
   --tint: hsl(var(--tone) 68% 76%);
 }
 
@@ -429,6 +432,31 @@
 .orbit[data-shortcuts=true] .satellite[aria-current] strong {
   background: transparent;
   color: var(--accent-ink);
+}
+
+[data-theme='night'] .orbit[data-shortcuts=true] .satellite {
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--tint) 22%, var(--surface));
+  background: var(--entry-surface);
+  box-shadow: var(--shadow-md);
+}
+
+[data-theme='night'] .orbit[data-shortcuts=true] .satellite:is(:hover, :focus-visible, [aria-current]) {
+  border-color: var(--tint);
+}
+
+[data-theme='night'] .orbit[data-shortcuts=true] .satellite[aria-current] {
+  background: color-mix(in srgb, var(--tint) 24%, var(--surface));
+}
+
+[data-theme='night'] .app-shell .orbit[data-shortcuts=true] .satellite .node-globe {
+  color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 12%, transparent);
+  border: 0;
+}
+
+[data-theme='night'] .orbit[data-shortcuts=true] .satellite[aria-current] strong {
+  color: var(--ink);
 }
 
 /* Global corner toolbars (Explore + Orbit Tools) */

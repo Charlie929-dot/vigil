@@ -456,7 +456,7 @@ export function StyleStudioPanel({ config, theme, onChange, onReset }: StyleStud
               type="color"
               aria-label="选择自定义面板底色"
               className="style-inline-color"
-              value={config.surfaceTint ?? (theme === 'night' ? '#21312e' : '#fffef9')}
+              value={config.surfaceTint ?? (theme === 'night' ? '#383442' : '#fffef9')}
               onChange={(e) => patch({ surfaceTint: normalizeHexColor(e.target.value) })}
               data-tool="settings"
             />

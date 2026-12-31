@@ -524,7 +524,7 @@ export function evaluateReadability(
     };
   }
   if (config.surfaceTint) {
-    const ink = theme === 'night' ? '#eae7e0' : '#243e38';
+    const ink = theme === 'night' ? '#f6eee9' : '#243e38';
     const ratio = contrastRatio(config.surfaceTint, ink);
     if (ratio < 4.5) {
       return {
