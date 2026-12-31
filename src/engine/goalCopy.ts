@@ -93,6 +93,15 @@ export function toggleSubtreeSelection(
   return next;
 }
 
+export function toggleSingleSelection(
+  selectedIds: readonly string[],
+  nodeId: string,
+): string[] {
+  return selectedIds.includes(nodeId)
+    ? selectedIds.filter((id) => id !== nodeId)
+    : [...selectedIds, nodeId];
+}
+
 export function selectUncompletedIds(tasks: Task[]): string[] {
   return tasks.filter((t) => !t.done).map((t) => t.id);
 }

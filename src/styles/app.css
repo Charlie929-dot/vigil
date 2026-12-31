@@ -657,7 +657,7 @@ input.text-input[type="time"] {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  max-width: min(400px, calc(100vw - 36px));
+  max-width: min(380px, calc(100vw - 32px));
 }
 
 .verdict-pill {
@@ -666,19 +666,25 @@ input.text-input[type="time"] {
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: fit-content;
-  max-width: 100%;
-  padding: 9px 10px 11px 13px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md);
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 7px 8px 9px 11px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, transparent);
+  box-shadow:
+    0 6px 20px rgba(15, 25, 22, 0.1),
+    0 1px 4px rgba(15, 25, 22, 0.06);
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--ink);
   text-align: left;
   animation: fade-slide-up 90ms ease-out;
+}
+
+.verdict-pill.tone-crimson {
+  border-color: color-mix(in srgb, var(--crimson) 32%, var(--border-strong));
 }
 
 .verdict-pill.is-exiting {
@@ -691,26 +697,35 @@ input.text-input[type="time"] {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 2.5px;
+  height: 2px;
   transform-origin: left center;
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
   animation: toast-countdown var(--toast-duration, 3800ms) linear forwards;
 }
 
 .verdict-pill.tone-amber .verdict-pill-progress {
-  background: color-mix(in srgb, var(--brass) 65%, transparent);
+  background: color-mix(in srgb, var(--brass) 40%, transparent);
 }
 
 .verdict-pill.tone-crimson .verdict-pill-progress {
-  background: color-mix(in srgb, var(--crimson) 70%, transparent);
+  background: color-mix(in srgb, var(--crimson) 45%, transparent);
 }
 
 .verdict-pill.tone-slate .verdict-pill-progress {
-  background: color-mix(in srgb, var(--ink-tertiary) 55%, transparent);
+  background: color-mix(in srgb, var(--ink-tertiary) 32%, transparent);
 }
 
 .verdict-pill.is-paused .verdict-pill-progress {
   animation-play-state: paused;
+}
+
+.workspace[data-view="today"]:not([hidden]) ~ .toast-pill-anchor {
+  top: 88px;
+  bottom: auto;
+  left: var(--chrome-safe-x, 18px);
+  right: auto;
+  align-items: flex-start;
+  max-width: min(380px, calc(100vw - 32px));
 }
 
 @media (max-width: 740px) {
@@ -721,15 +736,15 @@ input.text-input[type="time"] {
     max-width: none;
     align-items: center;
   }
-}
 
-.workspace[data-view="today"]:not([hidden]) ~ .toast-pill-anchor {
-  top: 88px;
-  bottom: auto;
-  left: var(--chrome-safe-x, 18px);
-  right: auto;
-  align-items: flex-start;
-  max-width: min(400px, calc(100vw - 36px));
+  .workspace[data-view="today"]:not([hidden]) ~ .toast-pill-anchor {
+    top: 64px;
+    bottom: auto;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+    align-items: center;
+  }
 }
 
 .verdict-pill-icon {
@@ -737,6 +752,10 @@ input.text-input[type="time"] {
   place-items: center;
   flex: none;
   color: var(--accent);
+}
+
+.verdict-pill.tone-slate .verdict-pill-icon {
+  color: var(--ink-secondary);
 }
 
 .verdict-pill.tone-amber .verdict-pill-icon {
@@ -756,7 +775,7 @@ input.text-input[type="time"] {
 }
 
 .verdict-pill-title {
-  font-weight: 600;
+  font-weight: 550;
   overflow-wrap: anywhere;
 }
 
@@ -765,15 +784,23 @@ input.text-input[type="time"] {
   overflow-wrap: anywhere;
 }
 
+.verdict-pill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: 4px;
+}
+
 .verdict-pill-action {
   flex: none;
-  padding: 3px 6px;
+  padding: 3px 8px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent);
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -785,8 +812,8 @@ input.text-input[type="time"] {
   flex: none;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 50%;

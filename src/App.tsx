@@ -2180,6 +2180,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               if (!await dispatchGoal({ type: 'remove', id })) return;
               pushToast('slate', '已移至「已删除」', '30 天内可恢复', () => void dispatchGoal({ type: 'restore', id }));
             }}
+            onNotify={pushToast}
           />
           </KeepAlivePane>
         )}

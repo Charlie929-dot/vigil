@@ -3,6 +3,13 @@ import { AlertTriangle, CheckCircle2, Info, ShieldAlert, X } from 'lucide-react'
 import { resumeToastRemaining, TOAST_EXIT_MS, toastDuration } from '../engine/toasts';
 import type { VerdictToastItem } from '../types';
 
+export type NotifyToast = (
+  tone: VerdictToastItem['tone'],
+  title: string,
+  detail?: string,
+  undo?: () => void,
+) => void;
+
 interface VerdictToastProps {
   toasts: VerdictToastItem[];
   onDismiss: (id: string) => void;
@@ -89,27 +96,29 @@ function ToastItem({
         <span className="verdict-pill-title">{item.title}</span>
         {item.detail && <span className="verdict-pill-detail">· {item.detail}</span>}
       </span>
-      {item.undo && (
+      <span className="verdict-pill-actions">
+        {item.undo && (
+          <button
+            type="button"
+            className="verdict-pill-action"
+            onClick={() => {
+              item.undo?.();
+              beginExit();
+            }} data-tool="command"
+          >
+            撤销
+          </button>
+        )}
         <button
           type="button"
-          className="verdict-pill-action"
-          onClick={() => {
-            item.undo?.();
-            beginExit();
-          }} data-tool="command"
+          className="verdict-pill-close"
+          aria-label="关闭提示"
+          title="关闭提示"
+          onClick={beginExit} data-tool="command"
         >
-          撤销
+          <X size={13} />
         </button>
-      )}
-      <button
-        type="button"
-        className="verdict-pill-close"
-        aria-label="关闭提示"
-        title="关闭提示"
-        onClick={beginExit} data-tool="command"
-      >
-        <X size={14} />
-      </button>
+      </span>
       <span className="verdict-pill-progress" aria-hidden="true" />
     </div>
   );
