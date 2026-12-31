@@ -382,6 +382,62 @@
   border: 1px solid var(--border);
   color: var(--ink-secondary);
 }
+.review-day-session-pill.is-live {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.review-goal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.review-goal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.review-goal-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.review-goal-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+.review-goal-tag {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--ink-tertiary);
+  font-weight: 400;
+}
+.review-goal-meta {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+.review-goal-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.review-goal-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 180ms ease;
+}
+.review-goal-bar-fill.is-free {
+  background: color-mix(in srgb, var(--ink-tertiary) 65%, transparent);
+}
 
 .audit-filter-bar {
   display: flex;

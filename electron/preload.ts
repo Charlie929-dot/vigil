@@ -146,8 +146,8 @@ const api = {
   startEmergency: (reason: string, target: string): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:start-emergency', reason, target),
   cancelEmergency: (): Promise<VerifiedServerSnapshot> => ipcRenderer.invoke('vigil:cancel-emergency'),
-  completeFocusRound: (minutes: number, taskName: string): Promise<VerifiedServerSnapshot> =>
-    ipcRenderer.invoke('vigil:complete-focus', { minutes, taskName }),
+  completeFocusRound: (minutes: number, taskName: string, goalIds?: string[]): Promise<VerifiedServerSnapshot> =>
+    ipcRenderer.invoke('vigil:complete-focus', { minutes, taskName, ...(goalIds?.length ? { goalIds } : {}) }),
   recoveryAction: (action: string, payload?: unknown): Promise<VerifiedServerSnapshot> =>
     ipcRenderer.invoke('vigil:recovery-action', { action, payload }),
   listVisibleWindows: (): Promise<VisibleWindowInfo[]> => ipcRenderer.invoke('vigil:list-windows'),

@@ -33,6 +33,18 @@ export interface Removed {
   index: number;
 }
 
+export interface GoalRound {
+  id?: string;
+  at: number;
+  updatedAt?: number;
+  seconds: number;
+  name: string;
+  note: string;
+  ids: string[];
+  credits?: Map<string, number>;
+  inProgress?: boolean;
+}
+
 export interface GoalState {
   goals: Goal[];
   selected: string | null;
@@ -42,7 +54,7 @@ export interface GoalState {
   dayUndo?: { id: string; revision: number }[];
   migratedTree?: boolean;
   totals?: Map<string, number>;
-  rounds?: { at: number; seconds: number; name: string; note: string; ids: string[]; credits?: Map<string, number> }[];
+  rounds?: GoalRound[];
   dataRevision?: number;
   assistantReceipts?: Map<string, { fingerprint: string; goalIds: string[]; createdIds?: string[]; originalLease?: string; notes?: (string | null)[] }>;
   note?: string;
@@ -83,7 +95,7 @@ export function isArchivedGoal(goal: Goal) {
 }
 
 function task(id: string, name: string, createdAt: number, parentId?: string): FocusTask {
-  return { id, name, createdAt, parentId, done: false, estimatedRounds: 1, completedRounds: 0 };
+  return { id, name, createdAt, parentId, done: false };
 }
 
 function expectationFields(

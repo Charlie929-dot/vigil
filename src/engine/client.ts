@@ -149,7 +149,7 @@ export interface VigilClient {
   simulateEmergency?(decision: "receive" | "deny" | "approve" | "timeout"): Promise<void>;
   startEmergency(reason: string, target: string): Promise<VerifiedServerSnapshot>;
   cancelEmergency(): Promise<VerifiedServerSnapshot>;
-  completeFocusRound(minutes: number, taskName: string): Promise<VerifiedServerSnapshot>;
+  completeFocusRound(minutes: number, taskName: string, goalIds?: string[]): Promise<VerifiedServerSnapshot>;
   recoveryAction(action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel', payload?: unknown): Promise<VerifiedServerSnapshot>;
   listVisibleWindows(): Promise<VisibleWindowInfo[]>;
   listInstalledApps?(forceRefresh?: boolean): Promise<DetectedAppInfo[]>;
@@ -747,15 +747,29 @@ class WebVigilClient implements VigilClient {
     return this.publish({ ...current });
   }
 
-  async completeFocusRound(minutes: number, taskName: string): Promise<VerifiedServerSnapshot> {
+  async completeFocusRound(minutes: number, taskName: string, goalIds?: string[]): Promise<VerifiedServerSnapshot> {
+    const cleanGoalIds = Array.isArray(goalIds)
+      ? [...new Set(goalIds.filter((id) => typeof id === 'string' && /^[A-Za-z0-9:_-]{1,128}$/.test(id)))].slice(0, 32)
+      : undefined;
     if (this.store.mode === 'remote') {
-      return this.remoteFetch('/api/focus/complete', 'POST', { minutes, taskName: this.outboundText(taskName) });
+      return this.remoteFetch('/api/focus/complete', 'POST', {
+        minutes,
+        taskName: this.outboundText(taskName),
+        ...(cleanGoalIds?.length ? { goalIds: cleanGoalIds } : {}),
+      });
     }
     const current = this.store.snapshot!;
     const now = Date.now();
     current.sessions = [
       ...current.sessions,
-      { id: `sess-${now}`, date: todayIsoDate(), minutes, taskName, completedAt: now },
+      {
+        id: `sess-${now}`,
+        date: todayIsoDate(),
+        minutes,
+        taskName,
+        completedAt: now,
+        ...(cleanGoalIds?.length ? { goalIds: cleanGoalIds } : {}),
+      },
     ];
     current.auditLog.unshift({
       id: `aud-${now}`,

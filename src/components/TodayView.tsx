@@ -97,6 +97,8 @@ interface TodayViewProps {
   tasks: FocusTask[];
   goals: ReturnType<typeof useGoals>;
   roundTasks: FocusTask[];
+  liveGoalTotals?: Map<string, number>;
+  activeRoundGoalIds?: Set<string>;
   roundPrompt: boolean;
   closeRoundPrompt: () => void;
   changeRound: (task: FocusTask, action: 'add' | 'remove' | 'complete') => Promise<void>;
@@ -204,7 +206,7 @@ export function TodayView({
   roundFocus,
   tasks,
   goals,
-  roundName, roundTasks, roundPrompt, closeRoundPrompt, changeRound, requestEarlyEnd,
+  roundName, roundTasks, liveGoalTotals, activeRoundGoalIds, roundPrompt, closeRoundPrompt, changeRound, requestEarlyEnd,
   selectedName,
   todayFocusMinutes,
   todayRounds,
@@ -1545,9 +1547,9 @@ export function TodayView({
                 {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
             </h2>
           <section className="card today-planner" data-tour="goals-card">
-            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} />
+            <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} liveGoalTotals={liveGoalTotals} activeRoundGoalIds={activeRoundGoalIds} />
             <GoalBoard goalPeers={goalPeers} goalCredentials={goalCredentials} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
-              roundMembers={members} busyRound={busyRound} changeRoundTask={change}
+              roundMembers={members} liveGoalTotals={liveGoalTotals} activeRoundGoalIds={activeRoundGoalIds} busyRound={busyRound} changeRoundTask={change}
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}
               onToggle={onToggleTask} onRemove={onDeleteTask}

@@ -62,6 +62,7 @@ import {
   saveTimerDurations,
   timerTotalSeconds,
   MAX_SESSION_SECONDS,
+  type Timer,
   type TimerAction,
   type TimerDurations,
 } from './engine/focusTimer';
@@ -77,7 +78,17 @@ import { useAnimatedClose } from './engine/useAnimatedClose';
 import { useShellNavigation } from './engine/useShellNavigation';
 import { unreadGoals } from './engine/goals';
 import { leaveRound, roundSeconds } from './engine/roundChange';
-import { accrueCredits, creditIds, selection } from './engine/goalTree';
+import { creditIds, selection } from './engine/goalTree';
+import {
+  computeLiveGoalTotals,
+  createFocusLedger,
+  deriveRoundGoalIds,
+  deriveRoundTaskName,
+  freezeLedgerSegment,
+  markLedgerFlushed,
+  snapshotLiveRound,
+  type ActiveFocusLedger,
+} from './engine/focusLedger';
 import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
@@ -451,11 +462,27 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const timerSecondsLeft = useSecondsLeft(timer);
   const currentTimer = useRef(timer);
   useLayoutEffect(() => { currentTimer.current = timer; }, [timer]);
+  const flushLedgerRef = useRef<(opts?: {
+    at?: number;
+    finalize?: boolean;
+    submitServer?: boolean;
+    timerOverride?: Timer;
+    minSeconds?: number;
+    autoPauseCount?: number;
+  }) => void>(() => {});
   const actOnTimer = useCallback((action: TimerAction) => {
     const now = Date.now();
+    const prev = currentTimer.current;
+    if (
+      prev.mode === 'focus' &&
+      hasProgress(prev, timerDurationsRef.current) &&
+      (action === 'reset' || action === 'pomodoro' || action === 'flow' || action === 'deadline' || action === 'short' || action === 'long')
+    ) {
+      flushLedgerRef.current({ at: now, finalize: true, submitServer: true, timerOverride: prev });
+    }
     if (['pomodoro', 'focus', 'flow', 'deadline', 'short', 'long'].includes(action))
       preferences.setItem('vigil.timer.lastMode', action);
-    setTimer(prev => changeTimer(prev, action, now, timerDurationsRef.current));
+    setTimer(cur => changeTimer(cur, action, now, timerDurationsRef.current));
   }, []);
   const handleUpdateTimerDurations = useCallback((next: TimerDurations) => {
     const saved = saveTimerDurations(next);
@@ -471,6 +498,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const handleSkipTimerPhase = useCallback(() => {
     const now = Date.now();
     if (timerDue(timer, now)) return;
+    if (timer.mode === 'focus' && hasProgress(timer, timerDurationsRef.current)) {
+      flushLedgerRef.current({ at: now, finalize: true, submitServer: true, timerOverride: timer });
+    }
     const { next, cycle } = advanceTimer(timer, cycleCompleted, timerDurationsRef.current, now, true);
     setCycleCompleted(cycle);
     setTimer(next);
@@ -590,9 +620,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [goalCommand, setGoalCommand] = useState<GoalCommand>();
   const wasFocusing=useRef(false);
   const roundToken = useRef<symbol | null>(null);
-  const credits = useRef(new Map<string, number>());
-  const segmentStart = useRef(0);
-  const creditRef=useRef<string[]>([]);
+  const ledgerRef = useRef<ActiveFocusLedger | null>(null);
   const selectedTaskNameRef = useRef(selectedName);
   const autoPauseCountRef = useRef(0);
   const prevAutoPausedRef = useRef<AutoPauseReason | undefined>(undefined);
@@ -606,6 +634,18 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   focusingRef.current = focusing;
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
+  const activeRoundGoalIds = useMemo(
+    () => (focusing ? new Set(creditIds(tasks, roundTasks)) : new Set<string>()),
+    [focusing, tasks, roundTasks],
+  );
+  const liveGoalTotals = useMemo(
+    () => computeLiveGoalTotals(
+      goals.state?.totals,
+      focusing ? ledgerRef.current : null,
+      focusing ? roundSeconds(timer, Date.now()) : 0,
+    ),
+    [goals.state?.totals, focusing, timer, timerSecondsLeft, roundTasks],
+  );
   const [roundExpected, setRoundExpected] = useState<ResolvedExpectation | null>(null);
   const roundExpectedRef = useRef<ResolvedExpectation | null>(null);
   const [focusStatus, setFocusStatus] = useState<FocusUiStatus>({ state: 'inactive' });
@@ -624,13 +664,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
   // A remote rename or rollback must not relabel a running or paused round.
   useLayoutEffect(() => {
-    if (!focusing||!wasFocusing.current) {selectedTaskNameRef.current = selectedName;creditRef.current=chosenGoals?.ids??[]}
+    if (!focusing||!wasFocusing.current) { selectedTaskNameRef.current = selectedName; }
     if (focusing && !wasFocusing.current) {
-      credits.current = new Map();
-      segmentStart.current = 0;
+      const initialMembers = chosenGoals?.chosen ?? [];
+      const initialIds = chosenGoals?.ids ?? [];
+      ledgerRef.current = createFocusLedger(crypto.randomUUID(), Date.now(), initialIds, initialMembers);
       autoPauseCountRef.current = 0;
       prevAutoPausedRef.current = undefined;
-      setRound(chosenGoals?.chosen ?? []);
+      setRound(initialMembers);
     }
     if (!focusing && wasFocusing.current) {
       setRound([]);
@@ -703,6 +744,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setFocusStatus({ state: 'inactive' });
     autoPauseCountRef.current = 0;
     prevAutoPausedRef.current = undefined;
+    ledgerRef.current = null;
     setCycleCompleted(0);
     setTimerThought(null);
     setTimer(freshTimer('focus', timerDurationsRef.current));
@@ -1044,9 +1086,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   }, []);
 
   const handleCompleteFocusRound = useCallback(
-    async (mins: number, taskName: string, autoPauseCount = 0) => {
+    async (mins: number, taskName: string, autoPauseCount = 0, goalIds?: string[]) => {
       try {
-        await client.completeFocusRound(mins, taskName);
+        await client.completeFocusRound(mins, taskName, goalIds);
         setCelebrating(true);
         if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
         celebrateTimerRef.current = window.setTimeout(() => {
@@ -1063,6 +1105,81 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     },
     [client, pushToast],
   );
+
+  const flushActiveLedger = useCallback((opts: {
+    at?: number;
+    finalize?: boolean;
+    submitServer?: boolean;
+    timerOverride?: Timer;
+    minSeconds?: number;
+    autoPauseCount?: number;
+  } = {}) => {
+    const ledger = ledgerRef.current;
+    if (!ledger) return;
+    const activeTimer = opts.timerOverride ?? currentTimer.current;
+    const at = opts.at ?? Date.now();
+    const elapsed = Math.max(opts.minSeconds ?? 0, roundSeconds(activeTimer, at));
+    const snap = snapshotLiveRound(ledger, elapsed);
+    const hasNewSeconds = snap.seconds > ledger.flushedSeconds
+      || [...snap.credits.entries()].some(([id, sec]) => sec > (ledger.flushedCredits.get(id) ?? 0));
+    if (snap.seconds > 0 && (opts.finalize || hasNewSeconds)) {
+      const taskName = deriveRoundTaskName(snap, tasksRef.current, ledger.memberNames, selectedTaskNameRef.current);
+      const goalIds = deriveRoundGoalIds(snap);
+      markLedgerFlushed(ledger, snap);
+      void dispatchGoal({
+        type: 'tree',
+        op: 'round',
+        roundId: ledger.roundId,
+        startedAt: ledger.startedAt,
+        inProgress: !opts.finalize,
+        seconds: snap.seconds,
+        ids: snap.ids,
+        credits: snap.credits,
+        name: taskName,
+      });
+      if (opts.submitServer && !ledger.serverSubmitted && snap.seconds >= 60) {
+        ledger.serverSubmitted = true;
+        void handleCompleteFocusRound(
+          Math.max(1, Math.round(snap.seconds / 60)),
+          taskName,
+          opts.autoPauseCount ?? autoPauseCountRef.current,
+          goalIds,
+        );
+      }
+    }
+    if (opts.finalize) {
+      ledgerRef.current = null;
+    }
+  }, [dispatchGoal, handleCompleteFocusRound]);
+  flushLedgerRef.current = flushActiveLedger;
+
+  // Periodic real-time checkpoint every 15s while running so crashes/aborts never lose focus time.
+  useEffect(() => {
+    if (!focusing || !timer.endsAt) return;
+    const id = window.setInterval(() => {
+      flushLedgerRef.current({ finalize: false });
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [focusing, !!timer.endsAt]);
+
+  // Flush immediately whenever a running focus round pauses (manually or automatically).
+  const prevRunningRef = useRef(false);
+  useEffect(() => {
+    const running = focusing && !!timer.endsAt;
+    if (prevRunningRef.current && !running && focusing) {
+      flushLedgerRef.current({ finalize: false });
+    }
+    prevRunningRef.current = running;
+  }, [focusing, !!timer.endsAt]);
+
+  // Best-effort flush on window close/refresh.
+  useEffect(() => {
+    const onHide = () => {
+      if (focusingRef.current) flushLedgerRef.current({ finalize: false });
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+  }, []);
 
   // Only this window records completions, including when the countdown was started from the ball.
   useEffect(() => {
@@ -1094,10 +1211,16 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
     } else if (focusSeconds >= 60) {
       const autoPauseCount = autoPauseCountRef.current;
-      accrueCredits(credits.current, creditRef.current, focusSeconds - segmentStart.current);
-      void dispatchGoal({type:'tree',op:'round',seconds:focusSeconds,ids:[...credits.current.keys()],credits:credits.current,name:selectedTaskNameRef.current});
-      void handleCompleteFocusRound(Math.round(focusSeconds / 60), selectedTaskNameRef.current, autoPauseCount);
+      flushLedgerRef.current({
+        at: now,
+        finalize: true,
+        submitServer: true,
+        timerOverride: timer,
+        minSeconds: focusSeconds,
+        autoPauseCount,
+      });
     } else {
+      flushLedgerRef.current({ at: now, finalize: true, submitServer: false, timerOverride: timer });
       pushToast('amber', '本次专注不足 1 分钟，未计入回顾');
     }
   }, [timer, timerSecondsLeft, cycleCompleted, handleCompleteFocusRound, pushToast]);
@@ -1429,9 +1552,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const fresh = freshTimer('focus', timerDurationsRef.current);
     currentTimer.current = fresh;
     lastCompletedRef.current = null;
-    credits.current = new Map();
-    segmentStart.current = 0;
-    creditRef.current = [];
+    ledgerRef.current = null;
     roundToken.current = null;
     wasFocusing.current = false;
     selectedTaskNameRef.current = '自由专注';
@@ -1762,9 +1883,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
 
   function applyRoundMembers(next: FocusTask[], active: typeof timer, at: number) {
     const elapsed = roundSeconds(active, at);
-    accrueCredits(credits.current, creditRef.current, elapsed - segmentStart.current);
-    segmentStart.current = elapsed;
-    creditRef.current = creditIds(tasksRef.current, next);
+    const nextIds = creditIds(tasksRef.current, next);
+    if (ledgerRef.current) {
+      freezeLedgerSegment(ledgerRef.current, elapsed, nextIds, next);
+      flushActiveLedger({ at, finalize: false, timerOverride: active });
+    }
     setRound(next);
     setRoundPrompt(!next.length);
     if (!next.length) {
@@ -2002,6 +2125,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             roundName={focusing ? roundTasks.map(t => t.name).join('、') || '自由专注' : undefined}
             roundFocus={roundFocus}
             roundTasks={roundTasks}
+            liveGoalTotals={liveGoalTotals}
+            activeRoundGoalIds={activeRoundGoalIds}
             roundPrompt={roundPrompt && !timer.endsAt}
             closeRoundPrompt={() => setRoundPrompt(false)}
             changeRound={async (task, action) => {
@@ -2138,6 +2263,8 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             runtime={runtime}
             config={config}
             sessions={snapshot.sessions}
+            goalsState={goals.state}
+            liveGoalTotals={liveGoalTotals}
             auditLog={snapshot.auditLog}
             stats={snapshot.stats}
             nowMs={nowMs}

@@ -127,8 +127,6 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
       name: '写周报',
       done: false,
       createdAt: 1000,
-      estimatedRounds: 1,
-      completedRounds: 0,
       note: '旧备注',
       repeat: 'none',
       remind: [],

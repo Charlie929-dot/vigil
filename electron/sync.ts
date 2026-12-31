@@ -2083,12 +2083,16 @@ export class SyncEngine extends EventEmitter {
     };
   }
 
-  public async completeFocusRound(minutes: number, taskName: string): Promise<VerifiedServerSnapshot> {
+  public async completeFocusRound(minutes: number, taskName: string, goalIds?: string[]): Promise<VerifiedServerSnapshot> {
     this.stateSeq += 1;
     const safeTaskName = this.isPrivacyMode() ? stripUrlsInText(String(taskName || '')) : taskName;
+    const cleanGoalIds = Array.isArray(goalIds)
+      ? [...new Set(goalIds.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9:_-]{1,128}$/.test(id)))].slice(0, 32)
+      : undefined;
     const data = await this.requestJson('/api/focus/complete', 'POST', {
       minutes,
       taskName: safeTaskName,
+      ...(cleanGoalIds?.length ? { goalIds: cleanGoalIds } : {}),
     });
     if (!this.applyVerifiedSnapshot(data.snapshot) || !this.snapshot) {
       throw new Error(this.lastError || '快照签名校验失败');

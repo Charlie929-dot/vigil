@@ -13,7 +13,7 @@ import {
   normalizeTasks,
   parseClockMinutes,
 } from './policy.mjs';
-import { MAX_CHAT_TEXT_LENGTH, MAX_TASK_NAME_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
+import { GOAL_ID_MAX_LENGTH, MAX_CHAT_TEXT_LENGTH, MAX_TASK_NAME_LENGTH, PROPOSAL_TTL_MS } from './limits.js';
 import { createUniqueId, todayIsoDate } from './store.mjs';
 import { sanitizePolicyPatch } from './policy-patch.mjs';
 import { safeDecodeParam } from './http-helpers.mjs';
@@ -677,6 +677,22 @@ export function deviceRoutes(ctx) {
         const body = await readJsonBody(req);
         const mins = Math.max(1, Math.min(240, Number(body.minutes || 25)));
         const taskName = String(body.taskName || '深度专注').trim().slice(0, MAX_TASK_NAME_LENGTH) || '深度专注';
+        let goalIds;
+        if (body.goalIds !== undefined) {
+          if (!Array.isArray(body.goalIds) || body.goalIds.length > 32) {
+            sendJson(req, res, 400, { ok: false, error: 'goalIds 格式无效或超过上限' });
+            return;
+          }
+          const clean = new Set();
+          for (const item of body.goalIds) {
+            if (typeof item !== 'string' || !item.length || item.length > GOAL_ID_MAX_LENGTH || !/^[A-Za-z0-9:_-]+$/.test(item)) {
+              sendJson(req, res, 400, { ok: false, error: 'goalIds 包含非法编号' });
+              return;
+            }
+            clean.add(item);
+          }
+          if (clean.size > 0) goalIds = [...clean];
+        }
         const now = Date.now();
         store.state.usage.sessions.push({
           id: createUniqueId('sess', now),
@@ -684,6 +700,7 @@ export function deviceRoutes(ctx) {
           minutes: mins,
           taskName,
           completedAt: now,
+          ...(goalIds ? { goalIds } : {}),
         });
         store.appendAudit('focus', `完成 ${mins} 分钟专注`, `目标：${taskName}`);
         store.save();

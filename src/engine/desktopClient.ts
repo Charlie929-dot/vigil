@@ -34,7 +34,7 @@ export function createDesktopClient(desktop: VigilDesktopApi, sessionKey: string
     confirmDiscipline: target => desktop.confirmDiscipline(target),
     startEmergency: (reason, target) => desktop.startEmergency(reason, target),
     cancelEmergency: () => desktop.cancelEmergency(),
-    completeFocusRound: (m, task) => desktop.completeFocusRound(m, task),
+    completeFocusRound: (m, task, goalIds) => desktop.completeFocusRound(m, task, goalIds),
     recoveryAction: (action, payload) => desktop.recoveryAction(action, payload),
     listVisibleWindows: () => desktop.listVisibleWindows(),
     listInstalledApps: async (forceRefresh) =>

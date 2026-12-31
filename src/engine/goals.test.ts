@@ -3,8 +3,7 @@ import type { FocusTask, GoalEvent } from '../types';
 import { activeTasks, unreadGoals, latest, migrateGoals, retentionMs, rollbackItems, updateGoals } from './goals';
 
 const now = new Date(2026, 10, 20, 12).getTime();
-const root: FocusTask = { id: 'mine', name: '背 50 个单词', createdAt: 1, done: false,
-  estimatedRounds: 2, completedRounds: 1 };
+const root: FocusTask = { id: 'mine', name: '背 50 个单词', createdAt: 1, done: false };
 const step = { ...root, name: '复习', id: 'step', parentId: 'mine', done: true };
 const add: GoalEvent = { action: 'add_goal', goalId: 'one', actor: 'Helper', name: root.name, seq: 1, peerId: 'a', at: now };
 const rename: GoalEvent = { ...add, baseRevision: 1, seq: 2, action: 'rename_goal', name: '背 30 个单词' };

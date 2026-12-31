@@ -114,6 +114,7 @@ export function readGoalPage(s:GoalState,q:Fields,access:Access,now=Date.now()) 
   function* rows():Generator<Fields>{
     if(history){
       for(const r of s.rounds??[]){
+        if(r.inProgress) continue;
         if(!inRange(localDay(r.at))) continue;
         const ids=r.ids.filter(id=>visible.has(id));
         if(!ids.length||(goalId&&!ids.includes(goalId))) continue;
