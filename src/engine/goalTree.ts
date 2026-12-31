@@ -117,10 +117,11 @@ export function parseList(text: string, now: number) {
   if (!count) throw Error('请粘贴任务列表');
   return groups;
 }
-export function markdown(items: Task[], root: Task) {
+export function markdown(items: Task[], root: Task, details?: (task: Task) => string[]) {
   const lines: string[] = [];
   function visit(t: Task, indent: string, mark: string) {
     lines.push(indent + mark + ' [' + (t.done ? 'x' : ' ') + '] ' + t.name);
+    for (const line of details?.(t) ?? []) lines.push(indent + '    ' + line);
     items
       .filter((c) => c.parentId === t.id)
       .forEach((c, i) => visit(c, indent + '    ', t.ordered ? i + 1 + '.' : '-'));

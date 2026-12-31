@@ -1,6 +1,7 @@
+import { ATTACHMENT_INDEX_LIMIT } from '../goalAttachments';
 import { useLook } from './Appearance';
 import { GoalComposer } from './GoalComposer';
-import { GoalAttachments, AttachmentButton } from './GoalAttachments';
+import { GoalAttachments, AttachmentButton, useLibrary } from './GoalAttachments';
 import { localDay, overdueLabel } from '../engine/goalDays';
 import { buildGoalSyncPrompt, GOAL_PLAYBOOK_PRESETS } from '../engine/exploration';
 import { currentOccurrence, periods, repeats } from '../engine/planAlerts';
@@ -14,6 +15,7 @@ import {
   type TaskTimeWindow,
 } from '../engine/goalTimeline';
 import {
+  Paperclip,
   Archive,
   ArrowDown,
   ArrowUp,
@@ -251,6 +253,106 @@ function SplitDraft({
       </button>
     </div>
   );
+}
+
+const copyFields = ['计划时间', '已保存备注', '附件名称和路径', '预期应用与网站'] as const;
+type CopyField = typeof copyFields[number];
+
+function GoalCopy({ target, tasks, root }: { target: Task; tasks: Task[]; root: string }) {
+  const library = useLibrary();
+  const [fields, setFields] = useState<CopyField[]>([]);
+  const [result, setResult] = useState('');
+  const [copied, setCopied] = useState<boolean>();
+  useEffect(() => {
+    if (copied === undefined) return;
+    const timer = window.setTimeout(() => setCopied(undefined), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const [busy, setBusy] = useState(false);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  async function copy(tree: boolean) {
+    setBusy(true);
+    setResult('');
+    setCopied(undefined);
+    let error = '附件读取失败，请检查文件后重试';
+    try {
+      const names: string[] = [];
+      if (fields.includes('附件名称和路径')) {
+        let offset = 0;
+        for (;;) {
+          const page = await library!.goalAttachments!({ goalId: root, action: 'list', offset, includePaths: true });
+          if (!active.current) return;
+          for (const item of page.items || []) if (!item.removed) {
+            if (!item.localPath) throw new Error();
+            names.push(item.name === item.localPath ? item.name : item.name + ' — ' + item.localPath);
+          }
+          if (page.eof !== false) break;
+          if (page.offset === undefined || !Number.isSafeInteger(page.offset) ||
+              page.offset <= offset || page.offset >= ATTACHMENT_INDEX_LIMIT) throw new Error();
+          offset = page.offset;
+        }
+      }
+      function details(t: Task) {
+        const lines: string[] = [];
+        if (fields.includes('计划时间')) {
+          const stamp = (ms: number) => localDay(ms) + ' ' + new Date(ms).toTimeString().slice(0, 5);
+          const time = typeof t.plan === 'number' ? stamp(t.plan) + (t.planEnd ? ' 至 ' + stamp(t.planEnd) : '') : t.plannedDay;
+          if (time) lines.push('计划时间：' + time);
+        }
+        if (fields.includes('已保存备注') && t.note) lines.push(...('备注：' + t.note).split(/\r?\n/));
+        if (fields.includes('预期应用与网站')) {
+          if (t.expectedApps?.length) lines.push('预期应用：' + t.expectedApps.join('、'));
+          if (t.expectedDomains?.length) lines.push('预期网站：' + t.expectedDomains.join('、'));
+        }
+        if (t === target && names.length) lines.push('所属目标附件：', ...names);
+        return lines;
+      }
+      error = '无法访问剪贴板，请检查权限';
+      await copyGoalText(tree ? markdown(tasks, target, details) : [target.name, ...details(target)].join('\n'));
+      if (active.current) setCopied(tree);
+    } catch {
+      if (active.current) setResult(error);
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
+
+  return <>
+    <fieldset className="gt-copy-fields" disabled={busy}>
+      <legend>附加信息</legend>
+      {copyFields.map((field, index) => {
+        const Icon = [Clock3, StickyNote, Paperclip, Monitor][index];
+        const unavailable = field === '附件名称和路径' && !library?.goalAttachments;
+        return <label key={field} title={unavailable ? '需在桌面端复制附件路径' : undefined}>
+          <Icon size={15} />{field}
+          <input type="checkbox" data-tool="settings" checked={fields.includes(field)}
+            disabled={unavailable}
+            onChange={e => {
+              setResult('');
+              setCopied(undefined);
+              setFields(e.target.checked ? [...fields, field] : fields.filter(f => f !== field));
+            }} />
+          <span><Check size={12} strokeWidth={3} /></span>
+        </label>;
+      })}
+    </fieldset>
+    {fields.includes('附件名称和路径') && <div className="gt-copy-hint">分享前请检查路径中的个人信息</div>}
+    <div className="gt-copy-actions" aria-live="polite">
+      {[false, true].map(tree => {
+        const Icon = copied === tree ? Check : tree ? ListTree : Copy;
+        return <button key={String(tree)} disabled={busy} data-copied={copied === tree}
+          onClick={() => void copy(tree)} data-tool="command">
+          <Icon />{copied === tree ? '已复制' : tree ? '复制子树' : '复制文字'}
+        </button>;
+      })}
+    </div>
+    {result && <div className="gt-copy-hint" role="alert">{result}</div>}
+  </>;
 }
 
 type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachments';
@@ -727,14 +829,6 @@ export function GoalBoard({
     void dispatch({ type: 'tree', op: 'edit', ids: [id], patch: p });
   function move(id: string, place: 'active' | 'backlog' | 'before' | 'inside' | 'after', target?: string) {
     if (id) void dispatch({ type: 'tree', op: 'move', id, place, target });
-  }
-  async function copy(value: string) {
-    try {
-      await copyGoalText(value);
-      setToast({ text: '已复制' });
-    } catch {
-      setToast({ text: '无法访问剪贴板，请检查权限', error: true });
-    }
   }
   const planning = tasks.filter((t) => schedule.includes(t.id));
   const unread = new Set(unreadGoals(s).map(g => g.id));
@@ -1494,26 +1588,7 @@ export function GoalBoard({
           subtitle={target?.name}
         >
           {popup.mode === 'copy' ? (
-              <>
-                <button
-                  onClick={() => {
-                    close();
-                    void copy(target.name);
-                  }} data-tool="command"
-                >
-                  <Copy />
-                  复制文字
-                </button>
-                <button
-                  onClick={() => {
-                    close();
-                    void copy(markdown(tasks, target));
-                  }} data-tool="command"
-                >
-                  <ListTree />
-                  复制子树
-                </button>
-              </>
+            <GoalCopy key={target.id} target={target} tasks={tasks} root={popup.root} />
             ) : popup.mode === 'attachments' ? (
               <GoalAttachments key={popup.root} peers={attachmentPeers} goalId={popup.root} />
             ) : popup.mode === 'day' ? (

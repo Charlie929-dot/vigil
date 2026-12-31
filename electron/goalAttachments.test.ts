@@ -19,6 +19,33 @@ afterEach(async () => {
   library.clearUploads()
   await fs.rm(dir, { recursive: true, force: true })
 })
+it('exports local paths only on explicit local requests and preserves saved snapshots', async () => {
+  await add()
+  await library.request({ goalId, action: 'upload', name: 'note.txt', data: Buffer.from('saved').toString('base64') })
+  const request = { goalId, action: 'list' as const, includePaths: true }
+  const { items } = await library.request(request)
+  expect(items![0].localPath).toBe(file)
+  const snapshot = items![1].localPath!
+  expect(await fs.readFile(snapshot, 'utf8')).toBe('saved')
+  expect((await library.request(request)).items![1].localPath).toBe(snapshot)
+  expect(JSON.stringify(await library.request({ goalId, action: 'list' }))).not.toContain('localPath')
+  const remote = new GoalAttachments(root, { authorize: async () => true })
+  await expect(remote.request({ ...request, actor: 'peer', id: 'id', lease: 'lease', accessRevision: '1' })).rejects.toThrow('仅限本机')
+  await fs.writeFile(snapshot, 'edited')
+  await expect(library.request(request)).rejects.toThrow('副本已被修改')
+}, 30000)
+it('paginates active paths independently of removed history', async () => {
+  const item = await add()
+  const rows = Array.from({length: 3101}, (_, i) => ({ ...item, goalId, source: file, id: String(i), removed: i < 3000 }))
+  await fs.writeFile(path.join(root, 'attachments.json'), JSON.stringify(rows))
+  const request = { goalId, action: 'list' as const, includePaths: true }
+  const first = await library.request(request)
+  expect(first.items).toHaveLength(100)
+  expect(first.eof).toBe(false)
+  const last = await library.request({ ...request, offset: first.offset })
+  expect(last.items).toMatchObject([{ id: '3100', localPath: file }])
+  expect(last.eof).toBe(true)
+})
 async function add() {
   const { item } = await library.addPath(goalId, file, confirmFolder)
   return item!

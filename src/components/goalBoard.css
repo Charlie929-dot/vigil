@@ -2352,3 +2352,60 @@
     margin-left: 16px;
   }
 }
+
+.gt-board .gt-popup.gt-menu:has(.gt-copy-fields) {
+  width: min(258px, calc(100vw - 16px));
+  padding: 10px;
+}
+.gt-copy-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.gt-copy-fields legend, .gt-copy-hint {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  padding: 3px 8px 5px;
+}
+.gt-copy-fields label {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.gt-copy-fields label:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.gt-copy-fields label > svg { color: var(--ink-secondary); }
+.gt-copy-fields input { position: absolute; opacity: 0; width: 16px; height: 16px; right: 8px; margin: 0; cursor: pointer; }
+.gt-copy-fields span {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid var(--ink-tertiary);
+  color: transparent;
+}
+.gt-copy-fields input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.gt-copy-fields input:focus-visible + span { outline: 2px solid var(--ink-secondary); outline-offset: 2px; }
+.gt-copy-fields label:has(input:disabled) { opacity: .55; cursor: default; }
+.gt-copy-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 10px;
+}
+.gt-board .gt-menu .gt-copy-actions button {
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9px;
+  padding: 9px 0;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  font-weight: 500;
+}
+.gt-board .gt-menu .gt-copy-actions button:first-child { background: var(--ink); color: var(--surface); }
+.gt-board .gt-menu .gt-copy-actions button:hover { opacity: .85; }
+.gt-board .gt-menu .gt-copy-actions button[data-copied=true] { background: #207456; color: white; }
+.gt-copy-actions button svg { color: inherit; }
