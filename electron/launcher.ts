@@ -302,7 +302,7 @@ export function createLauncher(
     if (bounds.width !== ballSize.width || bounds.height !== ballSize.height) place(bounds);
   });
 
-  function onGesture(event: Electron.IpcMainEvent, action: string, colors?: unknown) {
+  function onGesture(event: Electron.IpcMainEvent, action: string, colors?: unknown, frame?: unknown) {
     if (opening || !ballShown || ball.isDestroyed() || !ball.isVisible() || event.senderFrame !== event.sender.mainFrame) return;
     const fromBall = event.sender === ball.webContents;
     const fromThoughts = Boolean(thoughtWindow && !thoughtWindow.isDestroyed() && event.sender === thoughtWindow.webContents);
@@ -330,7 +330,7 @@ export function createLauncher(
       clearTimeout(closeTimer);
       if (fromBall) collapse();
       const anchor = (fromBall ? ball : panel)?.getBounds();
-      if (anchor) editor.open(picked, anchor, colors);
+      if (anchor) editor.open(picked, anchor, colors, frame);
       syncThoughtWindow();
       return;
     }

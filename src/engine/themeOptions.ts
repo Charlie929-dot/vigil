@@ -6,7 +6,7 @@ export const launcherAreas = {
 export type LauncherArea = keyof typeof launcherAreas;
 export type LauncherEdit = { area: LauncherArea; look?: Look };
 export type LauncherLook = Look & Partial<Record<LauncherArea, Look>>;
-export type Look = { palette?: keyof typeof palettes; shape?: keyof typeof shapes; custom?: LauncherStyle };
+export type Look = { photo?: import('./controlPhoto').ControlPhoto; palette?: keyof typeof palettes; shape?: keyof typeof shapes; custom?: LauncherStyle };
 
 export const colorFields = { color: '文字', 'background-color': '背景', 'border-color': '边框' };
 export const ballDiameter = { min: 48, default: 62, max: 66 };

@@ -1,3 +1,4 @@
+import { validPhoto } from './controlPhoto';
 import { validLauncherStyle, launcherAreas, palettes, shapes, type LauncherArea, type LauncherLook, type Look } from './themeOptions';
 import type { Timer } from './focusTimer';
 import { sanitizeLauncherThoughts, type LauncherThought } from './thoughts';
@@ -68,7 +69,8 @@ export function launcherSummary(input: LauncherState | null): LauncherState | nu
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const look = sanitizeLook(value);
     if (validLauncherStyle(area, value.custom)) look.custom = { ...value.custom };
-    if (look.palette || look.shape || look.custom) summary[area] = look;
+    if (validPhoto(value.photo)) look.photo = value.photo;
+    if (look.palette || look.shape || look.custom || look.photo) summary[area] = look;
   }
   if (timer.pausedAtStart === true && timer.mode === 'focus' && !timer.kind && !timer.endsAt) {
     summary.timer.pausedAtStart = true;

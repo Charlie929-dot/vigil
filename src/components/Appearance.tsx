@@ -2,7 +2,7 @@ import { LookControls } from './LookControls';
 import { type LauncherEdit, launcherAreas, type LauncherArea } from '../engine/themeOptions';
 import { ThemeStudio } from './ThemeStudio';
 import { StyleStudioPanel } from './StyleStudioPanel';
-import { areas, palettes, shapes, key, presetKey, validate, launcherLook, resolvedLook, type Area, type Look, type Prefs } from '../engine/themePresets';
+import { areas, palettes, shapes, withoutPhotos, key, presetKey, validate, launcherLook, resolvedLook, type Area, type Look, type Prefs } from '../engine/themePresets';
 import {
   DEFAULT_STYLE_STUDIO,
   STYLE_STUDIO_STORAGE_KEY,
@@ -245,7 +245,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
   const [message, notify] = useState('');
   function download() {
     const styleStudio = JSON.parse(serializeStyleStudioConfig(studio, { stripImageData: true }));
-    const json = JSON.stringify({ format: 'vigil-theme', version: 1, mode: theme, prefs, styleStudio }, null, 2);
+    const json = JSON.stringify({ format: 'vigil-theme', version: 1, mode: theme, prefs: withoutPhotos(prefs), styleStudio }, null, 2);
     if (inTour) { notify('演示中不下载文件。'); return; }
     const link = document.createElement('a');
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
@@ -261,7 +261,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
       const data = JSON.parse(await file.text());
       if (data.format !== 'vigil-theme' || data.version !== 1 || !['day', 'night'].includes(data.mode)) throw Error();
       const importedStudio = data.styleStudio !== undefined ? validateStrictStyleStudioConfig(data.styleStudio) : undefined;
-      preview({ prefs: validate(data.prefs), mode: data.mode, styleStudio: importedStudio });
+      preview({ prefs: withoutPhotos(validate(data.prefs)), mode: data.mode, styleStudio: importedStudio });
     } catch { notify('导入失败，请选择有效的 VIGIL 主题 JSON（最多 128 KB），并检查 CSS 与样式配置。'); }
   }
   const [area, setArea] = useState<Area>('all');
@@ -269,7 +269,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
   const local = prefs[area];
   const [confirmGlobal, setConfirmGlobal] = useState<Prefs>();
   const { palette = 'jade' } = resolvedLook(prefs, area);
-  const overrides = Object.keys(prefs).filter(k => k !== 'all' && k !== 'css').length;
+  const overrides = Object.keys(prefs).filter(k => k !== 'all' && k !== 'css' && k !== 'photos').length + Object.keys(prefs.photos ?? {}).length;
   const studioCustomized = isStyleStudioCustomized(studio);
   function selectArea(next: Area) {
     setConfirmGlobal(undefined);
@@ -303,7 +303,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
       <button type="button" disabled={!overrides && !prefs.css && !studioCustomized} onClick={() => setConfirmGlobal(prefs)} data-tool="command">统一为全局主题</button>
     </div>
     {confirmGlobal === prefs && <div className="theme-import" role="group" aria-label="确认统一主题">
-      <p>将移除 {overrides} 个区域的单设{prefs.css ? '、自定义 CSS' : ''}{studioCustomized ? '与样式工作台调整' : ''}，保留全局配色、圆角、主题预设和专注背景。此操作无法撤销。</p>
+      <p>将移除 {overrides} 项单独设置（含控件图片）{prefs.css ? '、自定义 CSS' : ''}{studioCustomized ? '与样式工作台调整' : ''}，保留全局配色、圆角、主题预设和专注背景。此操作无法撤销。</p>
       <button type="button" onClick={() => setConfirmGlobal(undefined)} data-tool="command">取消</button>
       <button type="button" onClick={() => {
         try {
@@ -335,7 +335,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
     {message && <small role="status">{message}</small>}
     {pending && <div className="theme-import" data-palette={pending.prefs.all?.palette || 'jade'}>
       <strong>{pending.mode === 'night' ? '夜间' : '日间'} · {palettes[pending.prefs.all?.palette || 'jade']} · {shapes[pending.prefs.all?.shape || 'normal']}</strong>
-      <p>将替换现有主题、分区样式{pending.styleStudio ? '、样式工作台参数' : ''}和 CSS。请仅使用可信文件。</p>
+      <p>将替换现有主题、分区样式和控件图片{pending.styleStudio ? '、样式工作台参数' : ''}和 CSS。请仅使用可信文件。</p>
       {pending.prefs.css && <pre>{pending.prefs.css}</pre>}
       <button onClick={() => preview(undefined)} data-tool="command">取消导入</button>
       <button onClick={() => {

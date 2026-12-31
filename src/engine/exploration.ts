@@ -285,7 +285,7 @@ export function matchesFeature(id: Feature, query: string) {
   const terms = [features[id], introductions[id], meta.summary, meta.shortcut, group?.label,
     id === 'goals' && '搜索目标 查找目标 筛选目标 定位子目标 搜索备注 高亮',
     id === 'orbit' && '搜索目标 查找目标 快速定位',
-    id === 'privacy' && '统一为全局主题 悬浮球自定义颜色 大小 直径 宽高 内容对齐 球体对齐 字号 边框 控件外观 悬浮球与快捷面板 面板表盘 计时按钮 点选控件 自定义 CSS 导入主题 导出主题 配色 圆角 外观与基础 小悬浮球 快捷面板 样式工作台 调色盘 自定义颜色 透明度 大小与位置 拖拽定位 图片背景 示例背景 背景虚化 毛玻璃 遮罩',
+    id === 'privacy' && '统一为全局主题 悬浮球自定义颜色 大小 直径 宽高 内容对齐 球体对齐 字号 边框 控件外观 悬浮球与快捷面板 面板表盘 计时按钮 点选控件 自定义 CSS 导入主题 导出主题 配色 圆角 外观与基础 小悬浮球 快捷面板 样式工作台 调色盘 自定义颜色 透明度 大小与位置 拖拽定位 图片背景 控件背景 上传图片 裁剪 缩放 示例背景 背景虚化 毛玻璃 遮罩',
     id === 'companion' && 'vigil_status vigil-doctor doctor 自检 watchdog.sh 看门狗 VM 换代 心跳 离线',
     meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
   return query.trim().toLowerCase().replace(/\s*\+\s*/g, '+').split(/\s+/).every(word => terms.includes(word));
@@ -1245,7 +1245,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '切换日间或夜间模式',
             path: '主界面 → 偏好设置 → 外观与基础 → 主题',
             actionHint: '选择日间或夜间模式，切换配色后查看悬浮球',
-            body: '点「点选控件」后直接选主界面控件，或最小化后点桌面小球。悬停小球可点选快捷面板里的控件，编辑浮窗在旁边打开，修改直接显示在原控件上，取消可撤销。可调颜色、字号、主界面控件宽高与内容对齐，也可调小球直径和球体对齐。拖动编辑器标题可移动，点「保存样式」应用。也可在「样式工作台」通过调色盘、大小与位置拖拽画布、图片背景（支持本地图片与内置示例）及毛玻璃虚化自由定制外观；选「统一为全局主题」可清除单设、工作台调整和自定义 CSS。可先在「主题预设」输入名称并点「保存为预设」，点名称切换，点「删除」后确认移除。',
+            body: '点「点选控件」后直接选主界面控件，或最小化后点桌面小球。悬停小球可点选快捷面板里的控件，编辑浮窗在旁边打开，修改直接显示在原控件上，取消可撤销。选「图片背景」上传本地图片，按控件轮廓拖动、缩放取景。可调颜色、字号、主界面控件宽高与内容对齐，也可调小球直径和球体对齐。拖动编辑器标题可移动，点「保存样式」应用。也可在「样式工作台」通过调色盘、大小与位置拖拽画布、图片背景（支持本地图片与内置示例）及毛玻璃虚化自由定制外观；选「统一为全局主题」可清除单设、工作台调整和自定义 CSS。可先在「主题预设」输入名称并点「保存为预设」，点名称切换，点「删除」后确认移除。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-theme"]',
             waitFor: 'click',

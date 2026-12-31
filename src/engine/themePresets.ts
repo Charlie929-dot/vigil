@@ -1,5 +1,6 @@
+import { validPhoto, maxControlPhotos, type ControlPhoto } from './controlPhoto';
 import { validLauncherStyle, type LauncherArea, launcherAreas, palettes, shapes, type Look, type LauncherLook } from './themeOptions';
-import { compileTheme } from './themeCss';
+import { compileTheme, scopedSelector } from './themeCss';
 import { preferences } from './tourFrame';
 import { SKIN_ID_RE } from './themePack';
 import type { Choice } from './focusMedia';
@@ -10,7 +11,7 @@ export const areas = {
   rules: '守护规则', guardian: '申请记录', review: '专注回顾', settings: '偏好设置', search: '快捷搜索',
 };
 export type Area = keyof typeof areas;
-export type Prefs = Partial<Record<Area, Look>> & { css?: string };
+export type Prefs = Partial<Record<Area, Look>> & { css?: string; photos?: Record<string, ControlPhoto> };
 export const key = 'vigil.appearance.v1';
 
 const parents: Partial<Record<Area, Area>> = {
@@ -32,19 +33,30 @@ export function launcherLook(prefs: Prefs): LauncherLook {
 
 export function validate(parsed: Prefs): Prefs {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
-      Object.keys(parsed).some(k => k !== 'css' && !Object.hasOwn(areas,k))) throw Error('主题区域无效');
+      Object.keys(parsed).some(k => k !== 'css' && k !== 'photos' && !Object.hasOwn(areas,k))) throw Error('主题区域无效');
     compileTheme(parsed.css ?? '');
     const next: Prefs = { css: parsed.css ?? '' };
+    if (parsed.photos !== undefined) {
+      if (!parsed.photos || typeof parsed.photos !== 'object' || Array.isArray(parsed.photos) ||
+          Object.keys(parsed.photos).length > maxControlPhotos) throw Error('控件背景数量超出限制');
+      for (const [selector, photo] of Object.entries(parsed.photos)) {
+        scopedSelector(selector);
+        if (!validPhoto(photo)) throw Error('控件图片无效');
+      }
+      next.photos = { ...parsed.photos };
+    }
     for (const area of Object.keys(areas) as Area[]) {
       const entry = parsed?.[area];
       if (entry === undefined) continue;
       if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-        Object.keys(entry).some(k => !['palette','shape','custom'].includes(k)) ||
+        Object.keys(entry).some(k => !['palette','shape','custom','photo'].includes(k)) ||
         (entry.palette !== undefined && (typeof entry.palette !== 'string' || !Object.hasOwn(palettes,entry.palette))) ||
         (entry.shape !== undefined && (typeof entry.shape !== 'string' || !Object.hasOwn(shapes,entry.shape)))) throw Error('主题配色或圆角无效');
       if (entry.custom !== undefined && (!Object.hasOwn(launcherAreas, area) ||
         !validLauncherStyle(area as LauncherArea, entry.custom))) throw Error('悬浮球或面板样式无效');
+      if (entry.photo !== undefined && (!Object.hasOwn(launcherAreas, area) || !validPhoto(entry.photo))) throw Error('控件图片无效');
       next[area] = {
+        ...(entry.photo && { photo: entry.photo }),
         ...(entry.custom && { custom: { ...entry.custom } }),
         palette: entry.palette,
         shape: entry.shape,
@@ -92,4 +104,19 @@ export function parsePresets(raw: string): Preset[] {
 export function readPresets() {
   try { return parsePresets(preferences.getItem(presetKey) ?? '[]'); }
   catch { return null; }
+}
+
+export function withoutPhotos(prefs: Prefs): Prefs {
+  const next = { ...prefs };
+  delete next.photos;
+  for (const area of Object.keys(launcherAreas) as LauncherArea[]) {
+    const look = next[area];
+    if (!look?.photo) continue;
+    if (look.custom || look.palette || look.shape) {
+      const copy = { ...look };
+      delete copy.photo;
+      next[area] = copy;
+    } else delete next[area];
+  }
+  return next;
 }

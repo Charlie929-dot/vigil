@@ -361,3 +361,6 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .launcher-surface[data-picking] .quick-panel:hover:not(:has(.mini-dial:hover,.quick-action:hover)) {
   outline:2px solid var(--accent); outline-offset:-2px;
 }
+
+.desktop-launcher[data-photo] .sphere { visibility:hidden }
+.desktop-launcher[data-photo] .mini-dial { background:transparent !important }

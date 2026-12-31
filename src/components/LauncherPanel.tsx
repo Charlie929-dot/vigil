@@ -1,3 +1,4 @@
+import { photoStyle } from '../engine/controlPhoto';
 import { Activity, ArrowUpRight, Clock, Compass, Inbox, MessageSquare, X } from 'lucide-react';
 import { clockLabel, deadlineLabel, hasProgress, isCountUp, timerTotalSeconds, TIMER_MODE_META } from '../engine/focusTimer';
 import type { LauncherState } from '../engine/launcher';
@@ -8,12 +9,14 @@ import '../styles/launcher.css';
 
 export function customStyle(look?: Look): CSSProperties | undefined {
   const custom = look?.custom;
-  if (!custom) return;
+  if (!custom && !look?.photo) return;
   return {
-    color: custom.color, background: custom['background-color'],
-    borderColor: custom['border-color'], borderRadius: custom['border-radius'],
-    fontSize: custom['font-size'],
-    ...(custom['border-color'] && { borderStyle: 'solid', borderWidth: 1 }),
+    color: custom?.color, backgroundColor: custom?.['background-color'],
+    ...(custom?.['background-color'] && !look?.photo && { backgroundImage: 'none' }),
+    borderColor: custom?.['border-color'], borderRadius: custom?.['border-radius'],
+    fontSize: custom?.['font-size'],
+    ...(look?.photo && photoStyle(look.photo)),
+    ...(custom?.['border-color'] && { borderStyle: 'solid', borderWidth: 1 }),
   };
 }
 
@@ -21,7 +24,7 @@ export function ballStyle(look?: Look): CSSProperties | undefined {
   const style = customStyle(look);
   const diameter = look?.custom?.diameter ?? ballDiameter.default + 'px';
   return { ...style, width: diameter, height: diameter, justifySelf: look?.custom?.align ?? 'center',
-    '--ball-size': diameter, '--ball-bg': style?.background, '--ball-ink': style?.color,
+    '--ball-size': diameter, '--ball-bg': style?.backgroundColor, '--ball-ink': style?.color,
     '--ball-edge': style?.borderColor, '--ball-radius': style?.borderRadius,
     '--ball-font': style?.fontSize } as CSSProperties;
 }

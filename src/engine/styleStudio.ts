@@ -599,6 +599,7 @@ export function resetStyleStudioConfig(): StyleStudioConfig {
 export async function prepareStudioImageFile(
   file: File,
   signal?: AbortSignal,
+  bounds?: { dimension: number; length: number },
 ): Promise<{ dataUrl: string; name: string; width: number; height: number }> {
   const meta = validateImageFileMeta(file);
   if (!meta.ok) throw new Error(meta.error);
@@ -640,7 +641,7 @@ export async function prepareStudioImageFile(
     }
     signal?.throwIfAborted();
 
-    const scale = Math.min(1, STYLE_STUDIO_LIMITS.maxImageDimension / Math.max(w, h));
+    const scale = Math.min(1, Math.min(bounds?.dimension ?? Infinity, STYLE_STUDIO_LIMITS.maxImageDimension) / Math.max(w, h));
     const width = Math.max(1, Math.round(w * scale));
     const height = Math.max(1, Math.round(h * scale));
     const canvas = document.createElement('canvas');
@@ -653,7 +654,7 @@ export async function prepareStudioImageFile(
     for (const mime of ['image/webp', 'image/jpeg'] as const) {
       for (const quality of [0.84, 0.68, 0.5, 0.36]) {
         const dataUrl = canvas.toDataURL(mime, quality);
-        if (isSafeImageDataUrl(dataUrl)) {
+        if (isSafeImageDataUrl(dataUrl) && dataUrl.length <= (bounds?.length ?? Infinity)) {
           return {
             dataUrl,
             name: sanitizeImageName(file.name) || '本地背景图',

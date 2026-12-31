@@ -4,6 +4,14 @@ export const cssLimit = 16000;
 const scope = ':is(.vigil-shell,.zen-backdrop,.finder,.drawer-panel,.modal-card)';
 const protectedNodes = ':not(.look-editor,.look-editor *,.theme-tools,.theme-tools *,.emergency-modal,.emergency-modal *)';
 
+export function scopedSelector(s: string) {
+  const selector = s.trim();
+  const plain = selector.replace(/\[data-(?:tour|view)="[\w-]+"\]|:nth-of-type\(\d+\)|:(?:hover|focus-visible|disabled)\b/g, '');
+  if (!selector || selector.length > 500 || !/^[\w.#*> -]*$/.test(plain)
+    || !CSS.supports('selector(' + selector + ')')) throw Error('不支持的选择器：' + selector.slice(0, 60));
+  return scope + ' :is(' + selector + ')' + protectedNodes;
+}
+
 export function compileTheme(css: string) {
   if (typeof css !== 'string' || css.length > cssLimit) throw Error('CSS 最多 16000 个字符。');
   let source = css.replace(/\/\*[\s\S]*?\*\//g, '').trim();
@@ -11,13 +19,7 @@ export function compileTheme(css: string) {
   while (source) {
     const match = /^([^{}]+)\{([^{}]*)\}/.exec(source);
     if (!match || rules.length >= 100) throw Error('请检查 CSS 花括号，最多 100 条规则。');
-    const selectors = match[1].split(',').map(s => {
-      const selector = s.trim();
-      const plain = selector.replace(/\[data-(?:tour|view)="[\w-]+"\]|:nth-of-type\(\d+\)|:(?:hover|focus-visible|disabled)\b/g, '');
-      if (!selector || selector.length > 500 || !/^[\w.#*> -]*$/.test(plain)
-        || !CSS.supports('selector(' + selector + ')')) throw Error('不支持的选择器：' + selector.slice(0, 60));
-      return scope + ' :is(' + selector + ')' + protectedNodes;
-    });
+    const selectors = match[1].split(',').map(scopedSelector);
     const body = match[2].split(';').filter(x => x.trim()).map(line => {
       const [name, raw = ''] = line.split(/:(.*)/s);
       const prop = name.trim().toLowerCase();

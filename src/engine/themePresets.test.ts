@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { launcherLook, resolvedLook, validate, applySkin, captureSkin, parsePresets, presetLimit } from './themePresets';
+import { withoutPhotos, launcherLook, resolvedLook, validate, applySkin, captureSkin, parsePresets, presetLimit } from './themePresets';
 import { restoreChoice } from './focusMedia';
 import { photoPrefix } from './focusImage';
 
@@ -54,4 +54,18 @@ describe('theme presets', () => {
     expect(current.items[0].dim).toBe(25);
     expect(applySkin({ ...current, items: [] }, skin)).toBeUndefined();
   });
+});
+
+it('keeps local crops editable but excludes image content from theme files', () => {
+  const photo = { src: 'data:image/webp;base64,UklGRiIAAABXRUJQ', ratio: 2, frame: 1, x: 35, y: 60, zoom: 1.5 };
+  const prefs = validate({ ball: { photo }, panel: { photo, palette: 'clay' } });
+  expect(launcherLook(prefs).ball?.photo).toEqual(photo);
+  const exported = withoutPhotos({ ...prefs, photos: { button: photo } });
+  expect(JSON.stringify(exported)).not.toContain('base64');
+  expect(exported.panel?.palette).toBe('clay');
+  expect(prefs.panel?.photo).toEqual(photo);
+  for (const patch of [{ src: 'https://example.org' }, { src: 'data:image/svg+xml;base64,AAAA' },
+    { src: photo.src + 'A'.repeat(180000) }, { zoom: 7 }, { x: -1 }, { y: Infinity }, { frame: 0 }, { extra: true }]) {
+    expect(() => validate({ ball: { photo: { ...photo, ...patch } } })).toThrow();
+  }
 });

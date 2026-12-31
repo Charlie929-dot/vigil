@@ -36,7 +36,7 @@ ipcRenderer.on('launcher:pulse', (_event, kind: 'absorb' | 'bloom') => {
   for (const listener of pulseListeners) listener(kind);
 });
 contextBridge.exposeInMainWorld('vigilLauncher', {
-  send: (action: string, colors?: Record<string, string>) => ipcRenderer.send('launcher:gesture', action, colors),
+  send: (action: string, colors?: Record<string, string>, frame?: unknown) => ipcRenderer.send('launcher:gesture', action, colors, frame),
   subscribe(listener: Listener) {
     listeners.add(listener);
     listener(latest, expanded, mode, side);

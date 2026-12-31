@@ -163,6 +163,11 @@ with sync_playwright() as playwright:
     pick = picker.get_by_role('button', name='点选', exact=True)
     operate = picker.get_by_role('button', name='操作', exact=True)
     expect(pick).to_have_attribute('aria-pressed', 'true')
+    for width in (390, 1250):
+        page.set_viewport_size({'width': width, 'height': 720})
+        box = picker.bounding_box()
+        assert abs(box['x'] + box['width'] / 2 - width / 2) < 2, box
+        assert abs(box['y'] + box['height'] / 2 - 360) < 2, box
     grip = picker.locator('.picker-grip')
     before = grip.bounding_box()
     grip.hover()
@@ -201,6 +206,37 @@ with sync_playwright() as playwright:
     expect(studio.locator('h2')).to_have_text('小悬浮球')
     for label in ('背景', '边框'):
         expect(studio.get_by_label(label, exact=True)).not_to_have_value('#000000')
+    studio.get_by_text('图片背景', exact=True).click()
+    upload = studio.get_by_label('上传控件背景')
+    upload.set_input_files(dict(name='bad.png', mimeType='image/png', buffer=b'invalid'))
+    expect(studio.get_by_role('alert')).to_be_visible()
+    import base64
+    image = page.evaluate('''() => {
+        const c = document.createElement('canvas'); c.width=640; c.height=400
+        const g=c.getContext('2d'), sky=g.createLinearGradient(0,0,0,400)
+        sky.addColorStop(0,'#6198bb'); sky.addColorStop(.6,'#ffdbad'); sky.addColorStop(1,'#eb8880')
+        g.fillStyle=sky; g.fillRect(0,0,640,400)
+        g.fillStyle='#fff7d1'; g.beginPath(); g.arc(365,152,46,0,7); g.fill()
+        for (let i=0;i<3;i++) {
+          g.fillStyle=['#987c90','#505474','#203a54'][i]; g.beginPath(); g.moveTo(0,400)
+          for(let x=0;x<=640;x++) g.lineTo(x,215+50*i+38*Math.sin(x/60+2*i)+14*Math.cos(x/28))
+          g.lineTo(640,400);g.fill()
+        }
+        return c.toDataURL().split(',')[1]
+    }''')
+    upload.set_input_files(dict(name='sky.png', mimeType='image/png', buffer=base64.b64decode(image)))
+    expect(ball).to_have_attribute('data-photo', 'true')
+    zoom = studio.get_by_label('图片缩放')
+    zoom.fill('1.35')
+    mask = studio.locator('.photo-mask')
+    mask.hover()
+    page.mouse.down()
+    page.mouse.move(mask.bounding_box()['x'] + 62, mask.bounding_box()['y'] + 91, steps=6)
+    page.mouse.up()
+    expect(ball).not_to_have_css('background-position', '50% 50%')
+    studio.get_by_text('取消', exact=True).click()
+    expect(ball).not_to_have_attribute('data-photo', 'true')
+    ball.click()
     title = studio.locator('h2')
     pos = title.bounding_box()
     title.hover()

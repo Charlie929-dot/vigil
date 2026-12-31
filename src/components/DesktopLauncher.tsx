@@ -15,7 +15,7 @@ type LauncherSide = 'left' | 'right';
 declare global {
   interface Window {
     vigilLauncher?: {
-      send(action: string, colors?: Record<string, string>): void;
+      send(action: string, colors?: Record<string, string>, frame?: { width: number; height: number; radius: string }): void;
       subscribe(listener: (state: LauncherState | null, expanded: boolean, mode?: LauncherPanelMode, side?: LauncherSide) => void): () => void;
       onPulse?(listener: (kind: 'absorb' | 'bloom') => void): () => void;
       reportShape?(rects: Array<{ x: number; y: number; width: number; height: number }>): void;
@@ -27,7 +27,9 @@ const send = (action: string) => {
   const selector = { 'pick:ball': '.desktop-launcher', 'pick:panel': '.quick-panel',
     'pick:panelButton': '.timer-toggle', 'pick:panelDial': '.quick-panel .mini-dial' }[action];
   const target = selector && document.querySelector(selector);
-  window.vigilLauncher?.send(action, target ? controlColors(target) : undefined);
+  if (!target) return window.vigilLauncher?.send(action);
+  const { width, height } = target.getBoundingClientRect();
+  window.vigilLauncher?.send(action, controlColors(target), { width, height, radius: getComputedStyle(target).borderTopLeftRadius });
 };
 const idle = freshTimer('focus');
 
@@ -218,7 +220,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         <LauncherPanel state={state} seconds={seconds} send={send}/>
       )
     ) : <>
-      <button style={ballStyle(state?.ball)} className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label={(updateLabel ? updateLabel + '，' : '') + '返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环'}
+      <button data-photo={state?.ball?.photo ? true : undefined} style={ballStyle(state?.ball)} className={active ? 'desktop-launcher timing' : 'desktop-launcher'} aria-label={(updateLabel ? updateLabel + '，' : '') + '返回 VIGIL 主界面，按住拖动，长按或右键打开快捷环'}
         onPointerDown={e => {
           clearHover();
           clearHold();
@@ -263,7 +265,7 @@ export function DesktopLauncher({ panel = false }: { panel?: boolean }) {
         <StreakHalo goalUnread={state?.goalUnread} rounds={state?.rounds}/>
         {updateLabel && <span className="launcher-update" aria-hidden="true"><ArrowUpRight size={13} strokeWidth={3}/></span>}
       </button>
-      <button style={customStyle(state?.ball)} className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
+      <button style={customStyle({ custom: state?.ball?.custom })} className="desktop-launcher-tag" aria-expanded={expanded} aria-label="快捷操作"
         onClick={() => { clearHover(); send(!state ? 'open' : expanded ? 'close' : 'expand'); }} data-tool="command">
         <span>{picking ? '点选' : caption}</span>
         {state && <ChevronDown size={11}/>}

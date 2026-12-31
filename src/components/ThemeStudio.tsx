@@ -1,7 +1,9 @@
+import { ControlPhotoEditor } from './ControlPhotoEditor';
+import { maxControlPhotos, photoStyle, type ControlPhoto } from '../engine/controlPhoto';
 import { controlColors } from '../engine/controlColors';
 import { GripVertical, MousePointer2, Pipette, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import { controlSize, compileTheme, controlSelector, cssLimit } from '../engine/themeCss';
+import { controlSize, compileTheme, scopedSelector, controlSelector, cssLimit } from '../engine/themeCss';
 import { showDialog, closeDialog } from './dialogLifecycle';
 import { LookControls } from './LookControls';
 import { alignments, ballDiameter, colorFields, launcherLimits, validLauncherStyle, launcherAreas, type LauncherArea, type LauncherEdit, type Look } from '../engine/themeOptions';
@@ -32,7 +34,13 @@ function useMoveSurface() {
   };
 }
 
-export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone, initialColors }: {
+type ControlFrame = { width: number; height: number; radius: string };
+function readFrame(el: Element): ControlFrame {
+  const { width, height } = el.getBoundingClientRect();
+  return { width, height, radius: getComputedStyle(el).borderTopLeftRadius };
+}
+export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone, initialColors, initialFrame }: {
+  initialFrame?: ControlFrame;
   initialColors?: Record<string, string>;
   standalone?: boolean;
   onLive: (value?: LauncherEdit) => void;
@@ -42,6 +50,10 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
   const css = prefs.css ?? '';
   const moveToolbar = useMoveSurface();
   const moveEditor = useMoveSurface();
+  const [photoTab, showPhoto] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [frame, setFrame] = useState<ControlFrame>(initialFrame ?? { width: 62, height: 62, radius: '50%' });
+  const [picture, setPicture] = useState<ControlPhoto>();
   const [busy, setBusy] = useState(false);
   const [part, setPart] = useState<LauncherArea>();
   const [look, setLook] = useState<Look>();
@@ -75,7 +87,7 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
     const patched = { ...look };
     if (Object.keys(next).length) patched.custom = next;
     else delete patched.custom;
-    setLook(patched.palette || patched.shape || patched.custom ? patched : undefined);
+    setLook(patched.palette || patched.shape || patched.custom || patched.photo ? patched : undefined);
   }
   useLayoutEffect(() => {
     if (!part) return;
@@ -83,7 +95,7 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
     const selector = { ball: '.desktop-launcher', panel: '.quick-panel', panelDial: '.quick-panel .mini-dial', panelButton: '.timer-toggle' };
     const el = document.querySelector('.dev-desktop-stage ' + selector[part])
       ?? document.querySelector(selector[part]);
-    if (el) setColors(controlColors(el));
+    if (el) { setColors(controlColors(el)); setFrame(readFrame(el)); }
   }, [part, standalone, initialColors]);
   useLayoutEffect(() => {
     if (!part || (look?.custom && !validLauncherStyle(part, look.custom))) return;
@@ -134,12 +146,39 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
     window.addEventListener('resize', place);
     return () => { anchor.disconnect(); observer.disconnect(); window.removeEventListener('resize', place); };
   }, [pick, part]);
+  const width = parseFloat(values.width || values.diameter) || frame.width || 1;
+  const height = parseFloat(values.height || values.diameter) || frame.height || 1;
+  const ratio = Math.max(.001, Math.min(1000, width / height));
+  const radius = values['border-radius'] || frame.radius;
+  const round = radius.endsWith('%') ? radius : (parseFloat(radius) || 0) * 100 / width + '% / ' + (parseFloat(radius) || 0) * 100 / height + '%';
+  const photo = part ? look?.photo : picture;
+  function updatePhoto(next?: ControlPhoto) {
+    if (!part) { setPicture(next); return; }
+    const patch = { ...look };
+    if (next) patch.photo = next;
+    else delete patch.photo;
+    setLook(patch.photo || patch.custom || patch.shape || patch.palette ? patch : undefined);
+  }
+  const photos = { ...prefs.photos };
+  if (target) {
+    if (picture) photos[target] = { ...picture, frame: ratio };
+    else delete photos[target];
+  }
   const extra = Object.entries(fields).map(([k,v]) => k + ': ' + v + ';').join(' ');
   const text = (draft ?? css) + (extra ? '\n' + target + ' { ' + extra + ' }' : '');
   let compiled = '', issue = '';
   try { compiled = compileTheme(text); }
   catch (e) { issue = (e as Error).message; compiled = compileTheme(css); }
 
+  if (Object.keys(photos).length > maxControlPhotos) issue = '最多可设置 ' + maxControlPhotos + ' 个控件背景，请先移除一张。';
+  try {
+    for (const [selector, image] of Object.entries(photos)) {
+      const style = photoStyle(image);
+      compiled += scopedSelector(selector) + '{background-image:' + style.backgroundImage +
+        ' !important;background-size:' + style.backgroundSize + ' !important;background-position:' +
+        style.backgroundPosition + ' !important;background-repeat:no-repeat !important}';
+    }
+  } catch { issue = '这个控件暂不支持图片背景。'; }
   if (part && look?.custom && !validLauncherStyle(part, look.custom)) {
     issue = (part === 'ball' ? '直径 ' + ballDiameter.min + '–' + ballDiameter.max + ' px，' : '') + '字号范围为 10–' + limits.font + ' px' + (limits.radius ? '，圆角范围为 0–' + limits.radius + ' px' : '') + '。';
   }
@@ -167,7 +206,7 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
         clear();
         return;
       }
-      const el = e.target.closest('button,input,select,textarea,a,summary,[role=button]') ?? e.target;
+      const el = e.target.closest('button,input,select,textarea,a,summary,[role=button]') ?? e.target.closest('svg')?.parentElement ?? e.target;
       if (!el.closest('.vigil-shell,.zen-backdrop,.finder,.drawer-panel,.modal-card') || el.closest('.look-editor,.emergency-modal')) {
         clear(); return;
       }
@@ -186,7 +225,10 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
         align: row ? ({ 'flex-start': 'left', 'flex-end': 'right', center: 'center' }[justify] ?? '') : computed.textAlign,
       });
       setColors(controlColors(el));
-      select(controlSelector(el)); edit(css);
+      const selector = controlSelector(el);
+      setFrame(readFrame(el));
+      setPicture(Object.hasOwn(prefs.photos ?? {}, selector) ? prefs.photos?.[selector] : undefined);
+      select(selector); edit(css);
     }
     function key(e: KeyboardEvent) {
       if (e.altKey && e.shiftKey && e.code === 'KeyR') {
@@ -205,7 +247,7 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('keyup', clear);
     };
-  }, [mode, pick, open, css]);
+  }, [mode, pick, open, css, prefs.photos]);
   function setPixels(prop: string, value: string) {
     const next = { ...values };
     if (value) next[prop] = value + 'px';
@@ -221,7 +263,7 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
   const aligned = part === 'ball' ? values.align ?? 'center' : values['text-align'] ?? layout.align;
   function close() {
     if (standalone) { window.close(); return; }
-    setPart(undefined); edit(null); select(''); change({}); report('');
+    showPhoto(false); setPicture(undefined); setPart(undefined); edit(null); select(''); change({}); report('');
   }
   return <>
     <style>{paused && draft === null ? '' : compiled}</style>
@@ -245,6 +287,14 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
         <GripVertical size={17}/>{part ? launcherAreas[part] : target ? '控件样式' : '自定义 CSS'}
       </h2>
       <div className="studio-body">
+        {(target || part) && <div className="photo-tabs" role="group" aria-label="编辑内容">
+          <button aria-pressed={!photoTab} onClick={() => showPhoto(false)} data-tool="command">外观</button>
+          <button aria-pressed={photoTab} onClick={() => showPhoto(true)} data-tool="command">图片背景{photo ? ' · 已设置' : ''}</button>
+        </div>}
+        {photoTab ? <>
+          <ControlPhotoEditor photo={photo} change={updatePhoto} frame={ratio} radius={round} loading={setLoading}/>
+          {loading && <small role="status">正在处理图片…</small>}
+        </> : <>
         {(target || part) && <div className="theme-fields" data-ball={part === 'ball' || undefined}>
           {Object.entries(colorFields).map(([k,label]) =>
             <label key={k}>{label}<input type="color" value={values[k] || colors[k] || '#000000'}
@@ -284,13 +334,14 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
             <small>实时预览 · 支持颜色、背景、边框、圆角、宽高、对齐、字号、字重、间距与阴影。不能加载外部资源。</small>
             <button onClick={() => { edit(''); change({}); }} data-tool="command">清空样式</button>
           </details>}
+        </>}
       </div>
       {(issue || error) && <small role="alert">{issue || error}</small>}
       <footer>{part && <button disabled={!look} onClick={() => setLook(undefined)} data-tool="command">跟随上级</button>}
         <button disabled={busy} onClick={close} data-tool="command">取消</button>
-        <button className="btn btn-primary" disabled={busy || !!issue} onClick={async () => {
+        <button className="btn btn-primary" disabled={busy || loading || !!issue} onClick={async () => {
           setBusy(true);
-          try { await save(part ? preview : { ...prefs, css: text }); if (!part) pause(false); close(); } catch { report('保存失败，请检查本机存储空间。'); } finally { setBusy(false); }
+          try { await save(part ? preview : { ...prefs, css: text, photos: Object.keys(photos).length ? photos : undefined }); if (!part) pause(false); close(); } catch { report('保存失败，请检查本机存储空间。'); } finally { setBusy(false); }
         }} data-tool="command">保存样式</button></footer>
     </dialog>}
   </>;

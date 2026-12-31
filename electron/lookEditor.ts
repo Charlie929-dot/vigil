@@ -1,3 +1,4 @@
+import { validPhoto } from '../src/engine/controlPhoto';
 import { BrowserWindow, ipcMain, screen } from 'electron';
 import path from 'node:path';
 import { colorFields, palettes, shapes, validLauncherStyle, type LauncherArea, type LauncherEdit, type Look } from '../src/engine/themeOptions';
@@ -6,12 +7,13 @@ import type { LauncherState } from '../src/engine/launcher';
 function checked(area: LauncherArea, input: unknown): Look | undefined {
   if (input === undefined) return;
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-      Object.keys(input).some(k => !['palette', 'shape', 'custom'].includes(k))) throw Error('Invalid look');
-  const { palette, shape, custom } = input as Look;
+      Object.keys(input).some(k => !['palette', 'shape', 'custom', 'photo'].includes(k))) throw Error('Invalid look');
+  const { palette, shape, custom, photo } = input as Look;
   if (palette !== undefined && (typeof palette !== 'string' || !Object.hasOwn(palettes, palette))) throw Error('Invalid palette');
   if (shape !== undefined && (typeof shape !== 'string' || !Object.hasOwn(shapes, shape))) throw Error('Invalid shape');
   if (custom !== undefined && !validLauncherStyle(area, custom)) throw Error('Invalid style');
-  return { palette, shape, custom };
+  if (photo !== undefined && !validPhoto(photo)) throw Error('Invalid background');
+  return { palette, shape, custom, photo };
 }
 
 export function createLookEditor(load: (win: BrowserWindow, route: string) => void,
@@ -19,6 +21,7 @@ export function createLookEditor(load: (win: BrowserWindow, route: string) => vo
   let win: BrowserWindow | undefined;
   let draft: LauncherEdit | undefined;
   let colors: Record<string, string> = {};
+  let frame: { width: number; height: number; radius: string } | undefined;
   let serial = 0;
   let pending: { id: number; claim: () => boolean; finish: (ok: boolean) => void } | undefined;
   function close() {
@@ -36,7 +39,7 @@ export function createLookEditor(load: (win: BrowserWindow, route: string) => vo
     const { area } = draft;
     if (action === 'read') {
       const { palette, shape, ball, panel, panelButton, panelDial, night } = state;
-      return { area, night, colors, prefs: { orbit: { palette, shape }, ball, panel, panelButton, panelDial } };
+      return { area, night, colors, frame, prefs: { orbit: { palette, shape }, ball, panel, panelButton, panelDial } };
     }
     if (action !== 'preview' && action !== 'save') return false;
     draft = { area, look: checked(area, input) };
@@ -66,8 +69,14 @@ export function createLookEditor(load: (win: BrowserWindow, route: string) => vo
       pending.finish(ok === true);
       return true;
     },
-    open(area: LauncherArea, anchor: Electron.Rectangle, sample?: unknown) {
+    open(area: LauncherArea, anchor: Electron.Rectangle, sample?: unknown, bounds?: unknown) {
       if (win) return;
+      frame = undefined;
+      if (bounds && typeof bounds === 'object') {
+        const { width, height, radius } = bounds as Record<string, unknown>;
+        if (typeof width === 'number' && width > 0 && width <= 2000 && typeof height === 'number' && height > 0 && height <= 2000 &&
+            typeof radius === 'string' && /^\d{1,4}(?:\.\d{1,8})?(?:px|%)$/.test(radius)) frame = { width, height, radius };
+      }
       colors = {};
       if (sample && typeof sample === 'object') {
         for (const key of Object.keys(colorFields)) {
