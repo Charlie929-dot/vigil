@@ -8,6 +8,17 @@ import type { VigilDesktopApi } from '../types';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('网页复制保留全文，拒绝访问或缺少剪贴板时向调用方报告失败', async () => {
+  const client = createVigilClient();
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await expect(client.copyText('提示词')).rejects.toThrow('denied');
+  await client.copyText('第一行\n第二行');
+  expect(writeText).toHaveBeenLastCalledWith('第一行\n第二行');
+  vi.stubGlobal('navigator', {});
+  await expect(client.copyText('提示词')).rejects.toThrow();
+});
+
 describe('shared guardian and focus state', () => {
   it('keeps yesterday’s streak across a month boundary before the first round', () => {
     const sessions = ['2024-02-28', '2024-02-29'].map(date => ({ date, minutes: 25 }));

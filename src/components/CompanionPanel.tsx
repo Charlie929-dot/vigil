@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { scrollBehavior } from '../engine/motion';
 import { AgentAlias } from './RuleGuide';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -204,7 +205,7 @@ export function CompanionPanel({
     copyTimerRef.current = window.setTimeout(() => {
       copyTimerRef.current = null;
       setCopiedAction('');
-    }, 2000);
+    }, COPY_SUCCESS_MS);
   };
 
   const flashSaved = (key: string) => {
@@ -475,7 +476,7 @@ export function CompanionPanel({
           {active.filter(p => p.goals !== undefined && p.upgradeAvailable === undefined && !p.adapterStatus).map(p => (
             <button type="button" key={p.id} className="btn btn-sm" disabled={!!busyKey}
               onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)} data-tool="command">
-              {copiedAction === `upgrade:${p.id}` ? '已复制升级指令' : `复制「${agentLabel(p)}」原位升级指令`}
+              {copiedAction === `upgrade:${p.id}` ? <CopySuccess /> : `复制「${agentLabel(p)}」原位升级指令`}
             </button>
           ))}
         </details>
@@ -792,12 +793,7 @@ export function CompanionPanel({
                               )
                             } data-tool="command"
                           >
-                            {copiedAction === 'prompt' ? <Check size={16} /> : <Copy size={16} />}
-                            {copiedAction === 'prompt'
-                              ? '已复制，粘贴发给助手'
-                              : inviteUntil
-                                ? '重新复制连接提示词'
-                                : '复制连接提示词'}
+                            {copiedAction === 'prompt' ? <CopySuccess /> : <><Copy size={16} />{inviteUntil ? '重新复制连接提示词' : '复制连接提示词'}</>}
                           </button>
                         </>
                       )}
@@ -944,12 +940,7 @@ export function CompanionPanel({
                           )
                         } data-tool="command"
                       >
-                        {copiedAction === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedAction === 'mcp'
-                          ? '已复制 ✓'
-                          : stdio
-                            ? '复制 stdio 配置'
-                            : '复制 MCP 配置'}
+                        {copiedAction === 'mcp' ? <CopySuccess /> : <><Copy size={13} />{stdio ? '复制 stdio 配置' : '复制 MCP 配置'}</>}
                       </button>
                     </div>
                     {stdio && (
@@ -1086,10 +1077,7 @@ export function CompanionPanel({
                             data-tool="command"
                           >
                             {copiedAction === `upgrade:${p.id}` ? (
-                              <>
-                                <Check size={13} />
-                                已复制升级指令
-                              </>
+                              <CopySuccess />
                             ) : (
                               <>
                                 <ArrowUpCircle size={13} />
@@ -1209,10 +1197,7 @@ export function CompanionPanel({
                         onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)} data-tool="command"
                       >
                         {copiedAction === `upgrade:${p.id}` ? (
-                          <>
-                            <Check size={13} />
-                            已复制升级指令
-                          </>
+                          <CopySuccess />
                         ) : (
                           <>
                             <ArrowUpCircle size={13} />
@@ -1233,8 +1218,7 @@ export function CompanionPanel({
                           }
                         }} data-tool="command"
                       >
-                        <Copy size={13} />
-                        {copiedAction === `reconnect:${p.id}` ? '已复制重连提示词' : '重新连接'}
+                        {copiedAction === `reconnect:${p.id}` ? <CopySuccess /> : <><Copy size={13} />重新连接</>}
                       </button>
                     )}
                     <button
@@ -1320,10 +1304,7 @@ export function CompanionPanel({
                   }} data-tool="command"
                 >
                   {copiedAction === 'goal-sync' ? (
-                    <>
-                      <Check size={13} />
-                      已复制目标同步提示词
-                    </>
+                    <CopySuccess />
                   ) : (
                     <>
                       <Copy size={13} />

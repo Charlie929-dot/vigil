@@ -1,0 +1,15 @@
+.copy-success {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  white-space: nowrap;
+}
+
+button:has(> .copy-success) {
+  background: #207456 !important;
+  border-color: #207456 !important;
+  color: white !important;
+}
+
+button .copy-success svg { color: inherit; }

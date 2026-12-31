@@ -6,6 +6,7 @@ const openBtn = document.getElementById('open-app');
 const tokenInput = document.getElementById('bridge-token-input');
 const saveTokenBtn = document.getElementById('save-token');
 const copyTokenBtn = document.getElementById('copy-token');
+const copyError = document.getElementById('copy-error');
 const tokenHint = document.getElementById('token-hint');
 
 let currentBridgeToken = '';
@@ -212,17 +213,39 @@ saveTokenBtn?.addEventListener('click', async () => {
   }
 });
 
+let copyTimer;
+function resetCopyFeedback() {
+  clearTimeout(copyTimer);
+  if (copyError) copyError.hidden = true;
+  if (!copyTokenBtn) return;
+  copyTokenBtn.textContent = '复制';
+  copyTokenBtn.classList.remove('copied');
+}
+tokenInput?.addEventListener('input', resetCopyFeedback);
 copyTokenBtn?.addEventListener('click', async () => {
+  resetCopyFeedback();
   const val = String(tokenInput?.value || currentBridgeToken || '').trim();
   if (!val) {
-    if (tokenHint) tokenHint.textContent = '当前尚未填写 Bridge Token。';
+    if (copyError) {
+      copyError.textContent = '当前尚未填写 Bridge Token。';
+      copyError.hidden = false;
+    }
     return;
   }
+  copyTokenBtn.disabled = true;
   try {
     await navigator.clipboard.writeText(val);
-    if (tokenHint) tokenHint.textContent = '已复制 Bridge Token 到剪贴板。';
+    if (val !== String(tokenInput?.value || currentBridgeToken || '').trim()) return;
+    copyTokenBtn.textContent = '✓ 已复制';
+    copyTokenBtn.classList.add('copied');
+    copyTimer = setTimeout(resetCopyFeedback, 1800);
   } catch {
-    if (tokenHint) tokenHint.textContent = '复制失败，请手动选中输入框复制。';
+    if (copyError) {
+      copyError.textContent = '复制失败，请手动选中输入框复制。';
+      copyError.hidden = false;
+    }
+  } finally {
+    copyTokenBtn.disabled = false;
   }
 });
 

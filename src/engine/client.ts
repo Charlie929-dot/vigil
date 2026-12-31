@@ -1001,11 +1001,7 @@ class WebVigilClient implements VigilClient {
   async openExtensionFolder(): Promise<void> {}
 
   async copyText(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // ignore
-    }
+    await navigator.clipboard.writeText(text);
   }
 
   async getAppChanges(): Promise<AppChangeEvent[]> {

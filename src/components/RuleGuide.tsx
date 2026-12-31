@@ -1,3 +1,4 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { GoalPopover } from './GoalPopover';
 import { Check, Pencil, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -15,6 +16,11 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
   const [style, choose] = useState(preferences.getItem('initial-rule-style') ?? '');
   const [extra, setExtra] = useState(''),
     [status, show] = useState('');
+  useEffect(() => {
+    if (status !== '已复制') return;
+    const timer = window.setTimeout(() => show(''), COPY_SUCCESS_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
   const current = styles.find(([id]) => id === style);
   const prompt = [
     current
@@ -70,9 +76,9 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
             )
           } data-tool="command"
         >
-          复制助手配置提示词
+          {status === '已复制' ? <CopySuccess /> : '复制助手配置提示词'}
         </button>
-        {status}
+        {status && status !== '已复制' && <small role="alert">{status}</small>}
       </div>
     </details>
   );

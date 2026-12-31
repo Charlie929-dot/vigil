@@ -1,5 +1,6 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, EyeOff, KeyRound, RefreshCw, ShieldOff, ShieldCheck } from 'lucide-react';
+import { Copy, EyeOff, KeyRound, RefreshCw, ShieldOff, ShieldCheck } from 'lucide-react';
 import '../styles/guardianReview.css';
 
 export interface PairedDeviceRow {
@@ -130,7 +131,7 @@ export function PairedDevicesSection({
         if (mounted.current) {
           setRotated((prev) => (prev ? { ...prev, copied: false } : prev));
         }
-      }, 2500);
+      }, COPY_SUCCESS_MS);
     } catch {
       if (mounted.current) setError('复制新令牌失败，请手动选中上方令牌复制。');
     }
@@ -301,8 +302,7 @@ export function PairedDevicesSection({
                       className="btn btn-sm btn-primary"
                       onClick={() => void copyToken(rotated.token)} data-tool="command"
                     >
-                      {rotated.copied ? <Check size={13} /> : <Copy size={13} />}
-                      {rotated.copied ? '已复制' : '复制新令牌'}
+                      {rotated.copied ? <CopySuccess /> : <><Copy size={13} />复制新令牌</>}
                     </button>
                     <button
                       type="button"

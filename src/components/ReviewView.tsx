@@ -1,6 +1,7 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { AUDIT_FILTER_OPTIONS, filterAuditEntries, type AuditFilter } from '../engine/reviewFilter';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BarChart3, Check, Copy, ShieldCheck, Target, X } from 'lucide-react';
+import { Activity, BarChart3, Copy, ShieldCheck, Target, X } from 'lucide-react';
 import type { AuditEntry, FocusSessionRecord, PolicyConfig, ServerStats } from '../types';
 import type { GoalState } from '../engine/goals';
 import {
@@ -60,7 +61,7 @@ export function ReviewView({ config, sessions, goalsState, auditLog, stats, runt
   }
   const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
   const [auditLimit, setAuditLimit] = useState(AUDIT_PAGE_SIZE);
-  const [copiedSigId, setCopiedSigId] = useState('');
+  const [sigCopy, setSigCopy] = useState<{ id: string; ok: boolean }>();
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
@@ -164,14 +165,16 @@ export function ReviewView({ config, sessions, goalsState, auditLog, stats, runt
       if (window.vigilDesktop?.copyText) await window.vigilDesktop.copyText(sig);
       else await copyBrowserText(sig);
       if (!mountedRef.current) return;
-      setCopiedSigId(id);
+      setSigCopy({ id, ok: true });
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
-        if (mountedRef.current) setCopiedSigId('');
-      }, 2000);
+        if (mountedRef.current) setSigCopy(undefined);
+      }, COPY_SUCCESS_MS);
     } catch {
-      // ignore clipboard error
+      if (!mountedRef.current) return;
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      setSigCopy({ id, ok: false });
     }
   };
 
@@ -494,8 +497,9 @@ export function ReviewView({ config, sessions, goalsState, auditLog, stats, runt
                           aria-label="复制签名摘要"
                           onClick={() => void copySig(entry.id, entry.signaturePreview!)} data-tool="command"
                         >
-                          {copiedSigId === entry.id ? <Check size={11} /> : <Copy size={11} />}
-                          {copiedSigId === entry.id ? '已复制' : '复制'}
+                          {sigCopy?.id === entry.id && sigCopy.ok ? <CopySuccess /> : (
+                            <><Copy size={11} />{sigCopy?.id === entry.id ? '复制失败，重试' : '复制'}</>
+                          )}
                         </button>
                       </div>
                     )}

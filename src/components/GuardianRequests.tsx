@@ -1,6 +1,7 @@
+import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { copyBrowserText } from '../engine/tourFrame';
 import { useEffect, useState, useRef } from 'react';
-import { Check, Copy, Inbox, RefreshCw, Search, Settings, X } from 'lucide-react';
+import { Copy, Inbox, RefreshCw, Search, Settings, X } from 'lucide-react';
 import '../styles/guardianReview.css';
 import { buildAccessPromptForAgent, buildQuitPromptForAgent } from '../engine/agentPrompts';
 import { GUARDIAN_TEMP_MAX_MINUTES, GUARDIAN_TEMP_MIN_MINUTES } from '../../server/limits.js';
@@ -405,7 +406,7 @@ function RequestForm({ desk, policy }: Props) {
     copyTimerRef.current = window.setTimeout(() => {
       copyTimerRef.current = null;
       if (mounted.current) setCopiedPrompt(false);
-    }, 2500);
+    }, COPY_SUCCESS_MS);
   };
 
   useEffect(() => {
@@ -669,7 +670,7 @@ function RequestForm({ desk, policy }: Props) {
                     else await copyBrowserText(text);
                     if (mounted.current) {
                       setCopiedPrompt(true);
-                      setQuitNotice('已复制提示词！直接粘贴发给你的外部数字家长即可。');
+                      setQuitNotice('请将提示词粘贴发给外部数字家长。');
                       scheduleCopyReset();
                     }
                   } catch {
@@ -677,8 +678,7 @@ function RequestForm({ desk, policy }: Props) {
                   }
                 }} data-tool="command"
               >
-                {copiedPrompt ? <Check size={14} /> : <Copy size={14} />}
-                {copiedPrompt ? '已复制提示词 ✓' : '复制提示词给外部家长'}
+                {copiedPrompt ? <CopySuccess /> : <><Copy size={14} />复制提示词给外部家长</>}
               </button>
             )}
             {!isQuitRequest && (

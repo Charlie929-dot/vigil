@@ -1,4 +1,5 @@
-import { Check, CheckCircle2, Copy, FolderOpen, Globe } from 'lucide-react';
+import { CopySuccess } from '../CopySuccess';
+import { Copy, FolderOpen, Globe } from 'lucide-react';
 import { inTour } from '../../engine/tourFrame';
 import { extensionPages } from '../../engine/extensionPages';
 import { buildExtensionSetupPrompt } from '../../engine/setupGuides';
@@ -65,8 +66,7 @@ export function SettingsExtensionTab({
             )
           } data-tool="command"
         >
-          {copiedKey === 'ext-setup-prompt' ? <Check size={13} /> : <Copy size={13} />}
-          {copiedKey === 'ext-setup-prompt' ? '已复制扩展安装提示词' : '复制扩展安装提示词'}
+          {copiedKey === 'ext-setup-prompt' ? <CopySuccess /> : <><Copy size={13} />复制扩展安装提示词</>}
         </button>
       </div>
 
@@ -117,8 +117,7 @@ export function SettingsExtensionTab({
                 className="btn btn-sm"
                 onClick={() => void onMarkCopied('firefox-store', page.store)} data-tool="command"
               >
-                {copiedKey === 'firefox-store' ? <Check size={13} /> : <Copy size={13} />}
-                {copiedKey === 'firefox-store' ? '已复制' : '复制商店链接'}
+                {copiedKey === 'firefox-store' ? <CopySuccess /> : <><Copy size={13} />复制商店链接</>}
               </button>
             </div>
             <ol className="mini-steps">
@@ -139,8 +138,7 @@ export function SettingsExtensionTab({
                     className="btn btn-sm"
                     onClick={() => void onMarkCopied('zip', runtime.firefoxZip!)} data-tool="command"
                   >
-                    <Copy size={13} />
-                    {copiedKey === 'zip' ? '已复制' : '复制 ZIP 路径'}
+                    {copiedKey === 'zip' ? <CopySuccess /> : <><Copy size={13} />复制 ZIP 路径</>}
                   </button>
                 </>
               ) : (
@@ -152,7 +150,7 @@ export function SettingsExtensionTab({
                 className="btn btn-sm"
                 onClick={() => void onMarkCopied('debug', 'about:debugging#/runtime/this-firefox')} data-tool="command"
               >
-                {copiedKey === 'debug' ? '已复制' : '复制临时加载地址'}
+                {copiedKey === 'debug' ? <CopySuccess /> : '复制临时加载地址'}
               </button>
               <p className="lg-subtext">
                 将地址粘贴到 Firefox 地址栏，点击「临时载入附加组件」，选择上面的 ZIP，无需解压。
@@ -175,8 +173,7 @@ export function SettingsExtensionTab({
                 className="btn btn-primary btn-sm"
                 onClick={() => void onMarkCopied('ext-path', runtime.extensionPath)} data-tool="command"
               >
-                {copiedKey === 'ext-path' ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                {copiedKey === 'ext-path' ? '已复制' : '复制路径'}
+                {copiedKey === 'ext-path' ? <CopySuccess /> : <><Copy size={13} />复制路径</>}
               </button>
               {runtime.isDesktop && !inTour && (
                 <button type="button" className="btn btn-sm" onClick={() => void onOpenExtensionFolder()} data-tool="command">
@@ -195,8 +192,7 @@ export function SettingsExtensionTab({
         <div className="extension-actions">
           <code>{page.url}</code>
           <button type="button" className="btn btn-sm" onClick={() => void onMarkCopied(page.id, page.url)} data-tool="command">
-            <Copy size={13} />
-            {copiedKey === page.id ? '已复制' : '复制管理页地址'}
+            {copiedKey === page.id ? <CopySuccess /> : <><Copy size={13} />复制管理页地址</>}
           </button>
           {(runtime.isDesktop || simulatedPage) &&
             (page.id === 'firefox' || runtime.extensionConnected || inTour) && (
@@ -251,8 +247,7 @@ export function SettingsExtensionTab({
               </div>
             </div>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => void onCopyToken()} data-tool="command">
-              {copiedKey === 'bridge-tok' ? <Check size={13} /> : <Copy size={13} />}
-              {copiedKey === 'bridge-tok' ? '已复制' : '复制令牌'}
+              {copiedKey === 'bridge-tok' ? <CopySuccess /> : <><Copy size={13} />复制令牌</>}
             </button>
           </div>
         )}

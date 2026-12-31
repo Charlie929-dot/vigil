@@ -25,9 +25,10 @@
           spellcheck="false"
         />
         <button class="btn-sm primary" id="save-token" type="button">保存</button>
-        <button class="btn-sm" id="copy-token" type="button">复制</button>
+        <button class="btn-sm" id="copy-token" type="button" aria-live="polite">复制</button>
       </div>
       <div class="token-hint" id="token-hint" role="status">从「偏好设置 → 浏览器扩展」复制连接令牌并保存。</div>
+      <div class="token-hint" id="copy-error" role="alert" hidden></div>
     </div>
     <p class="token-hint">连接后向本机 VIGIL 发送站点域名与来源地址，用于网页拦截与计时，不发送路径和查询内容。</p>
     <button class="btn" id="open-app">打开 VIGIL 桌面端</button>
