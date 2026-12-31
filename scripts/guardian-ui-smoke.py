@@ -419,6 +419,17 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     page.locator('.finder input').fill('夜间模式')
     page.keyboard.press('Enter')
     expect(page.locator('html')).to_have_attribute('data-theme','night')
+    night_icons = page.locator('.orbit.docked .satellite .node-globe')
+    expect(night_icons).to_have_count(4)
+    assert night_icons.evaluate_all("""icons => icons.every(icon => {
+      const style = getComputedStyle(icon)
+      return style.backgroundImage === 'none' && style.borderTopWidth === '0px'
+    }) && new Set(icons.map(icon => getComputedStyle(icon).color)).size === 4""")
+    assert page.locator('.orbit.docked .satellite[aria-current]').evaluate("""active => {
+      const other = active.parentElement.querySelector('.satellite:not([aria-current])')
+      return getComputedStyle(active).backgroundColor !== getComputedStyle(other).backgroundColor
+        && getComputedStyle(active.querySelector('strong')).color === getComputedStyle(other.querySelector('strong')).color
+    }""")
     assert page.locator('.rule-pages').evaluate('e=>e.scrollWidth<=e.clientWidth')
     shot('rules-night')
     page.keyboard.press('Control+k')
