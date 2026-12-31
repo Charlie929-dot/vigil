@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { enterAppFullscreen, exitAppFullscreen, setZenDnd, setZenWindowLock } from './fullscreen';
+import {
+  enterAppFullscreen,
+  exitAppFullscreen,
+  setZenDnd,
+  setZenWindowLock,
+  waitForFullscreenViewport,
+} from './fullscreen';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -58,5 +65,64 @@ describe('沉浸全屏', () => {
     vi.stubGlobal('window', {});
     await expect(setZenWindowLock(true)).resolves.toBe('in-app');
     await expect(setZenDnd(true)).resolves.toBe(false);
+  });
+
+  it('waitForFullscreenViewport 在视口尺寸变化或收到 resize 后下一帧触发，支持取消与超时兜底', () => {
+    vi.useFakeTimers();
+    const listeners = new Map<string, Set<() => void>>();
+    const rafQueue: Array<() => void> = [];
+    const flushRaf = () => {
+      while (rafQueue.length > 0) rafQueue.shift()?.();
+    };
+    const win = {
+      innerWidth: 1180,
+      innerHeight: 780,
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(cb);
+      }),
+      removeEventListener: vi.fn((type: string, cb: () => void) => {
+        listeners.get(type)?.delete(cb);
+      }),
+      requestAnimationFrame: vi.fn((cb: () => void) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      }),
+      cancelAnimationFrame: vi.fn(() => {
+        rafQueue.length = 0;
+      }),
+    };
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    // 1. Waits for resize, then fires on next animation frame.
+    const onReady = vi.fn();
+    waitForFullscreenViewport(onReady, { prevWidth: 1180, prevHeight: 780, timeoutMs: 160 });
+    expect(onReady).not.toHaveBeenCalled();
+    win.innerWidth = 1920;
+    win.innerHeight = 1080;
+    listeners.get('resize')?.forEach(cb => cb());
+    expect(onReady).not.toHaveBeenCalled();
+    flushRaf();
+    expect(onReady).toHaveBeenCalledOnce();
+
+    // 2. Falls back to timeout when viewport size does not change.
+    const onTimeout = vi.fn();
+    waitForFullscreenViewport(onTimeout, { prevWidth: 1920, prevHeight: 1080, timeoutMs: 120 });
+    vi.advanceTimersByTime(120);
+    expect(onTimeout).not.toHaveBeenCalled();
+    flushRaf();
+    expect(onTimeout).toHaveBeenCalledOnce();
+
+    // 3. Cancel prevents firing and cleans up listeners/timers.
+    const onCancelled = vi.fn();
+    const cancel = waitForFullscreenViewport(onCancelled, { prevWidth: 1920, prevHeight: 1080, timeoutMs: 120 });
+    cancel();
+    vi.advanceTimersByTime(200);
+    flushRaf();
+    expect(onCancelled).not.toHaveBeenCalled();
   });
 });

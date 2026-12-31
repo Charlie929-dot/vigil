@@ -739,13 +739,24 @@
    behind overlays. Keep the contrast of the controls over the sunset. */
 .vigil-shell[data-desktop=true] .afterglow-stage.card :is(
   .afterglow-stats-pill, .ag-tool-btn, .ag-switch, .ag-circle-tool, .ag-footer-pill, .round-plan
+),
+.zen-backdrop[data-desktop=true] :is(
+  .afterglow-stats-pill, .ag-tool-btn, .ag-switch, .ag-circle-tool, .ag-footer-pill, .round-plan,
+  .ag-zen-badge, .ag-fullscreen-note, .ag-pure-hint, .ag-glass-popover, .ag-popover-scrim, .ag-confirm-pill
 ) {
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .vigil-shell[data-desktop=true] .afterglow-stage.card :is(
   .ag-switch, .ag-circle-tool:where(:not(:hover, .is-open))
+),
+.zen-backdrop[data-desktop=true] :is(
+  .ag-switch, .ag-circle-tool:where(:not(:hover, .is-open)), .ag-zen-badge:where(:not(.is-active)), .ag-fullscreen-note, .ag-pure-hint
 ) {
   background-color: rgba(10, 14, 18, 0.56);
+}
+.zen-backdrop[data-desktop=true] .ag-glass-popover {
+  background-color: rgba(16, 21, 26, 0.94);
 }
 .vigil-shell[data-desktop=true] :is(.drawer-backdrop, .modal-backdrop),
 .vigil-shell[data-desktop=true] .finder::backdrop {

@@ -47,6 +47,87 @@ export async function exitAppFullscreen(): Promise<void> {
   }
 }
 
+export interface ViewportWaitOptions {
+  /** Maximum time to wait for a native resize/fullscreen signal before settling anyway. */
+  timeoutMs?: number;
+  /** Viewport dimensions captured before calling enter/exit fullscreen. */
+  prevWidth?: number;
+  prevHeight?: number;
+}
+
+/**
+ * Wait until a native fullscreen transition updates the viewport (or times out),
+ * then settle after one animation frame so layout is painted at the final size.
+ * Returns a cancel function that cleans up any pending listener, timer, or rAF.
+ */
+export function waitForFullscreenViewport(
+  onReady: () => void,
+  opts: ViewportWaitOptions = {},
+): () => void {
+  if (typeof window === 'undefined') {
+    onReady();
+    return () => {};
+  }
+  const timeoutMs = opts.timeoutMs ?? 160;
+  const prevWidth = opts.prevWidth ?? window.innerWidth;
+  const prevHeight = opts.prevHeight ?? window.innerHeight;
+  let cancelled = false;
+  let settled = false;
+  let rafId = 0;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  let desktopUnsub: (() => void) | undefined;
+
+  const scheduleFrame = (cb: () => void) => {
+    if (typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(cb);
+    } else {
+      timerId = setTimeout(cb, 0);
+    }
+  };
+
+  const cleanup = () => {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+      timerId = undefined;
+    }
+    if (rafId && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    window.removeEventListener?.('resize', finish);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener?.('fullscreenchange', finish);
+    }
+    desktopUnsub?.();
+    desktopUnsub = undefined;
+  };
+
+  const finish = () => {
+    if (cancelled || settled) return;
+    settled = true;
+    cleanup();
+    scheduleFrame(() => {
+      if (!cancelled) onReady();
+    });
+  };
+
+  if (window.innerWidth !== prevWidth || window.innerHeight !== prevHeight) {
+    finish();
+  } else {
+    window.addEventListener?.('resize', finish);
+    if (typeof document !== 'undefined') {
+      document.addEventListener?.('fullscreenchange', finish);
+    }
+    desktopUnsub = window.vigilDesktop?.onFullScreenChange?.(() => finish());
+    timerId = setTimeout(finish, timeoutMs);
+  }
+
+  return () => {
+    cancelled = true;
+    cleanup();
+  };
+}
+
 // Desktop locks the native window on top and blocks window-switch/close shortcuts;
 // browser preview enforces in-app lock only.
 export async function setZenWindowLock(locked: boolean): Promise<'native' | 'in-app'> {
