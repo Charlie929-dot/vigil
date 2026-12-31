@@ -20,6 +20,7 @@ import {
   Search,
   Settings,
   Sun,
+  Target,
   Users,
   Inbox,
   MessageSquare,
@@ -27,6 +28,8 @@ import {
 } from 'lucide-react';
 import { devDesktopBridge, hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
 import { FOCUS_STYLES, hasProgress, timerVerb, TIMER_MODE_META, type FocusStyle, type Timer, type TimerAction } from '../engine/focusTimer';
+import type { GoalState } from '../engine/goals';
+import { searchGoals } from '../engine/goalSearch';
 import type { LauncherMood, LauncherState } from '../engine/launcher';
 import type { LauncherThought } from '../engine/thoughts';
 import { Orbit } from './Orbit';
@@ -38,6 +41,8 @@ import type { SettingsTab } from './SettingsDrawer';
 import { features, featureIds, matchesFeature, type Feature } from '../engine/exploration';
 import { tourLive } from '../engine/tourLive';
 import { updateEntryLabel, updateEntryTitle, type UpdatesController } from './UpdateModal';
+
+const EMPTY_GOAL_LATER: ReadonlySet<string> = new Set();
 
 type Props = {
   update?: LauncherState['update'];
@@ -64,6 +69,10 @@ type Props = {
   focus: number;
   rounds: number;
   goalUnread: boolean;
+  goalState?: GoalState;
+  goalLater?: ReadonlySet<string>;
+  onLocateGoal?: (id: string) => void;
+  onSearchGoals?: () => void;
   thoughts: LauncherThought[];
   celebrating?: boolean;
   absorbPulse?: number;
@@ -192,6 +201,11 @@ export function GuardianOrbit(p: Props) {
     { id: 'page-home', group: 'pages', name: '返回悬浮球', icon: Home, shortcut: 'Esc', aliases: 'home orbit 首页 主页', switchesView: true, run: () => go(null) },
     { id: 'add-goal', group: 'actions', name: '新增目标', icon: Plus, aliases: '添加目标 新建目标 写下目标 新增待办 add goal task', switchesView: true,
       run: () => { go('today'); setFocusGoal(true); } },
+    { id: 'search-goals', group: 'actions', name: '搜索目标', icon: Search, aliases: '查找目标 筛选目标 搜索待办 搜索备注 search goal find filter', switchesView: true,
+      run: () => {
+        if (p.onSearchGoals) p.onSearchGoals();
+        else go('today');
+      } },
     { id: 'page-today', group: 'pages', name: '今日专注', icon: Clock, shortcut: 'Alt+1', aliases: 'today focus timer pomodoro 番茄 目标', switchesView: true, run: () => go('today') },
     {
       id: 'act-timer',
@@ -269,9 +283,32 @@ export function GuardianOrbit(p: Props) {
     { id: 'act-emergency', group: 'actions', name: '紧急恢复', icon: LifeBuoy, aliases: 'emergency rescue unlock 应急 紧急', switchesView: true, run: p.rescue },
   ];
   const q = query.trim().toLowerCase();
-  const words = q.split(/\s+/);
+  const words = q.split(/\s+/).filter(Boolean);
+  const goalMatches = finding && q && p.goalState
+    ? searchGoals(p.goalState, p.goalLater ?? EMPTY_GOAL_LATER, q).allMatches.slice(0, 16)
+    : [];
   const results: PaletteItem[] = !finding ? [] : [
     ...links.filter((t) => !q || words.every(word => (t.name + ' ' + (t.aliases ?? '')).toLowerCase().includes(word))),
+    ...goalMatches.map((match) => {
+      const detailParts: string[] = [];
+      if (match.ancestors.length) detailParts.push(match.ancestors.join(' › '));
+      if (match.snippet) {
+        detailParts.push(match.snippetLabel ? `${match.snippetLabel}：${match.snippet}` : match.snippet);
+      }
+      return {
+        id: `goal-${match.task.id}`,
+        group: 'goals' as const,
+        name: match.task.name,
+        detail: detailParts.join(' · ') || undefined,
+        badge: match.task.done && match.view !== 'archive' ? `${match.viewLabel} · 已完成` : match.viewLabel,
+        icon: Target,
+        switchesView: true,
+        run: () => {
+          if (p.onLocateGoal) p.onLocateGoal(match.task.id);
+          else go('today');
+        },
+      };
+    }),
     ...(q ? featureIds.filter(id => matchesFeature(id, q))
       .map(id => ({ id: `demo-${id}`, group: 'demos' as const, name: '演示 · ' + features[id], icon: BookOpen, switchesView: true, run: () => p.explore(id) })) : []),
     ...(local && q

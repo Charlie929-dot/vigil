@@ -1,16 +1,19 @@
 import { useLook } from './Appearance';
 import { Fragment, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Search, X, type LucideIcon } from 'lucide-react';
+import { parseSearchWords, splitHighlightSegments } from '../engine/goalSearch';
 import { useDialogBackdrop } from './dialogBackdrop';
 import { closeDialog } from './dialogLifecycle';
 import '../styles/finder.css';
 
-export type PaletteGroupId = 'pages' | 'actions' | 'demos' | 'records' | 'requests' | 'assistants';
+export type PaletteGroupId = 'pages' | 'actions' | 'goals' | 'demos' | 'records' | 'requests' | 'assistants';
 
 export interface PaletteItem {
   id: string;
   group: PaletteGroupId;
   name: string;
+  detail?: string;
+  badge?: string;
   icon: LucideIcon;
   shortcut?: string;
   aliases?: string;
@@ -21,25 +24,20 @@ export interface PaletteItem {
 const GROUP_LABELS: Record<PaletteGroupId, string> = {
   pages: '页面',
   actions: '快捷操作',
+  goals: '目标',
   demos: '功能演示',
   records: '审批记录',
   requests: '申请时间',
   assistants: '助手',
 };
 
-const GROUP_ORDER: PaletteGroupId[] = ['pages', 'actions', 'demos', 'records', 'requests', 'assistants'];
+const GROUP_ORDER: PaletteGroupId[] = ['pages', 'actions', 'goals', 'demos', 'records', 'requests', 'assistants'];
 
-function renderHighlighted(text: string, query: string) {
-  if (!query) return text;
-  const lower = text.toLowerCase();
-  const idx = lower.indexOf(query);
-  if (idx < 0) return text;
-  return (
-    <>
-      {text.slice(0, idx)}
-      <mark className="finder-mark">{text.slice(idx, idx + query.length)}</mark>
-      {text.slice(idx + query.length)}
-    </>
+function renderHighlighted(text: string, words: string[]) {
+  if (!words.length) return text;
+  const segments = splitHighlightSegments(text, words);
+  return segments.map((seg, i) =>
+    seg.hit ? <mark key={i} className="finder-mark">{seg.text}</mark> : <Fragment key={i}>{seg.text}</Fragment>,
   );
 }
 
@@ -73,7 +71,7 @@ export function CommandPalette({
     closeDialog(dialogRef.current);
   });
 
-  const q = query.trim().toLowerCase();
+  const words = useMemo(() => parseSearchWords(query), [query]);
 
   const flatGrouped = useMemo(() => {
     const groups: Array<{ group: PaletteGroupId; label: string; entries: Array<{ item: PaletteItem; flatIndex: number }> }> = [];
@@ -141,7 +139,7 @@ export function CommandPalette({
           aria-expanded="true"
           aria-controls="finder-results"
           aria-activedescendant={total ? `result-${current}` : undefined}
-          placeholder={local ? '搜索页面、应用、网站、助手或操作…' : '搜索页面或操作…'}
+          placeholder={local ? '搜索页面、目标、应用、网站、助手或操作…' : '搜索页面、目标或操作…'}
           value={query}
           onChange={(e) => {
             onQueryChange(e.target.value);
@@ -217,14 +215,20 @@ export function CommandPalette({
                   onClick={() => runItem(flatIndex)} data-tool="command"
                 >
                   <Icon size={16} />
-                  <span className="finder-item-label">{renderHighlighted(item.name, q)}</span>
+                  <span className="finder-item-body">
+                    <span className="finder-item-label">{renderHighlighted(item.name, words)}</span>
+                    {item.detail && (
+                      <span className="finder-item-detail">{renderHighlighted(item.detail, words)}</span>
+                    )}
+                  </span>
+                  {item.badge && <span className="finder-badge">{item.badge}</span>}
                   {item.shortcut && <kbd className="finder-kbd">{item.shortcut}</kbd>}
                 </button>
               );
             })}
           </Fragment>
         ))}
-        {!total && <p className="finder-empty">没有匹配的操作或记录</p>}
+        {!total && <p className="finder-empty">没有匹配的目标、操作或记录</p>}
       </div>
 
       <footer className="finder-footer">
