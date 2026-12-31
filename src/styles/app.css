@@ -829,7 +829,7 @@ input.text-input[type="time"] {
 
 /* ==================== Onboarding Wizard ==================== */
 .onboarding-shell {
-  background: radial-gradient(ellipse at top, var(--accent-soft), transparent 70%);
+  background: var(--bg);
   grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   display: grid;
@@ -2752,13 +2752,13 @@ input.text-input[type="time"] {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 20px;
-  background: radial-gradient(ellipse at 50% 24%, rgba(110, 190, 155, 0.22), transparent 64%), var(--bg);
+  background: var(--bg);
 }
 .native-shield-root.is-curfew {
-  background: radial-gradient(ellipse at 50% 24%, rgba(214, 96, 108, 0.2), transparent 64%), var(--bg);
+  background: color-mix(in srgb, var(--crimson) 5%, var(--bg));
 }
 .native-shield-root.is-emergency {
-  background: radial-gradient(ellipse at 50% 24%, rgba(235, 168, 68, 0.22), transparent 64%), var(--bg);
+  background: color-mix(in srgb, var(--brass) 5%, var(--bg));
 }
 
 .native-shield-card {

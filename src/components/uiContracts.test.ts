@@ -144,4 +144,36 @@ describe('前端交互回归契约', () => {
     expect(vignetteMatch?.[0]).not.toContain('radial-gradient');
     expect(skinsTsx).not.toMatch(/radialGradient|feGaussianBlur/);
   });
+
+  it('全屏拦截页、引导页与网页端背景不使用大面积径向光晕渐变', () => {
+    const appCss = source('../styles/app.css');
+    const orbitCss = source('../styles/orbit.css');
+    const devDesktopCss = source('../styles/devDesktop.css');
+    const blockedCss = source('../../extension/blocked.css');
+
+    for (const selector of [
+      /\.native-shield-root\s*\{[^}]*\}/s,
+      /\.native-shield-root\.is-curfew\s*\{[^}]*\}/s,
+      /\.native-shield-root\.is-emergency\s*\{[^}]*\}/s,
+      /\.onboarding-shell\s*\{[^}]*\}/s,
+    ]) {
+      const match = appCss.match(selector);
+      expect(match?.[0]).toBeTruthy();
+      expect(match?.[0]).not.toContain('radial-gradient');
+    }
+
+    const orbitBody = orbitCss.match(/html:has\(\.orbit\[data-desktop=false\]\)\s+body\s*\{[^}]*\}/s);
+    expect(orbitBody?.[0]).toBeTruthy();
+    expect(orbitBody?.[0]).not.toContain('radial-gradient');
+
+    const orbitShield = orbitCss.match(/\.native-shield-root\s*\{[^}]*\}/s);
+    expect(orbitShield?.[0]).toBeTruthy();
+    expect(orbitShield?.[0]).not.toContain('radial-gradient');
+
+    const blockedBody = blockedCss.match(/^body\s*\{[^}]*\}/m);
+    expect(blockedBody?.[0]).toBeTruthy();
+    expect(blockedBody?.[0]).not.toContain('radial-gradient');
+
+    expect(devDesktopCss).not.toContain('radial-gradient');
+  });
 });
