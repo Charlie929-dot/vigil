@@ -2014,6 +2014,8 @@ export function GoalBoard({
                 撤销
               </button>
             )}
+            <button type="button" aria-label="关闭提示" title="关闭提示" data-tool="command"
+              onClick={() => setToast(undefined)}>×</button>
           </div>
         )}
         {(open || view === 'today' || view === 'later') && branches.size > 0 && <>

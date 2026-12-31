@@ -67,3 +67,7 @@ html[data-injection-tool] body *:not(.di-tools, .di-tools *, .dev-toolbox, .dev-
 @media (max-width: 600px) {
   .di-tools[data-placed=false] { top: 54px !important; left: 3px !important; }
 }
+
+@media (max-width: 760px) {
+  body:has(.di-tools:not([data-placed="true"])) .today-left > .memo-panel { margin-left: 38px; }
+}

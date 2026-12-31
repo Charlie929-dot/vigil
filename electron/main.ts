@@ -7,7 +7,7 @@ import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { GoalAttachments } from './goalAttachments';
 import type { AttachmentRequest } from '../src/goalAttachments';
-import { net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { globalShortcut, net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { isAllowedAppUrl as isAllowedAppUrlFor, resolveSafeDevUrl } from './securityHelpers';
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
@@ -72,7 +72,7 @@ function setMainPassThrough(win: BrowserWindow, pass: boolean) {
   passingMouse = pass;
 }
 let launcher: ReturnType<typeof createLauncher> | undefined;
-const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide());
+const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide(), globalShortcut);
 // An occluded HWND can retain a fully opaque desktop bitmap even after the
 // renderer finished fading out. Keep it out of view until a fresh frame lands.
 let maskedWindow: BrowserWindow | undefined;

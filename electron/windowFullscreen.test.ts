@@ -173,6 +173,25 @@ describe('桌面端窗口全屏控制', () => {
     expect(shouldBlockLockedInput({ key: 'Escape' })).toBe(true);
     expect(shouldBlockLockedInput({ key: ' ' })).toBe(true);
     expect(shouldBlockLockedInput({ key: 'a' })).toBe(true);
+    expect(shouldBlockLockedInput({ code: 'BrightnessUp' })).toBe(true);
+    expect(shouldBlockLockedInput({ code: 'BrightnessDown' })).toBe(true);
     expect(shouldBlockLockedInput({})).toBe(false);
   });
+});
+
+it('only releases acquired media keys, once per lock', () => {
+  const win = fakeWindow();
+  const shortcuts = {
+    register: vi.fn((key: string) => key !== 'VolumeDown'),
+    unregister: vi.fn(),
+  };
+  const windowState = createWindowFullscreen(() => win, () => undefined, shortcuts);
+  windowState.setLock(true);
+  windowState.setLock(true);
+  expect(shortcuts.register).toHaveBeenCalledTimes(7);
+  windowState.reset();
+  windowState.setLock(false);
+  expect(shortcuts.unregister).toHaveBeenCalledWith('VolumeUp');
+  expect(shortcuts.unregister).not.toHaveBeenCalledWith('VolumeDown');
+  expect(shortcuts.unregister).toHaveBeenCalledTimes(6);
 });
