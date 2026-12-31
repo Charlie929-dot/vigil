@@ -1,9 +1,6 @@
 html:has(.orbit, .launcher-surface), html:has(.orbit, .launcher-surface) body { background: transparent }
 html:has(.orbit[data-desktop=false]) body {
-  background:
-    radial-gradient(ellipse at 80% 84%, color-mix(in srgb, var(--brass) 12%, transparent), transparent 54%),
-    radial-gradient(ellipse at 16% 22%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 48%), var(--bg);
-  background-attachment:fixed;
+  background: var(--bg);
 }
 .orbit {
   --size:min(34vw, 37vh, 306px);
@@ -152,7 +149,7 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 .quit-token-input:focus { outline:2px solid var(--accent); outline-offset:1px }
 .quit-token-error { color:var(--crimson); font-size:12px; line-height:1.4; text-align:left }
 .quit-token-notice { color:var(--accent); font-size:12px; line-height:1.5; text-align:left; padding:8px 10px; border-radius:10px; background:var(--surface) }
-.native-shield-root { background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb, var(--accent) 18%, transparent),transparent 68%),var(--bg) }
+.native-shield-root { background:var(--bg) }
 .native-shield-card { border-radius:30px }
 .native-shield-card.is-curfew .hologram { filter:hue-rotate(35deg) }
 :is(.app-shell,.native-shield-root,.quit-shell) .btn { border-radius:12px }

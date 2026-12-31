@@ -3,18 +3,12 @@
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse at 18% 20%, rgba(114, 184, 162, 0.28), transparent 52%),
-    radial-gradient(ellipse at 82% 76%, rgba(235, 178, 134, 0.24), transparent 50%),
-    linear-gradient(150deg, #1b2a29 0%, #121d1d 55%, #1c2427 100%);
+  background: linear-gradient(150deg, #1b2a29 0%, #121d1d 55%, #1c2427 100%);
   user-select: none;
 }
 
 .dev-desktop-stage[data-theme='day'] {
-  background:
-    radial-gradient(ellipse at 18% 20%, rgba(133, 189, 172, 0.36), transparent 52%),
-    radial-gradient(ellipse at 82% 78%, rgba(238, 176, 139, 0.34), transparent 54%),
-    linear-gradient(155deg, #e7efe9 0%, #f4f1e8 55%, #ebe7dc 100%);
+  background: linear-gradient(155deg, #e7efe9 0%, #f4f1e8 55%, #ebe7dc 100%);
 }
 
 /* Mock background desktop windows */
