@@ -64,12 +64,12 @@ export async function setZenWindowLock(locked: boolean): Promise<'native' | 'in-
 }
 
 // Desktop silences native toast/warning overlays while DND is active without weakening enforcement.
-export async function setZenDnd(enabled: boolean): Promise<boolean> {
+export async function setZenDnd(enabled: boolean, system = false): Promise<boolean> {
   if (typeof window === 'undefined' || inTour) return false;
   const desktop = window.vigilDesktop;
   if (desktop?.setZenDnd) {
     try {
-      return Boolean(await desktop.setZenDnd(Boolean(enabled)));
+      return Boolean(await desktop.setZenDnd(Boolean(enabled), enabled && system));
     } catch {
       return false;
     }

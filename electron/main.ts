@@ -1,4 +1,5 @@
 import { DEFAULT_BROWSER_BRIDGE_PORT } from '../server/limits.js';
+import { createWindowsDnd } from './windowsDnd';
 import { openExtensionPage } from './extensionPages';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -145,13 +146,14 @@ let appChangeMonitor: AppChangeMonitor | null = null;
 let appChangeToastWindow: AppChangeToastWindow | null = null;
 let zenDndActive = false;
 
-function setDesktopZenDnd(enabled: boolean): boolean {
+const windowsDnd = createWindowsDnd();
+function setDesktopZenDnd(enabled: boolean, system = false) {
   zenDndActive = enabled;
   enforcer?.setDnd(enabled);
   if (enabled) {
     appChangeToastWindow?.hide();
   }
-  return zenDndActive;
+  return windowsDnd(process.platform === 'win32' && enabled && system);
 }
 
 // Own window processes are neutral for focus verification: VIGIL main process plus every
@@ -1408,7 +1410,7 @@ function registerIpc(): void {
   });
   handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
   handleAuthorized('vigil:set-zen-lock', (_event, locked: unknown) => mainFullscreen.setLock(locked));
-  handleAuthorized('vigil:set-zen-dnd', (_event, enabled: unknown) => setDesktopZenDnd(enabled === true));
+  handleAuthorized('vigil:set-zen-dnd', (_event, enabled: unknown, system: unknown) => setDesktopZenDnd(enabled === true, system === true));
   handleAuthorized('vigil:set-theme', (_event, theme: unknown) => {
     browserBridge?.setTheme(theme === 'night' ? 'night' : 'day');
   });
@@ -1995,6 +1997,7 @@ if (hasLock) {
   let quitCleanupStarted = false;
   let quitCleanupDone = false;
 
+  app.once('will-quit', () => { void windowsDnd(false); });
   app.on('before-quit', (e) => {
     app.isQuitting = true;
     if (quitCleanupDone) return;

@@ -66,4 +66,5 @@ dialog.dev-toolbox {
 html[data-injection-tool] body *:not(.di-tools, .di-tools *, .dev-toolbox, .dev-toolbox *) { cursor: crosshair; }
 @media (max-width: 600px) {
   .di-tools[data-placed=false] { top: 54px !important; left: 3px !important; }
+  body:has(.zen-backdrop) .di-tools[data-placed=false] { top: 120px !important; }
 }

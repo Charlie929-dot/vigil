@@ -235,7 +235,7 @@ export function featureSummary(id: Feature): {
     case 'timer':
       return { group: 'focus', summary: '点击中央倒计时，滚动分秒自定义专注、短休和长休时长，设置循环轮次与自动衔接。', hasConfigPrompt: false };
     case 'zen':
-      return { group: 'focus', summary: '一键进入系统全屏，支持全屏锁定（防切页，长按 1.8 秒解锁）、全屏勿扰（屏蔽通知、计划提醒、应用变动弹窗与页内提示）、专注开始后静置自动进入全屏休眠，以及纯净模式只保留壁纸、倒计时或本轮目标；也可最小化收进桌面悬浮球。', shortcut: '未锁定时 Esc 逐级退出', hasConfigPrompt: false };
+      return { group: 'focus', summary: '一键进入系统全屏，支持全屏锁定（防切页，长按 1.8 秒解锁）、全屏勿扰（专注计时期间尝试将 Windows 通知设为仅闹钟，保留专注结束音）、专注开始后静置自动进入全屏休眠，以及纯净模式只保留壁纸、倒计时或本轮目标；也可最小化收进桌面悬浮球。', shortcut: '未锁定时 Esc 逐级退出', hasConfigPrompt: false };
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
@@ -444,7 +444,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「沉浸全屏」',
             path: '主界面 → 今日专注 → 沉浸全屏',
             actionHint: '点击右上角的全屏图标',
-            body: '点击后主窗口进入系统全屏（网页预览为浏览器全屏），周围任务与额度栏全部退场；点击画面空白处即可隐藏或唤出控件，左上角可直接切换勿扰开关，右上角可锁定全屏，底部「设置」可调整背景皮肤、纯净显示内容与自动休眠。',
+            body: '点击后主窗口进入系统全屏（网页预览为浏览器全屏），周围任务与额度栏全部退场；点击画面空白处即可隐藏或唤出控件，左上角可切换勿扰。开始专注后「已请求勿扰」表示 Windows 在开启时已确认，后续手动更改以系统为准，「仅应用勿扰」表示 Windows 未确认，网页仅模拟。结束本轮、关闭勿扰或退出全屏时恢复原设置，右上角可锁定全屏，底部「设置」可调整背景皮肤、纯净显示内容与自动休眠。',
             target: { view: 'today' },
             selector: '[data-tour="zen-btn"]',
             waitFor: 'click',

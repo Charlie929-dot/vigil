@@ -254,6 +254,10 @@ export function TodayView({
   const zen = zenSession.zenOpen;
   const zenLocked = zenSession.zenLocked;
   const zenDnd = zenSession.zenDndActive;
+  const dndLabel = !zenDnd ? '提醒开' : ({
+    idle: '勿扰中', pending: '开启中', active: '已请求勿扰',
+    failed: '仅应用勿扰', preview: '模拟勿扰',
+  })[zenSession.systemDnd];
   const [pure, setPure] = useState(false);
   const [pureHint, setPureHint] = useState<string | null>(null);
   const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
@@ -751,16 +755,17 @@ export function TodayView({
               className={`ag-zen-badge is-dnd${zenDnd ? ' is-active' : ''}`}
               data-tour="zen-dnd-btn"
               aria-pressed={zenDnd}
-              aria-label={zenDnd ? '勿扰已开启，点击恢复通知提醒' : '通知提醒已开启，点击开启勿扰'}
-              title={zenDnd ? '勿扰已开启：屏蔽计划提醒、系统通知与页内浮窗，点击关闭' : '点击开启勿扰：全屏期间屏蔽通知与弹窗'}
+              aria-label={zenDnd ? dndLabel + '，点击关闭勿扰' : '通知提醒已开启，点击开启勿扰'}
+              title={zenDnd ? '专注计时期间尝试开启 Windows 仅闹钟，结束后恢复。点击关闭勿扰' : '开启应用勿扰，专注计时期间尝试开启 Windows 仅闹钟'}
               onClick={() => {
                 const next = !zenDnd;
                 zenSession.toggleZenDnd();
-                showPureHint(next ? '已开启勿扰 · 全屏期间屏蔽通知与弹窗' : '已关闭勿扰 · 恢复通知提醒');
+                if (next) setPureHint(null);
+                else showPureHint('已关闭勿扰 · 恢复通知提醒');
               }} data-tool="command"
             >
               {zenDnd ? <BellOff size={12} aria-hidden="true" /> : <Bell size={12} aria-hidden="true" />}
-              <span>{zenDnd ? '勿扰中' : '提醒开'}</span>
+              <span>{dndLabel}</span>
             </button>
           )}
           {!isZen && timerRunning && timerMode === 'focus' && zenSession.prefs.autoEnter && (

@@ -20,6 +20,7 @@ export interface ZenSessionController {
   zenLocked: boolean;
   zenLockMode: 'native' | 'in-app';
   zenDndActive: boolean;
+  systemDnd: 'idle' | 'pending' | 'active' | 'failed' | 'preview';
   zenAutoEntered: boolean;
   zenInitialPure: boolean;
   autoEnterCountdown: number | null;
@@ -43,11 +44,13 @@ function isUserActivelyEditing(): boolean {
 
 export function useZenSession({
   focusing,
+  focusRound,
   blocked,
   emergencyActive,
   onBeforeAutoEnter,
 }: {
   focusing: boolean;
+  focusRound: boolean;
   blocked: boolean;
   emergencyActive: boolean;
   onBeforeAutoEnter: () => void;
@@ -158,10 +161,16 @@ export function useZenSession({
     void setZenDnd(false);
   }, []);
 
-  // Sync desktop DND state with Electron main process.
+  const [systemDnd, setSystemDnd] = useState<ZenSessionController['systemDnd']>('idle');
+  const requestSystem = zenDndActive && focusRound;
   useEffect(() => {
-    void setZenDnd(zenDndActive);
-  }, [zenDndActive]);
+    let alive = true;
+    setSystemDnd(!requestSystem ? 'idle' : window.vigilDesktop ? 'pending' : 'preview');
+    void setZenDnd(zenDndActive, requestSystem).then(ok => {
+      if (alive && requestSystem && window.vigilDesktop) setSystemDnd(ok ? 'active' : 'failed');
+    });
+    return () => { alive = false; };
+  }, [zenDndActive, requestSystem]);
 
   // Never trap the user when an emergency becomes active or when an active focus session finishes.
   const prevFocusingForLockRef = useRef(focusing);
@@ -259,6 +268,7 @@ export function useZenSession({
     zenLocked,
     zenLockMode,
     zenDndActive,
+    systemDnd,
     zenAutoEntered,
     zenInitialPure,
     autoEnterCountdown,

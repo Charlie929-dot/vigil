@@ -49,7 +49,10 @@ describe('沉浸全屏', () => {
     vi.stubGlobal('window', { vigilDesktop: { setZenLock, setZenDnd: setZenDndApi } });
     await expect(setZenWindowLock(true)).resolves.toBe('native');
     await expect(setZenWindowLock(false)).resolves.toBe('in-app');
-    await expect(setZenDnd(true)).resolves.toBe(true);
+    await expect(setZenDnd(true, true)).resolves.toBe(true);
+    expect(setZenDndApi).toHaveBeenCalledWith(true, true);
+    await setZenDnd(false, true);
+    expect(setZenDndApi).toHaveBeenLastCalledWith(false, false);
     await expect(setZenDnd(false)).resolves.toBe(false);
 
     vi.stubGlobal('window', {});
