@@ -194,6 +194,7 @@
 }
 .ag-zen-goal-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   max-height: min(44vh, 260px);
   overflow-y: auto;
