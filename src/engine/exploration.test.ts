@@ -49,7 +49,22 @@ describe('功能探索', () => {
     for (const term of ['重新连接', '重连', '重新配对', '升级客户端', '旧版适配器维护']) {
       expect(matchesFeature('companion', term)).toBe(true);
     }
-    for (const term of ['统一为全局主题', '小悬浮球', '快捷面板', '计时按钮', '点选控件', '自定义 CSS', '导入主题', '导出主题'])
+    for (const term of [
+      '统一为全局主题',
+      '小悬浮球',
+      '快捷面板',
+      '计时按钮',
+      '点选控件',
+      '自定义 CSS',
+      '导入主题',
+      '导出主题',
+      '样式工作台',
+      '调色盘',
+      '大小与位置',
+      '图片背景',
+      '背景虚化',
+      '毛玻璃',
+    ])
       expect(matchesFeature('privacy', term)).toBe(true);
     expect(matchesFeature('privacy', '设备')).toBe(true);
     expect(matchesFeature('privacy', '令牌')).toBe(true);
