@@ -18,8 +18,57 @@ def start_study(page, errors):
     page.get_by_text("跳过摘要，直接开始", exact=True).click()
 
 
+def check_floating_layout(browser):
+    page = browser.new_page(viewport={"width": 1250, "height": 720})
+    page.on("dialog", lambda dialog: dialog.accept())
+    start_study(page, [])
+    page.get_by_role("button", name=re.compile("^今日专注")).first.click()
+    page.get_by_role("button", name="专注设置", exact=True).first.click()
+    panel = page.locator(".ag-zen-settings-popover")
+    expect(panel).to_be_in_viewport(ratio=0.99)
+    panel.get_by_role("button", name="关闭", exact=True).click()
+    workspace = page.locator(".workspace")
+    before = workspace.bounding_box()
+    page.keyboard.press("F8")
+    page.locator(".di-list button").filter(has_text="应急与夜间").first.click()
+    expect(page.locator(".dev-toolbox")).to_be_hidden()
+    expect(page.locator(".emergency-strip")).to_be_visible()
+    assert workspace.bounding_box() == before
+    page.locator(".emergency-strip-action").click()
+    expect(page.locator(".emergency-strip")).to_have_count(0)
+    assert workspace.bounding_box() == before
+    page.get_by_role("button", name=re.compile("^守护规则")).first.click()
+    page.get_by_text("应用分组", exact=True).first.click()
+    chip = page.locator('[data-app-chip="chrome"]').first
+    chip.hover()
+    height = workspace.evaluate("el => el.scrollHeight")
+    page.mouse.down()
+    page.locator('[data-drop-zone="new-group"]').first.hover()
+    expect(page.locator(".rule-drop-banner")).to_be_visible()
+    assert workspace.evaluate("el => el.scrollHeight") == height
+    page.mouse.up()
+    expect(page.locator(".rule-drag-notice")).to_be_visible()
+    assert workspace.evaluate("el => el.scrollHeight") == height
+    expect(page.locator(".rule-drag-notice")).to_have_count(0)
+    assert workspace.evaluate("el => el.scrollHeight") == height
+    page.locator('[data-app-chip="spotify"]').first.hover()
+    page.mouse.down()
+    page.locator('[data-drop-zone="new-group"]').first.hover()
+    page.mouse.up()
+    expect(page.get_by_label("应用分组进程名列表")).to_have_value("spotify")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name=re.compile("^今日专注")).first.click()
+    for width, height in [(390, 780), (320, 620), (1000, 576), (833, 480)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.get_by_role("button", name="专注设置", exact=True).first.click()
+        expect(panel).to_be_in_viewport(ratio=0.99)
+        panel.get_by_role("button", name="关闭", exact=True).click()
+    page.close()
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=chromium_executable())
+    check_floating_layout(browser)
     page = browser.new_page(viewport={"width": 1250, "height": 720})
     page.set_default_timeout(5000)
     errors = []

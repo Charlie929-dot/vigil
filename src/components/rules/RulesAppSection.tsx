@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { Check, GripVertical, Layers, Monitor, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { ModePreview, RuleGuide } from '../RuleGuide';
@@ -115,6 +116,8 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
     }
   };
 
+  const newGroupDrop = dropZoneProps('new-group', (target) => target.kind === 'new-group', Boolean(dragState?.allProtected));
+
   return (
 <>
           <section className={`card ${panelAnimClass}`} key="cat-apps" data-tour="rules-apps">
@@ -128,6 +131,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                   <button
                     type="button"
                     className="btn btn-sm"
+                    {...(!showNewGroupForm && newGroupDrop)}
                     aria-expanded={showNewGroupForm}
                     onClick={() => setShowNewGroupForm((v) => !v)} data-tool="command"
                   >
@@ -446,11 +450,6 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 </div>
               )}
 
-              {dragNotice && (
-                <span className="rule-feedback" role="alert">
-                  {dragNotice}
-                </span>
-              )}
             </div>
 
             {recordingAppTarget && (
@@ -713,6 +712,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  {...newGroupDrop}
                   onClick={() => setShowNewGroupForm(true)} data-tool="command"
                 >
                   <Plus size={13} />
@@ -1062,25 +1062,9 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                   </div>
                 );
               })}
-
-              {!isRemoteManaged && isDragging && (
-                <div
-                  className="rule-new-group-drop"
-                  {...dropZoneProps(
-                    'new-group',
-                    (t) => t.kind === 'new-group',
-                    Boolean(dragState?.allProtected),
-                  )}
-                >
-                  <Plus size={14} />
-                  {dragState?.allProtected
-                    ? `不能将 ${dragState.label} 加入新分组（${dragState.protectionReason}）`
-                    : `松开以「${dragState?.label}」创建新应用组`}
-                </div>
-              )}
             </div>
 
-            {isDragging && dragState && (
+            {isDragging && dragState && createPortal(
               <div className="rule-drop-banner" role="status" aria-live="polite">
                 <GripVertical size={13} />
                 {dragInvalid
@@ -1095,13 +1079,15 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           ? `松开用 ${dragState.label} 新建应用组`
                           : dragState.target?.kind === 'group'
                             ? `松开移入「${config.appGroups.find((g) => g.id === (dragState.target as { groupId: string }).groupId)?.label || '目标分组'}」`
-                            : `正在拖动 ${dragState.label} · 移至目标分组或清单后松开`}
-              </div>
+                            : `正在拖动 ${dragState.label} · 移至分组、清单或「新建应用组」后松开`}
+              </div>,
+              document.body,
             )}
-            {!isDragging && dragNotice && (
+            {!isDragging && dragNotice && createPortal(
               <div className="rule-drag-notice" role="alert">
                 {dragNotice}
-              </div>
+              </div>,
+              document.body,
             )}
           </section>
 </>
