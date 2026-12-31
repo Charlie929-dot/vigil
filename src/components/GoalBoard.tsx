@@ -36,6 +36,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   GripVertical,
   HelpCircle,
   History,
@@ -43,6 +44,7 @@ import {
   MoreHorizontal,
   Monitor,
   Scissors,
+  Search,
   Target,
   Trash2,
 } from 'lucide-react';
@@ -52,9 +54,15 @@ import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
 import { inTour, preferences } from '../engine/tourFrame';
 import { describeGoalExpectation } from '../engine/focusStatus';
-import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, type ReactNode } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { branch, markdown, goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
+import {
+  GOAL_SEARCH_VIEW_LABELS,
+  searchGoals,
+  splitHighlightSegments,
+  type GoalSearchView,
+} from '../engine/goalSearch';
 import type { useGoals } from '../engine/useGoals';
 import type { CompanionStatus, FocusTask as Task, GoalExpectationCredential } from '../types';
 import { useGoalDrag } from './useGoalDrag';
@@ -249,14 +257,52 @@ type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachmen
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean };
-export type GoalCommand = { id: string; mode: 'locate' | 'schedule'; seq: number };
+export type GoalCommand =
+  | { id: string; mode: 'locate' | 'schedule'; seq: number }
+  | { mode: 'search'; seq: number };
 
-function revealCompleted(label?: HTMLElement | null) {
-  let group = label?.closest<HTMLDetailsElement>('details.gt-completed');
+const GOAL_VIEW_LABELS: Record<GoalView, string> = {
+  today: '今日',
+  later: '以后',
+  round: '本轮',
+  waiting: '待安排',
+  archive: '已归档',
+};
+
+function renderHighlighted(text: string, words: string[]): ReactNode {
+  if (!words.length) return text;
+  return splitHighlightSegments(text, words).map((seg, i) =>
+    seg.hit ? <mark key={i} className="gt-search-mark">{seg.text}</mark> : <Fragment key={i}>{seg.text}</Fragment>,
+  );
+}
+
+function revealCompleted(el?: HTMLElement | null) {
+  let group = el?.closest<HTMLDetailsElement>('details.gt-completed');
   while (group) {
     group.open = true;
     group = group.parentElement?.closest<HTMLDetailsElement>('details.gt-completed');
   }
+}
+
+function revealAndFocusNode(container: HTMLElement | null, targetId: string, focusLabel = true) {
+  if (!container || !targetId) return false;
+  const escaped = CSS.escape(targetId);
+  const node = container.querySelector<HTMLElement>(`[data-node="${escaped}"]`);
+  if (!node) return false;
+  const label = node.querySelector<HTMLButtonElement>(':scope > .gt-item .gt-label')
+    ?? node.querySelector<HTMLButtonElement>('.gt-label');
+  if (label) {
+    revealCompleted(label);
+    if (focusLabel) label.focus({ preventScroll: true });
+    label.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  const details = node.querySelector<HTMLDetailsElement>('details');
+  if (details) details.open = true;
+  const summary = node.querySelector<HTMLElement>('summary');
+  if (focusLabel) summary?.focus({ preventScroll: true });
+  node.scrollIntoView({ block: 'nearest' });
+  return true;
 }
 
 export function GoalBoard({
@@ -377,6 +423,9 @@ export function GoalBoard({
   const [highlightedId, setHighlightedId] = useState<string>();
   const highlightTimer = useRef<number | undefined>(undefined);
   const lastCommandSeq = useRef(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [matchCursor, setMatchCursor] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
   const [collabCopied, setCollabCopied] = useState(false);
@@ -429,7 +478,12 @@ export function GoalBoard({
     setShowCalendar(true);
   }
   const list = useRef<HTMLDivElement>(null);
-  const jump = useRef('');
+  const jump = useRef<{ id: string; focus: boolean } | null>(null);
+  const flashHighlight = useCallback((id: string) => {
+    setHighlightedId(id);
+    window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightedId(undefined), 2400);
+  }, []);
   const checkSlotVisibility = useCallback(() => {
     const container = list.current;
     if (!container) return;
@@ -463,18 +517,13 @@ export function GoalBoard({
     if (destination !== 'today') list.current?.scrollTo(0, 0);
   }, []);
   useEffect(() => {
-    const targetId = jump.current;
-    jump.current = '';
-    if (!targetId) {
+    const target = jump.current;
+    jump.current = null;
+    if (!target) {
       if (view !== 'today') list.current?.scrollTo(0, 0);
       return;
     }
-    const label = list.current?.querySelector<HTMLButtonElement>(
-      '.gt-live [data-node="' + CSS.escape(targetId) + '"] .gt-label',
-    );
-    revealCompleted(label);
-    label?.focus({ preventScroll: true });
-    label?.scrollIntoView({ block: 'nearest' });
+    revealAndFocusNode(list.current, target.id, target.focus);
   }, [view]);
   useEffect(() => {
     hidePreview();
@@ -498,9 +547,21 @@ export function GoalBoard({
   useEffect(() => {
     if (!command || command.seq === lastCommandSeq.current) return;
     lastCommandSeq.current = command.seq;
+    if (command.mode === 'search') {
+      requestAnimationFrame(() => {
+        const input = searchInputRef.current;
+        if (!input) return;
+        input.focus({ preventScroll: true });
+        input.select();
+      });
+      return;
+    }
     const archivedGoal = command.mode === 'locate'
-      ? s?.goals.find(goal => goal.id === command.id && isArchivedGoal(goal)) : undefined;
-    const found = archivedGoal ? latest(archivedGoal).items[0] : tasks.find(t => t.id === command.id);
+      ? s?.goals.find(goal => isArchivedGoal(goal) && latest(goal).items.some(item => item.id === command.id))
+      : undefined;
+    const found = archivedGoal
+      ? latest(archivedGoal).items.find(item => item.id === command.id) ?? latest(archivedGoal).items[0]
+      : tasks.find(t => t.id === command.id);
     if (!found) return;
     const nextView: GoalView = archivedGoal ? 'archive' :
       found.backlog && !found.linked
@@ -508,24 +569,20 @@ export function GoalBoard({
         : goals.calendar.later.has(found.id)
           ? 'later'
           : 'today';
-    setFoldOverrides((prev) => revealGoal(tasks, found.id, prev));
-    jump.current = found.id;
+    const domTargetId = archivedGoal ? archivedGoal.id : found.id;
+    setSearchQuery('');
+    setMatchCursor(0);
+    if (!archivedGoal) setFoldOverrides((prev) => revealGoal(tasks, found.id, prev));
+    jump.current = { id: domTargetId, focus: true };
     setView(nextView);
-    setHighlightedId(found.id);
-    window.clearTimeout(highlightTimer.current);
-    highlightTimer.current = window.setTimeout(() => setHighlightedId(undefined), 2400);
+    flashHighlight(domTargetId);
     if (command.mode === 'schedule') {
       arrange([found.id]);
     }
     requestAnimationFrame(() => {
-      const label = list.current?.querySelector<HTMLButtonElement>(
-        '[data-node="' + CSS.escape(found.id) + '"] .gt-label',
-      );
-      revealCompleted(label);
-      label?.focus({ preventScroll: true });
-      label?.scrollIntoView({ block: 'nearest' });
+      revealAndFocusNode(list.current, domTargetId, true);
     });
-  }, [command, tasks, goals.calendar.later, s]);
+  }, [command, tasks, goals.calendar.later, s, flashHighlight]);
   useEffect(() => {
     if (!goals.calendar.overdue.size && batchMode) { setBatchMode(false); setReview([]); }
   }, [goals.calendar.overdue.size, batchMode]);
@@ -557,6 +614,45 @@ export function GoalBoard({
     } });
   }, [s, goals.calendar.today, dispatch]);
 
+  const searchResult = useMemo(
+    () => searchGoals(s, goals.calendar.later, searchQuery),
+    [s, goals.calendar.later, searchQuery],
+  );
+  const isSearching = searchResult.words.length > 0;
+  const activeMatches = useMemo(() => {
+    if (!isSearching) return [];
+    if (view === 'round') {
+      return roundMembers
+        .filter((task) => searchResult.directIds.has(task.id))
+        .map((task) => ({ id: task.id, domId: task.id }));
+    }
+    return searchResult.allMatches
+      .filter((m) => m.view === view)
+      .map((m) => ({ id: m.task.id, domId: m.view === 'archive' ? m.rootId : m.task.id }));
+  }, [isSearching, view, roundMembers, searchResult]);
+  const clampedMatchCursor = activeMatches.length ? Math.min(matchCursor, activeMatches.length - 1) : 0;
+  const otherViewMatches = useMemo(() => {
+    if (!isSearching) return [];
+    return (['today', 'later', 'waiting', 'archive'] as GoalSearchView[])
+      .filter((v) => v !== view && searchResult.countsByView[v] > 0)
+      .map((v) => ({ view: v, label: GOAL_SEARCH_VIEW_LABELS[v], count: searchResult.countsByView[v] }));
+  }, [isSearching, view, searchResult]);
+  const clearSearch = useCallback(() => {
+    setSearchQuery('');
+    setMatchCursor(0);
+  }, []);
+  const stepSearchMatch = useCallback((delta: number) => {
+    if (!activeMatches.length) return;
+    const nextIdx = (clampedMatchCursor + delta + activeMatches.length) % activeMatches.length;
+    setMatchCursor(nextIdx);
+    const chosen = activeMatches[nextIdx];
+    if (!chosen) return;
+    flashHighlight(chosen.domId);
+    requestAnimationFrame(() => {
+      revealAndFocusNode(list.current, chosen.domId, false);
+    });
+  }, [activeMatches, clampedMatchCursor, flashHighlight]);
+
   const archived = s ? s.goals.filter(isArchivedGoal) : [];
   const archivedIds = new Set(archived.map((g) => g.id));
   const { today, yesterday, tomorrow, days, later, overdue, eligible } = goals.calendar;
@@ -568,12 +664,18 @@ export function GoalBoard({
   const completedRoots = groupDone
     ? allRoots.filter(t => t.done && later.has(t.id) === (view === 'later'))
     : [];
+  const filteredVisibleRoots = isSearching
+    ? visibleRoots.filter((t) => searchResult.visibleIds.has(t.id))
+    : visibleRoots;
+  const filteredCompletedRoots = isSearching
+    ? completedRoots.filter((t) => searchResult.visibleIds.has(t.id))
+    : completedRoots;
   const timelineData = buildTodayTimeline(
-    visibleRoots.filter((t) => !later.has(t.id)),
+    filteredVisibleRoots.filter((t) => !later.has(t.id)),
     overdue,
     now,
   );
-  const focusSlot: FocusSlot | null = view === 'today' ? timelineData.focusSlot : null;
+  const focusSlot: FocusSlot | null = view === 'today' && !isSearching ? timelineData.focusSlot : null;
   const focusSlotId = focusSlot?.task.id;
 
   useEffect(() => {
@@ -683,7 +785,9 @@ export function GoalBoard({
       setBusyDay(false);
     }
   }
-  const future = visibleRoots
+  const todayTabCount = visibleRoots.filter((t) => !later.has(t.id)).length;
+  const futureTabCount = visibleRoots.filter((t) => later.has(t.id)).length;
+  const future = filteredVisibleRoots
     .filter((t) => later.has(t.id))
     .sort((a, b) => {
       const dayCmp = days.get(a.id)!.localeCompare(days.get(b.id)!);
@@ -697,10 +801,19 @@ export function GoalBoard({
     ...timelineData.timed.map((entry) => entry.task),
     ...timelineData.untimed,
   ];
-  const roots = [...(view === 'later' ? future : currentRoots), ...completedRoots];
+  const roots = [...(view === 'later' ? future : currentRoots), ...filteredCompletedRoots];
   const firstRoot = roots[0];
   const waitingIds = new Set(waiting.map(t => t.id));
-  const poolRoots = open ? waiting.filter(t => !t.parentId || !waitingIds.has(t.parentId)) : [];
+  const allPoolRoots = open ? waiting.filter(t => !t.parentId || !waitingIds.has(t.parentId)) : [];
+  const poolRoots = isSearching
+    ? allPoolRoots.filter(t => searchResult.visibleIds.has(t.id))
+    : allPoolRoots;
+  const filteredArchived = isSearching
+    ? archived.filter(goal => latest(goal).items.some(item => searchResult.visibleIds.has(item.id)))
+    : archived;
+  const filteredRoundMembers = isSearching
+    ? roundMembers.filter(task => searchResult.directIds.has(task.id))
+    : roundMembers;
   const { branches, progress } = goalBranches([...new Set([...roots, ...poolRoots])], childrenByParent);
   const foldAll = (value: boolean) => setFoldOverrides(new Map([...branches].map(id => [id, value])));
   const liveVisibleIds = (view === 'today' || view === 'later')
@@ -754,10 +867,10 @@ export function GoalBoard({
     }
   }
 
-  function completedGroup(items: ReactNode[]) {
+  function completedGroup(items: ReactNode[], forceOpen = false) {
     if (!items.length) return null;
     return (
-      <details className="gt-completed" key={view}>
+      <details className="gt-completed" key={view + (forceOpen ? ':search' : '')} open={forceOpen || undefined}>
         <summary data-tool="command"><ChevronRight size={13} />已完成 · {items.length}</summary>
         {items}
       </details>
@@ -779,8 +892,15 @@ export function GoalBoard({
       tlLast?: boolean;
     },
   ): ReactNode {
-    const folded = (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded ?? true;
-    const children = childrenByParent.get(t.id) ?? [];
+    const forcedOpen = isSearching && searchResult.expandIds.has(t.id);
+    const folded = forcedOpen
+      ? false
+      : (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded ?? true;
+    const allChildren = childrenByParent.get(t.id) ?? [];
+    const children = isSearching
+      ? allChildren.filter((c) => searchResult.visibleIds.has(c.id))
+      : allChildren;
+    const searchMatch = isSearching ? searchResult.matchById.get(t.id) : undefined;
     const siblings = t.parentId ? (childrenByParent.get(t.parentId) ?? []) : (pool ? poolRoots : roots);
     const siblingIndex = siblings.findIndex((item) => item.id === t.id);
 
@@ -889,6 +1009,7 @@ export function GoalBoard({
             (!pool && overdue.has(t.id) ? ' gt-carried' : '') +
             (showRail ? ' gt-timed-card' : '') +
             (isLiveAnchor ? ' gt-slot-active' : isNextAnchor ? ' gt-slot-next' : '') +
+            (searchMatch ? ' gt-search-hit' : '') +
             (highlightedId === t.id ? ' gt-highlighted' : '')
           }
           style={
@@ -1071,7 +1192,7 @@ export function GoalBoard({
                     }} data-tool="command"
                   >
                     {ordered && <small>{index + 1}. </small>}
-                    {t.name}
+                    {isSearching ? renderHighlighted(t.name, searchResult.words) : t.name}
                   </button>
                   {
                     <button
@@ -1247,12 +1368,18 @@ export function GoalBoard({
               </>
             }
           </div>
+          {searchMatch?.snippet && (
+            <div className="gt-search-snippet">
+              {searchMatch.snippetLabel && <b>{searchMatch.snippetLabel}：</b>}
+              <span>{renderHighlighted(searchMatch.snippet, searchResult.words)}</span>
+            </div>
+          )}
         </div>
         {!folded && children.length > 0 && (
           <div className="gt-children">
             {children.map((c, i) => groupDone && c.done ? null : row(c, root, pool, i, t.ordered))}
             {groupDone && completedGroup(children.flatMap((c, i) =>
-              c.done ? [row(c, root, pool, i, t.ordered)] : []))}
+              c.done ? [row(c, root, pool, i, t.ordered)] : []), isSearching)}
           </div>
         )}
       </div>
@@ -1695,18 +1822,106 @@ export function GoalBoard({
         }}
       >
         {([
-          ['today', '今日', currentRoots.length],
-          ['later', '以后', future.length],
+          ['today', '今日', todayTabCount],
+          ['later', '以后', futureTabCount],
           ['round', '本轮', roundMembers.length],
           ['waiting', '待安排', waiting.length],
           ['archive', '已归档', archived.length],
         ] as const).map(([id, label, count]) => (
-          <button key={id} aria-pressed={view === id} onClick={() => setView(id)}
+          <button key={id} aria-pressed={view === id} onClick={() => { setView(id); setMatchCursor(0); }}
             data-zone={id === 'waiting' ? 'backlog' : id === 'today' ? 'active' : undefined} data-tool="state">
             {label}<b>{count}</b>
           </button>
         ))}
       </div>
+      <div className="gt-search" data-tour="goals-search" data-active={isSearching || undefined}>
+        <Search size={14} className="gt-search-icon" aria-hidden="true" />
+        <input
+          ref={searchInputRef}
+          type="search"
+          className="gt-search-input"
+          aria-label="搜索目标"
+          placeholder="搜索目标、备注或子步骤…"
+          value={searchQuery}
+          maxLength={200}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setMatchCursor(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape' && searchQuery) {
+              e.preventDefault();
+              e.stopPropagation();
+              clearSearch();
+            } else if (e.key === 'Enter' && activeMatches.length > 0) {
+              e.preventDefault();
+              stepSearchMatch(e.shiftKey ? -1 : 1);
+            }
+          }} data-tool="search"
+        />
+        {isSearching && (
+          <div className="gt-search-meta">
+            <span className="gt-search-count" aria-live="polite">
+              {activeMatches.length > 0
+                ? `${clampedMatchCursor + 1}/${activeMatches.length}`
+                : '0 项'}
+            </span>
+            {activeMatches.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="gt-search-nav"
+                  aria-label="上一个匹配目标"
+                  title="上一个匹配 (Shift+Enter)"
+                  onClick={() => stepSearchMatch(-1)} data-tool="command"
+                >
+                  <ChevronUp size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="gt-search-nav"
+                  aria-label="下一个匹配目标"
+                  title="下一个匹配 (Enter)"
+                  onClick={() => stepSearchMatch(1)} data-tool="command"
+                >
+                  <ChevronDown size={13} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="gt-search-clear"
+              aria-label="清空目标搜索"
+              title="清空搜索 (Esc)"
+              onClick={() => {
+                clearSearch();
+                searchInputRef.current?.focus();
+              }} data-tool="command"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+      </div>
+      {isSearching && otherViewMatches.length > 0 && activeMatches.length > 0 && (
+        <div className="gt-search-cross" role="status">
+          <span>其他视图匹配：</span>
+          {otherViewMatches.map((item) => (
+            <button
+              key={item.view}
+              type="button"
+              className="gt-search-chip"
+              onClick={() => {
+                setView(item.view);
+                setMatchCursor(0);
+              }} data-tool="command"
+            >
+              {item.label} <b>{item.count}</b>
+            </button>
+          ))}
+        </div>
+      )}
       <GoalComposer laterView={view === 'later'} waitingView={view === 'waiting' || (locked && view === 'today')} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
       <div className="gt-bar">
         {toast && (
@@ -1829,7 +2044,7 @@ export function GoalBoard({
           </div>
           <ul className="gt-guide-list">
             <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
-            <li><b>视图与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；点日期可快捷改期、暂存或放弃。</li>
+            <li><b>视图、搜索与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；顶部搜索框支持按标题、备注与子步骤即时筛选高亮并跨视图跳转，任意页面按 Ctrl+K 也能直接搜目标定位。</li>
             <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手设置的预期应用与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
             <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；点「已完成」查看收起的步骤，普通目标整组完成后自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
             <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
@@ -1871,34 +2086,93 @@ export function GoalBoard({
       <div ref={list} className="gt-scroll" onScroll={checkSlotVisibility}>
         {goals.error && <small role="alert">{goals.error}</small>}
         {view === 'round' && <section className="gt-round-list">
-          {!roundMembers.length && !available.length && <div className="gt-empty">
+          {isSearching && !filteredRoundMembers.length && (
+            <div className="gt-empty gt-search-empty" role="status">
+              <Search size={24} />
+              <strong>未在「{GOAL_VIEW_LABELS[view]}」找到「{searchQuery.trim()}」</strong>
+              {otherViewMatches.length > 0 ? (
+                <>
+                  <span>其他视图共有 {otherViewMatches.reduce((sum, item) => sum + item.count, 0)} 项匹配，可直接切换查看：</span>
+                  <div className="gt-search-empty-actions">
+                    {otherViewMatches.map((item) => (
+                      <button
+                        key={item.view}
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => { setView(item.view); setMatchCursor(0); }} data-tool="command"
+                      >
+                        {item.label} · {item.count}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span>试试更短的关键词，或清空搜索查看全部目标。</span>
+                  <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                </>
+              )}
+            </div>
+          )}
+          {!isSearching && !roundMembers.length && !available.length && <div className="gt-empty">
             <Target size={26}/><strong>选一件事开始专注</strong>
             <span>先在下方添加今天要做的事。</span>
           </div>}
-          {roundMembers.map((task, i) => <article key={task.id}>
+          {filteredRoundMembers.map((task, i) => <article key={task.id} data-node={task.id} className={highlightedId === task.id ? 'gt-highlighted' : undefined}>
             <b>{String(i + 1).padStart(2, '0')}</b>
             <button title="在目标清单中定位" onClick={() => {
+              setSearchQuery('');
               setView(later.has(task.id) ? 'later' : 'today');
               setFoldOverrides(prev => revealGoal(tasks, task.id, prev));
-              jump.current = task.id;
-            }} data-tool="command">{task.name}</button>
+              jump.current = { id: task.id, focus: true };
+            }} data-tool="command">{isSearching ? renderHighlighted(task.name, searchResult.words) : task.name}</button>
             {!task.done && <button disabled={busyRound} onClick={() => locked
               ? void changeRoundTask(task, 'complete') : onToggle(task.id)} data-tool="command">完成</button>}
             <button disabled={busyRound} onClick={() => void changeRoundTask(task, 'remove')} data-tool="command">移出本轮</button>
           </article>)}
-          {!!available.length && <RoundPicker tasks={available} disabled={busyRound || roundMembers.length >= 32}
+          {!isSearching && !!available.length && <RoundPicker tasks={available} disabled={busyRound || roundMembers.length >= 32}
             add={task => void changeRoundTask(task, 'add')} />}
         </section>}
         {open && (
           <div className="gt-pool">
-            {!waiting.length && (
+            {isSearching && !poolRoots.length && (
+              <div className="gt-empty gt-search-empty" role="status">
+                <Search size={24} />
+                <strong>未在「{GOAL_VIEW_LABELS[view]}」找到「{searchQuery.trim()}」</strong>
+                {otherViewMatches.length > 0 ? (
+                  <>
+                    <span>其他视图共有 {otherViewMatches.reduce((sum, item) => sum + item.count, 0)} 项匹配，可直接切换查看：</span>
+                    <div className="gt-search-empty-actions">
+                      {otherViewMatches.map((item) => (
+                        <button
+                          key={item.view}
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => { setView(item.view); setMatchCursor(0); }} data-tool="command"
+                        >
+                          {item.label} · {item.count}
+                        </button>
+                      ))}
+                      <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span>试试更短的关键词，或清空搜索查看全部目标。</span>
+                    <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                  </>
+                )}
+              </div>
+            )}
+            {!isSearching && !waiting.length && (
               <div className="gt-empty">
                 <Inbox size={26} />
                 <strong>待安排区为空</strong>
                 <span>在下方新建、粘贴列表，或把目标拖到这里暂存。</span>
               </div>
             )}
-            {!!waiting.length && (
+            {!!waiting.length && (!isSearching || poolRoots.length > 0) && (
               <div className="gt-tools">
                 <strong>待安排 · {waiting.length}</strong>
                 <button
@@ -1931,22 +2205,62 @@ export function GoalBoard({
         )}
         {view === 'archive' && <section className="gt-archive" aria-label="已归档目标">
           <button className="btn btn-sm" onClick={() => setView('today')} data-tool="command">← 返回今日目标</button>
-          {!archived.length && (
+          {isSearching && !filteredArchived.length && (
+            <div className="gt-empty gt-search-empty" role="status">
+              <Search size={24} />
+              <strong>未在「{GOAL_VIEW_LABELS[view]}」找到「{searchQuery.trim()}」</strong>
+              {otherViewMatches.length > 0 ? (
+                <>
+                  <span>其他视图共有 {otherViewMatches.reduce((sum, item) => sum + item.count, 0)} 项匹配，可直接切换查看：</span>
+                  <div className="gt-search-empty-actions">
+                    {otherViewMatches.map((item) => (
+                      <button
+                        key={item.view}
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => { setView(item.view); setMatchCursor(0); }} data-tool="command"
+                      >
+                        {item.label} · {item.count}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span>试试更短的关键词，或清空搜索查看全部目标。</span>
+                  <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                </>
+              )}
+            </div>
+          )}
+          {!isSearching && !archived.length && (
             <div className="gt-empty">
               <Archive size={26} />
               <strong>还没有已归档目标</strong>
               <span>普通目标和全部步骤完成后会自动移到这里，重复日程保留在今日目标。</span>
             </div>
           )}
-          {archived.map(goal => {
+          {filteredArchived.map(goal => {
             const { items } = latest(goal);
             const root = items[0];
-            return <article key={goal.id} className={highlightedId === goal.id ? 'gt-highlighted' : undefined}>
-              <details>
-                <summary data-tool="command">{root.abandoned && '已放弃 · '}{root.name}</summary>
-                {root.abandoned && <p>{localDay(root.abandoned.at)} · {root.abandoned.reason}</p>}
-                {root.note && <p>{root.note}</p>}
-                {items.slice(1).map(step => <p key={step.id}>{step.done ? '✓' : '○'} {step.name}{step.note && ' · ' + step.note}</p>)}
+            return <article key={goal.id} data-node={goal.id} className={highlightedId === goal.id ? 'gt-highlighted' : undefined}>
+              <details open={isSearching || highlightedId === goal.id || undefined}>
+                <summary data-tool="command">
+                  {root.abandoned && '已放弃 · '}
+                  {isSearching ? renderHighlighted(root.name, searchResult.words) : root.name}
+                </summary>
+                {root.abandoned && (
+                  <p>{localDay(root.abandoned.at)} · {isSearching ? renderHighlighted(root.abandoned.reason, searchResult.words) : root.abandoned.reason}</p>
+                )}
+                {root.note && <p>{isSearching ? renderHighlighted(root.note, searchResult.words) : root.note}</p>}
+                {items.slice(1).map(step => (
+                  <p key={step.id}>
+                    {step.done ? '✓' : '○'}{' '}
+                    {isSearching ? renderHighlighted(step.name, searchResult.words) : step.name}
+                    {step.note && <> · {isSearching ? renderHighlighted(step.note, searchResult.words) : step.note}</>}
+                  </p>
+                ))}
               </details>
               <button className="btn btn-sm" onClick={() => onHistory(goal.id)} data-tool="command">历史</button>
               <button className="btn btn-sm" onClick={() => void dispatch({ type: 'reopen', id: goal.id })} data-tool="command">
@@ -1989,12 +2303,41 @@ export function GoalBoard({
             </div>
           )}
           {open && <strong>拖到目标清单</strong>}
-          {!open && !firstRoot && <div className="gt-empty">
+          {!open && !firstRoot && isSearching && (
+            <div className="gt-empty gt-search-empty" role="status">
+              <Search size={24} />
+              <strong>未在「{GOAL_VIEW_LABELS[view]}」找到「{searchQuery.trim()}」</strong>
+              {otherViewMatches.length > 0 ? (
+                <>
+                  <span>其他视图共有 {otherViewMatches.reduce((sum, item) => sum + item.count, 0)} 项匹配，可直接切换查看：</span>
+                  <div className="gt-search-empty-actions">
+                    {otherViewMatches.map((item) => (
+                      <button
+                        key={item.view}
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => { setView(item.view); setMatchCursor(0); }} data-tool="command"
+                      >
+                        {item.label} · {item.count}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span>试试更短的关键词，或清空搜索查看全部目标。</span>
+                  <button type="button" className="btn btn-sm" onClick={clearSearch} data-tool="command">清空搜索</button>
+                </>
+              )}
+            </div>
+          )}
+          {!open && !firstRoot && !isSearching && <div className="gt-empty">
             <ListTree size={28}/>
             <strong>{view === 'later' ? '还没有未来的安排' : '今天想推进什么？'}</strong>
             <span>{view === 'later' ? '下方选明天或其他日期，到当天自动移入今日。' : '在下方输入目标，或粘贴多行清单。'}</span>
           </div>}
-          {view === 'today' && !!overdue.size && (
+          {view === 'today' && !isSearching && !!overdue.size && (
             <section className="gt-rollover" aria-label={carriedTitle}>
               <div className="gt-rollover-head">
                 <span className="gt-rollover-icon" aria-hidden="true"><CalendarDays size={16} /></span>
@@ -2122,7 +2465,7 @@ export function GoalBoard({
               )}
             </>
           )}
-          {completedGroup(completedRoots.map(t => row(t, t.id, false, 0, false, taskTimeWindow(t, now) ?? undefined)))}
+          {completedGroup(filteredCompletedRoots.map(t => row(t, t.id, false, 0, false, taskTimeWindow(t, now) ?? undefined)), isSearching)}
         </div>}
       </div>
     </div>

@@ -1839,6 +1839,16 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         connected={paConnected} tasks={goals.calendar.pending.length}
         focus={snapshot.stats.todayFocusMinutes}
         goalUnread={unreadGoals(goals.state).length > 0}
+        goalState={goals.state}
+        goalLater={goals.calendar.later}
+        onLocateGoal={(id) => {
+          navigateTab('today');
+          setGoalCommand((prev) => ({ id, mode: 'locate', seq: (prev?.seq ?? 0) + 1 }));
+        }}
+        onSearchGoals={() => {
+          navigateTab('today');
+          setGoalCommand((prev) => ({ mode: 'search', seq: (prev?.seq ?? 0) + 1 }));
+        }}
         thoughts={launcherThoughts}
         rounds={snapshot.stats.todayRounds + demoExtraRounds}
         celebrating={celebrating}

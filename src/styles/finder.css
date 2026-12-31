@@ -107,9 +107,49 @@
   color: var(--ink-secondary);
 }
 
-.finder-item-label {
+.finder-item-body {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.finder-item-label {
+  min-width: 0;
+}
+
+.finder-item-detail {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finder-item:hover .finder-item-detail,
+.finder-item[aria-current='true'] .finder-item-detail {
+  color: color-mix(in srgb, var(--accent) 78%, var(--ink-secondary));
+}
+
+.finder-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.finder-item:hover .finder-badge,
+.finder-item[aria-current='true'] .finder-badge {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
 }
 
 .finder-item:hover,

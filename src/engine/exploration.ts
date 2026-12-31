@@ -239,7 +239,7 @@ export function featureSummary(id: Feature): {
     case 'soundscape':
       return { group: 'focus', summary: '内置海浪、雨声等多声道白噪混音器，一键静音或自由调配。', hasConfigPrompt: false };
     case 'goals':
-      return { group: 'focus', summary: '目标卡片、未定时目标新增或修改后同级置顶、顺序型步骤保持原序、定时目标按时间顺序排列、当前时段定位、现在时间线、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、目标清空自动暂停、继续计时、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、折叠已完成步骤、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、批量排期、依次顺排、子任务内嵌、只看主任务、父子联动、草稿自动保存、右键菜单、重命名、简化标题、长任务、原文自动存入备注、放大编辑区、还原编辑区、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、收起提醒、提醒聚合、全部稍后、全部忽略、定位任务、改时间、关闭提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
+      return { group: 'focus', summary: '目标卡片、目标搜索（按标题、备注、子步骤与预期即时筛选、高亮、跨视图切换与定位）、未定时目标新增或修改后同级置顶、顺序型步骤保持原序、定时目标按时间顺序排列、当前时段定位、现在时间线、目标资料、附件、截图、关联文件夹、Git 历史版本、明天、以后、选日期、跨日、昨日未完成、自动顺延、安排日期、全部顺延、整理、今天继续、延期、暂存、放弃、撤销跨日处理、粘贴多行、按行拆分、保留为一条、搜索待办、本轮目标、完成目标、目标清空自动暂停、继续计时、移出本轮、自由专注、添加其他目标、申请提前结束本轮、助手未读光环、目标树、全部收起、全部展开、步骤进度、折叠已完成步骤、完成后自动归档、已归档、撤销完成、年历月历周历、日视图、计划总览、时间表、时间轴、排期、批量排期、依次顺排、子任务内嵌、只看主任务、父子联动、草稿自动保存、右键菜单、重命名、简化标题、长任务、原文自动存入备注、放大编辑区、还原编辑区、拆解暂存、复制子树、待安排、批量导入 Markdown、拖动子树、有序无序、同步专注、计划提醒、收起提醒、提醒聚合、全部稍后、全部忽略、定位任务、改时间、关闭提醒、多提醒、自定义提醒、重复日程、每周选星期、每月选日期、结束重复、完成本次与备注，支持历史和 30 天回收站。', hasConfigPrompt: false };
     case 'focusExpect':
       return { group: 'focus', summary: `查看授权助手为今日目标设置的预期应用与预期网站：专注本轮时预期同时是允许范围与全局规则之上的额外放行（宵禁仍生效）；全局规则允许或预期放行的项继续计时，被全局规则拦截且不在预期内的项连续偏离约 ${focusOffTargetGraceSeconds} 秒自动暂停、回到允许范围自动继续，锁屏或休眠也统一暂停。用户只读、仅助手可修改预期，详情显示预期放行已授权或未授权；助手不能读取实时专注状态；判定仅在本机进行、隐私模式隐藏具体名称。`, hasConfigPrompt: false };
     case 'curfew':
@@ -267,7 +267,7 @@ export function featureSummary(id: Feature): {
     case 'extension':
       return { group: 'connect', summary: '选择 Chrome、Edge 或 Firefox（火狐）：Chrome / Edge 复制插件目录路径，Firefox 从 Mozilla 附加组件商店（AMO）安装 XPI，或复制临时加载 ZIP 路径，了解令牌连接。', hasConfigPrompt: true };
     case 'orbit':
-      return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索直达。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
+      return { group: 'utility', summary: '悬浮球实时映照守护与专注状态，随时按 Ctrl+K 搜索目标、页面、操作或指引并直达定位。', shortcut: 'Ctrl+K', hasConfigPrompt: false };
     case 'thoughts':
       return { group: 'utility', summary: '主窗口隐藏或最小化、只剩悬浮球时，计划到点、助手目标变动、计时结束或自动暂停、应用更新、守护与审批事项、系统故障以及应用安装卸载变动会在球旁以思考气泡逐条浮现；最多同时显示 4 条，不会定时消失。弹窗或抽屉打开期间暂时隐藏。点 × 关闭或点击跳转后，再次最小化或重启不会重复提示同一条，主界面的展开提醒仍然保留。点击云朵或快捷跳转图标可定位并高亮对应位置。隐私保护模式下改为通用摘要，不显示目标名、应用名或助手名。', hasConfigPrompt: false };
     case 'quotas':
@@ -283,6 +283,8 @@ export function matchesFeature(id: Feature, query: string) {
   const meta = featureSummary(id);
   const group = featureGroups.find(item => item.id === meta.group);
   const terms = [features[id], introductions[id], meta.summary, meta.shortcut, group?.label,
+    id === 'goals' && '搜索目标 查找目标 筛选目标 定位子目标 搜索备注 高亮',
+    id === 'orbit' && '搜索目标 查找目标 快速定位',
     id === 'privacy' && '面板表盘 计时按钮 点选控件 自定义 CSS 导入主题 导出主题 配色 圆角 外观与基础',
     id === 'companion' && 'vigil_status vigil-doctor doctor 自检 watchdog.sh 看门狗 VM 换代 心跳 离线',
     meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
@@ -537,7 +539,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「添加到今日」记录今日目标',
             path: '主界面 → 今日专注 → 新增目标',
             actionHint: '点「添加到今日」保存示例，也可先修改目标名',
-            body: 'Ctrl+K 搜索「新增目标」直达输入框。切页保留当前窗口的草稿，连续添加未来目标沿用日期。回车添加，Shift+回车换行。粘贴清单后可按行拆分或保留为一条，编辑多行时保留选择。超过 80 字自动取开头作标题，原文存入备注。悬停标题可点「在备注中查看更多」打开备注。点标题可对照原文输入简化标题。拆解时点右上角放大图标，再点还原。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
+            body: '目标视图顶部搜索框支持按标题、备注、子步骤与预期即时筛选高亮，按回车切换定位，可一键切换其他视图的匹配项；任意页面按 Ctrl+K 也可直接搜目标并跳转定位，或搜「新增目标」「搜索目标」。切页保留当前窗口的草稿，连续添加未来目标沿用日期。回车添加，Shift+回车换行。粘贴清单后可按行拆分或保留为一条，编辑多行时保留选择。超过 80 字自动取开头作标题，原文存入备注。悬停标题可点「在备注中查看更多」打开备注。点标题可对照原文输入简化标题。拆解时点右上角放大图标，再点还原。切到「本轮」搜索并加入待办，点名称可定位原步骤。',
             target: { view: 'today' },
             selector: '[data-tour="goal-submit-btn"]',
             waitFor: 'click',
@@ -1114,7 +1116,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: 'Ctrl+K 全局快捷搜索',
             path: '任意页面 · 按 Ctrl+K',
-            body: '已为你呼出真实的 Ctrl+K 搜索面板并演示搜索「专注」。平时任意页面按 Ctrl+K 都能秒搜功能、启停计时或查找历史审批记录。',
+            body: '已为你呼出真实的 Ctrl+K 搜索面板并演示搜索「专注」。平时任意页面按 Ctrl+K 都能秒搜目标（直达定位并展开子步骤）、功能、启停计时或查找历史审批记录。',
             target: { view: 'orbit' },
             selector: '[data-tour="command-palette"]',
             liveEffect: 'orbit-palette',
