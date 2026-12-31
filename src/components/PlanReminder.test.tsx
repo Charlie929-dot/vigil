@@ -127,19 +127,21 @@ describe('PlanReminder 计划提醒', () => {
     expect(source).toContain("document.querySelector('.emergency-modal-backdrop, .quota-dialog[open], .drawer-backdrop')");
   });
 
-  it('提醒随主内容流排布不遮挡计时器和目标清单，并低于弹窗、抽屉、沉浸与引导层', () => {
+  it('提醒随主内容流固定占位不遮挡计时器和目标清单，并低于弹窗、抽屉、沉浸与引导层', () => {
     const css = readFileSync(new URL('./PlanReminder.css', import.meta.url), 'utf8');
     const stack = css.match(/\.notice-stack\s*\{([^}]*)\}/s)?.[1] ?? '';
     expect(stack).toMatch(/position:\s*relative/);
     expect(stack).not.toMatch(/position:\s*(fixed|absolute|sticky)/);
     expect(stack).not.toMatch(/(^|[;{\s])(top|bottom|left|right):/);
     expect(stack).toMatch(/flex:\s*none/);
+    expect(stack).toMatch(/height:\s*36px/);
     expect(stack).toMatch(/margin:\s*0 auto 10px/);
     const zIndex = Number(stack.match(/z-index:\s*(\d+)/)?.[1]);
     expect(zIndex).toBeLessThan(80);
     expect(css).toMatch(
-      /body:has\([\s\S]*\.modal-backdrop:not\(\.emergency-modal-backdrop\)[\s\S]*dialog\[open\]:not\(\.quota-dialog\)[\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*display:\s*none/s,
+      /body:has\([\s\S]*\.modal-backdrop:not\(\.emergency-modal-backdrop\)[\s\S]*dialog\[open\]:not\(\.quota-dialog\)[\s\S]*\.zen-backdrop[\s\S]*\.tour-layer[\s\S]*\.health-popover[\s\S]*\)\s*\.notice-stack\s*\{[^}]*visibility:\s*hidden[^}]*pointer-events:\s*none/s,
     );
+    expect(css).not.toMatch(/\.notice-stack\s*\{[^}]*display:\s*none/s);
     expect(css).toMatch(/\.plan-reminder\s*\{[^}]*position:\s*absolute[^}]*top:\s*calc\(100% \+ 8px\)/s);
     expect(css).toMatch(/\.plan-reminder\[hidden\]\s*\{[^}]*display:\s*none/s);
     expect(css).toMatch(/\.plan-reminder-menu\s*\{[^}]*top:\s*calc\(100% \+ 6px\)/s);

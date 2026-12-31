@@ -1,5 +1,6 @@
-/* The compact trigger occupies its own slim row so it never covers the
-   workspace. Expanding reveals a popover below it without shifting the page. */
+/* Reserve the compact trigger's fixed height so reminders appearing,
+   disappearing, or hiding behind overlays never shift or stretch the page.
+   Expanding reveals a popover below it without shifting the page. */
 .notice-stack {
   position: relative;
   z-index: 55;
@@ -8,6 +9,7 @@
   flex-direction: column;
   align-items: center;
   width: min(392px, calc(100vw - 24px));
+  height: 36px;
   margin: 0 auto 10px;
   pointer-events: none;
 }
@@ -488,7 +490,8 @@
 }
 
 /* Do not cover or intercept anything that owns an active dialog, tour,
-   immersive/clean view, or status popover; the alert appears again once closed. */
+   immersive/clean view, or status popover; keep the reserved height so
+   hiding the notice never stretches or shifts the workspace below. */
 body:has(
   .modal-backdrop:not(.emergency-modal-backdrop),
   dialog[open]:not(.quota-dialog),
@@ -497,7 +500,7 @@ body:has(
   .tour-real-shield-wrap,
   .health-popover
 ) .notice-stack {
-  display: none;
+  visibility: hidden;
   pointer-events: none;
 }
 
