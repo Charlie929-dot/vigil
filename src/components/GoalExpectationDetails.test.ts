@@ -6,7 +6,7 @@ import { migrateGoals, updateGoals } from '../engine/goals';
 import type { CompanionStatus, FocusTask, GoalExpectationCredential } from '../types';
 
 const baseTask: FocusTask = {
-  id: 'g1', name: '写作业', done: false, estimatedRounds: 1, completedRounds: 0, createdAt: 1,
+  id: 'g1', name: '写作业', done: false, createdAt: 1,
 };
 
 const cred = (goalId: string, apps: string[], domains: string[]): GoalExpectationCredential => ({

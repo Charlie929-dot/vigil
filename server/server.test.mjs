@@ -146,11 +146,22 @@ describe('VIGIL Clean Initial State, Honest Chat Errors & Cross-Runtime Crypto',
         'Content-Type': 'application/json',
         'X-Device-Token': deviceToken,
       },
-      body: JSON.stringify({ minutes: 25, taskName: '完成核心测试' }),
+      body: JSON.stringify({ minutes: 25, taskName: '完成核心测试', goalIds: ['goal-1', 'goal-1', 'goal-2'] }),
     }).then((r) => r.json());
 
     expect(focusRes.snapshot.stats.todayFocusMinutes).toBe(25);
     expect(focusRes.snapshot.stats.todayRounds).toBe(1);
+    expect(focusRes.snapshot.sessions.at(-1)?.goalIds).toEqual(['goal-1', 'goal-2']);
+
+    const badFocusRes = await fetch(`${baseUrl}/api/focus/complete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+      },
+      body: JSON.stringify({ minutes: 10, taskName: '非法目标', goalIds: ['bad id!'] }),
+    });
+    expect(badFocusRes.status).toBe(400);
 
     const emgStart = await fetch(`${baseUrl}/api/emergency/start`, {
       method: 'POST',

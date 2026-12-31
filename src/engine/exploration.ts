@@ -273,7 +273,7 @@ export function featureSummary(id: Feature): {
     case 'quotas':
       return { group: 'utility', summary: '从右上角快捷按钮或悬浮球底座打开应用额度，查看今日用量与剩余时间。', hasConfigPrompt: false };
     case 'review':
-      return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图以及守护动态及签名摘要。', hasConfigPrompt: false };
+      return { group: 'utility', summary: '查看各应用屏幕使用时间、占比和排名，切换今天或近 7 天。查看 7 日专注柱状图、28 天履约热力图、按目标汇总的投入分布以及守护动态及签名摘要。', hasConfigPrompt: false };
     case 'privacy':
       return { group: 'utility', summary: '右上角一键切换日间或夜间主题，或在偏好设置开启隐私保护模式、规则备份/导入导出，以及已配对设备的撤销与令牌轮换。', hasConfigPrompt: false };
   }

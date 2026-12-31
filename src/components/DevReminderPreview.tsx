@@ -14,8 +14,6 @@ function planTask(
     name,
     createdAt: now - 600_000,
     done: false,
-    estimatedRounds: 1,
-    completedRounds: 0,
     plan,
     planEnd: plan + 30 * 60_000,
     remind: [0],

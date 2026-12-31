@@ -45,7 +45,7 @@ export type TreeAction = { type: 'tree' } & (
   | { op: 'import'; text: string; token?: string; preceding?: string[]; parentId?: string; ordered?: boolean; single?: boolean; plan?: number; planEnd?: number; destination?: 'today' | 'waiting'; plannedDay?: string }
   | { op: 'toggle' | 'pick'; id: string }
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
-  | { op: 'round'; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
+  | { op: 'round'; roundId?: string; startedAt?: number; inProgress?: boolean; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
   | { op: 'note'; at?: number; note: string }
   | { op: 'collabNote'; id: string; text: string; actor?: string; actorId?: string }
   | { op: 'editCollabNote'; id: string; noteId: string; text: string }
@@ -90,8 +90,8 @@ export function captureName(text: string) {
 }
 
 function draftTask(name: string, now: number, parentId?: string, done = false): Task {
-  return { id: crypto.randomUUID(), ...captureName(name), createdAt: now, parentId, done, estimatedRounds: 1,
-    completedRounds: 0, backlog: true, plan: 'pending' };
+  return { id: crypto.randomUUID(), ...captureName(name), createdAt: now, parentId, done,
+    backlog: true, plan: 'pending' };
 }
 export function parseList(text: string, now: number) {
   if (text.length > 64000) throw Error('文本过长，请分批导入');
@@ -230,13 +230,44 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   if (a.op === 'round') {
     s.dataRevision = (s.dataRevision ?? 0) + 1;
     const totals = (s.totals ??= new Map());
-    for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + (a.credits?.get(id) ?? a.seconds));
-    s.rounds = [
-      { at: now, name: a.name, ids: a.ids, seconds: a.seconds, note: s.note ?? '',
-        credits: new Map(a.ids.map(id => [id, a.credits?.get(id) ?? a.seconds])) },
-      ...(s.rounds ?? []),
-    ].slice(0, 2000);
-    s.note = '';
+    const nextCredits = new Map(a.ids.map(id => [id, a.credits?.get(id) ?? a.seconds]));
+    const existing = a.roundId ? s.rounds?.find((r) => r.id === a.roundId) : undefined;
+    if (existing) {
+      const prevCredits = existing.credits ?? new Map(existing.ids.map(id => [id, existing.seconds]));
+      const allIds = new Set([...prevCredits.keys(), ...nextCredits.keys()]);
+      for (const id of allIds) {
+        const delta = (nextCredits.get(id) ?? 0) - (prevCredits.get(id) ?? 0);
+        if (delta > 0) totals.set(id, (totals.get(id) ?? 0) + delta);
+      }
+      existing.seconds = Math.max(existing.seconds, a.seconds);
+      existing.ids = [...new Set([...existing.ids, ...a.ids])];
+      existing.name = a.name || existing.name;
+      existing.updatedAt = now;
+      existing.inProgress = a.inProgress === true ? true : undefined;
+      for (const [id, sec] of nextCredits) {
+        prevCredits.set(id, Math.max(prevCredits.get(id) ?? 0, sec));
+      }
+      existing.credits = prevCredits;
+      if (!a.inProgress && s.note) {
+        existing.note = existing.note ? `${existing.note}\n${s.note}`.slice(0, 2000) : s.note;
+        s.note = '';
+      }
+      return;
+    }
+    for (const id of new Set(a.ids)) totals.set(id, (totals.get(id) ?? 0) + (nextCredits.get(id) ?? a.seconds));
+    const entry = {
+      ...(a.roundId ? { id: a.roundId } : {}),
+      at: a.startedAt ?? now,
+      ...(a.roundId ? { updatedAt: now } : {}),
+      name: a.name,
+      ids: [...new Set(a.ids)],
+      seconds: a.seconds,
+      note: a.inProgress ? '' : (s.note ?? ''),
+      credits: nextCredits,
+      ...(a.inProgress ? { inProgress: true } : {}),
+    };
+    s.rounds = [entry, ...(s.rounds ?? [])].slice(0, 2000);
+    if (!a.inProgress) s.note = '';
     return;
   }
   if (a.op === 'import') {

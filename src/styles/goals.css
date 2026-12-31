@@ -47,6 +47,48 @@
 .goal-dialog p { margin: 12px 0; color: var(--ink-secondary); }
 .goal-entry { margin-top: 12px; padding: 14px; border-radius: 14px; background: var(--surface-soft); }
 .goal-entry .goal-buttons { margin-top: 12px; }
+.goal-focus-history {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-soft));
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.goal-focus-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.goal-focus-round-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.goal-focus-live-tag {
+  font-style: normal;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.goal-focus-round-note {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--ink-secondary);
+}
 .goal-heading button, .goal-banner button { flex-shrink: 0; }
 .goal-heading strong { flex: 1; min-width: 8em; }
 .goal-diff { display: grid; gap: 3px; }

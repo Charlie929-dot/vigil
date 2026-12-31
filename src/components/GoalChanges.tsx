@@ -1,11 +1,12 @@
 import { alarmLabel, periods, reminderMinutes } from '../engine/planAlerts';
 import {containingGoal} from '../engine/goals';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Clock3, History, Inbox, RotateCcw, Trash2, X } from 'lucide-react';
 import { unreadGoals } from '../engine/goals';
 import type { FocusTask, GoalEvent } from '../types';
 import { latest, retentionMs, rollbackItems, type Goal, type GoalState } from '../engine/goals';
 import type { GoalDispatch, useGoals } from '../engine/useGoals';
+import { formatFocusVerbose, goalRoundsForTask } from '../engine/focusLedger';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { preferences } from '../engine/tourFrame';
 import '../styles/goals.css';
@@ -111,13 +112,24 @@ function ItemDiff({ before, after }: { before: FocusTask[]; after: FocusTask[] }
   </div>;
 }
 
-function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch }) {
+function GoalHistory({ goal, state, dispatch, liveGoalTotals, activeRoundGoalIds }: {
+  goal: Goal;
+  state: GoalState;
+  dispatch: GoalDispatch;
+  liveGoalTotals?: Map<string, number>;
+  activeRoundGoalIds?: Set<string>;
+}) {
   const [preview, setPreview] = useState<number>();
   const [full, setFull] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showAllRounds, setShowAllRounds] = useState(false);
   const current = latest(goal).items;
   const next = preview !== undefined ? rollbackItems(goal, preview, full) : [];
   const changed = JSON.stringify(next) !== JSON.stringify(current);
+  const totalSeconds = liveGoalTotals?.get(goal.id) ?? state.totals?.get(goal.id) ?? 0;
+  const isLive = Boolean(activeRoundGoalIds?.has(goal.id));
+  const rounds = goalRoundsForTask(state, goal.id);
+  const visibleRounds = showAllRounds ? rounds : rounds.slice(0, 6);
   if (preview !== undefined) return <>
     <h3>恢复到 v{preview + 1}</h3>
     <div className="goal-buttons">
@@ -149,6 +161,41 @@ function GoalHistory({ goal, dispatch }: { goal: Goal; dispatch: GoalDispatch })
   return <>
     <h3>{current[0].name}</h3>
     <p>当前版本 v{goal.revision ?? goal.versions.length}</p>
+    <section className="goal-focus-history" aria-label="专注投入明细">
+      <div className="goal-heading">
+        <strong><Clock3 size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />专注投入</strong>
+        <span className={isLive ? 'chip chip-emerald' : 'chip'}>
+          {totalSeconds > 0 ? formatFocusVerbose(totalSeconds) : '暂无投入'}
+          {isLive ? ' · 专注中' : ''}
+        </span>
+      </div>
+      {rounds.length > 0 ? (
+        <>
+          <div className="goal-focus-rounds">
+            {visibleRounds.map((r) => (
+              <div className="goal-focus-round-row" key={r.id}>
+                <span>
+                  {stamp(r.at)}
+                  {r.inProgress && <em className="goal-focus-live-tag">进行中</em>}
+                </span>
+                <strong className="mono">
+                  {formatFocusVerbose(r.goalSeconds)}
+                  {r.roundSeconds > r.goalSeconds ? ` / 本轮 ${formatFocusVerbose(r.roundSeconds)}` : ''}
+                </strong>
+                {r.note && <small className="goal-focus-round-note">{r.note}</small>}
+              </div>
+            ))}
+          </div>
+          {rounds.length > 6 && (
+            <button type="button" className="btn btn-sm" onClick={() => setShowAllRounds((v) => !v)} data-tool="command">
+              {showAllRounds ? '收起轮次' : `展开其余 ${rounds.length - 6} 轮`}
+            </button>
+          )}
+        </>
+      ) : (
+        <small>开始专注此目标后，这里会实时累计投入时长并保留最近 2000 轮明细。</small>
+      )}
+    </section>
     {goal.versions.map((v, i) => <article className="goal-entry" key={i}>
       <div className="goal-heading"><strong>v{i + 1} · {v.label}</strong>
         {i === goal.versions.length - 1 ? <span className="chip chip-emerald">当前</span> :
@@ -260,8 +307,12 @@ function Trash({ state, dispatch }: { state: GoalState; dispatch: GoalDispatch }
   </>;
 }
 
-export function GoalChanges({ goals, panel, show }: {
-  goals: Pick<ReturnType<typeof useGoals>, 'state' | 'dispatch' | 'error'>; panel?: GoalPanel; show: Show;
+export function GoalChanges({ goals, panel, show, liveGoalTotals, activeRoundGoalIds }: {
+  goals: Pick<ReturnType<typeof useGoals>, 'state' | 'dispatch' | 'error'>;
+  panel?: GoalPanel;
+  show: Show;
+  liveGoalTotals?: Map<string, number>;
+  activeRoundGoalIds?: Set<string>;
 }) {
   const { state, dispatch, error } = goals;
   const [busyAll, setBusyAll] = useState(false);
@@ -318,7 +369,14 @@ export function GoalChanges({ goals, panel, show }: {
       {warning}
       {panel.kind === 'trash' && <Trash state={state} dispatch={dispatch} />}
       {goal && latest(goal).items.length > 0 &&
-        <GoalHistory key={goal.id + ':' + (goal.revision??goal.versions.length)} goal={goal} dispatch={dispatch} />}
+        <GoalHistory
+          key={goal.id + ':' + (goal.revision??goal.versions.length)}
+          goal={goal}
+          state={state}
+          dispatch={dispatch}
+          liveGoalTotals={liveGoalTotals}
+          activeRoundGoalIds={activeRoundGoalIds}
+        />}
       {panel.kind === 'changes' && <>
         {!!pending.length && (
           <div className="goal-heading">

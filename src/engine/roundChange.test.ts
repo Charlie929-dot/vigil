@@ -3,7 +3,7 @@ import { changeTimer, freshTimer, hasProgress, timerVerb } from './focusTimer';
 import { launcherSummary } from './launcher';
 import { leaveRound, roundSeconds } from './roundChange';
 
-const task = { id: 'a', name: '阅读', done: false, estimatedRounds: 1, completedRounds: 0, createdAt: 0 };
+const task = { id: 'a', name: '阅读', done: false, createdAt: 0 };
 function setup() {
   vi.useFakeTimers();
   vi.setSystemTime(1000);

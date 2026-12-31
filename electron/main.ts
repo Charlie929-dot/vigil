@@ -1555,8 +1555,8 @@ function registerIpc(): void {
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:complete-focus', (_e, { minutes, taskName }) =>
-    sync.completeFocusRound(minutes, taskName),
+  handleAuthorized('vigil:complete-focus', (_e, { minutes, taskName, goalIds }) =>
+    sync.completeFocusRound(minutes, taskName, goalIds),
   );
   handleAuthorized('vigil:recovery-action', (_e, { action, payload }) =>
     sync.recoveryAction(action, payload),

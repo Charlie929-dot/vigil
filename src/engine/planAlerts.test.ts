@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { dueAlerts, groupDueAlerts, reminderMinutes, occurrence } from './planAlerts';
 
-const task = { id: 'a', name: '计划', done: false, estimatedRounds: 1, completedRounds: 0,
+const task = { id: 'a', name: '计划', done: false,
   createdAt: 0, plan: 3600000, remind: [0, 5, 15] };
 
 it('兼容旧提醒，去重并过滤无效值', () => {

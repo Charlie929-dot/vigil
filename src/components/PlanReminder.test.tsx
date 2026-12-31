@@ -14,7 +14,7 @@ function makeGoals() {
   const now = Date.now();
   const task = {
     id: 't1', name: '计划任务', createdAt: now - 120000, done: false,
-    estimatedRounds: 1, completedRounds: 0, plan: now - 60000, remind: 0,
+    plan: now - 60000, remind: 0,
   } as FocusTask;
   return {
     tasks: [task],
@@ -52,11 +52,11 @@ describe('PlanReminder 计划提醒', () => {
       tasks: [
         {
           id: 't1', name: '第一项提醒', createdAt: now - 180000, done: false,
-          estimatedRounds: 1, completedRounds: 0, plan: now - 90000, remind: 0,
+          plan: now - 90000, remind: 0,
         },
         {
           id: 't2', name: '第二项提醒', createdAt: now - 120000, done: false,
-          estimatedRounds: 1, completedRounds: 0, plan: now - 30000, remind: 0,
+          plan: now - 30000, remind: 0,
         },
       ] as FocusTask[],
       dispatch: async () => true,
@@ -80,11 +80,11 @@ describe('PlanReminder 计划提醒', () => {
       tasks: [
         {
           id: 'p1', name: '写周报', createdAt: now - 180000, done: false,
-          estimatedRounds: 1, completedRounds: 0, plan: now - 90000, remind: [0],
+          plan: now - 90000, remind: [0],
         },
         {
           id: 'c1', parentId: 'p1', name: '整理数据', createdAt: now - 120000, done: false,
-          estimatedRounds: 1, completedRounds: 0, plan: now - 60000, remind: [0],
+          plan: now - 60000, remind: [0],
         },
       ] as FocusTask[],
       dispatch: async () => true,

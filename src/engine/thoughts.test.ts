@@ -23,8 +23,6 @@ function task(overrides: Partial<FocusTask> = {}): FocusTask {
     name: '整理访谈笔记',
     createdAt: NOW - 600_000,
     done: false,
-    estimatedRounds: 1,
-    completedRounds: 0,
     plan: NOW - 60_000,
     planEnd: NOW + 30 * 60_000,
     remind: [0],

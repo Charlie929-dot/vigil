@@ -55,6 +55,7 @@ import { GoalExpectationDetails } from './GoalExpectationDetails';
 import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
 import { inTour, preferences } from '../engine/tourFrame';
+import { formatFocusCompact, formatFocusVerbose } from '../engine/focusLedger';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { branch, markdown, goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
@@ -411,7 +412,7 @@ export function GoalBoard({
   attachmentPeers, goalPeers, goalCredentials, onAddTask, available,
   scheduleHost,
   goals,
-  locked, roundMembers, busyRound, changeRoundTask,
+  locked, roundMembers, liveGoalTotals, activeRoundGoalIds, busyRound, changeRoundTask,
   onToggle,
   onHistory,
   onRemove,
@@ -427,6 +428,8 @@ export function GoalBoard({
   goals: Goals;
   locked: boolean;
   roundMembers: Task[];
+  liveGoalTotals?: Map<string, number>;
+  activeRoundGoalIds?: Set<string>;
   busyRound: boolean;
   changeRoundTask: (task: Task, action: 'add' | 'complete' | 'remove') => Promise<void>;
   onToggle: (id: string) => void;
@@ -1342,6 +1345,28 @@ export function GoalBoard({
                       {day < today ? overdueLabel(day, today) : day === today ? '今天' : day}
                     </small>
                   )}
+                  {(() => {
+                    const secs = liveGoalTotals?.get(t.id) ?? s?.totals?.get(t.id) ?? 0;
+                    const isLive = Boolean(activeRoundGoalIds?.has(t.id));
+                    if (secs <= 0 && !isLive) return null;
+                    const compact = formatFocusCompact(secs) || '计时中';
+                    const verbose = secs > 0 ? formatFocusVerbose(secs) : '本轮计时中';
+                    const prefix = t.parentId ? '贡献' : '投入';
+                    return (
+                      <button
+                        type="button"
+                        className="gt-icon gt-focus-pill"
+                        data-set="true"
+                        data-live={isLive ? 'true' : undefined}
+                        title={`${prefix} ${verbose}${isLive ? ' · 本轮实时计算中' : ''} · 点击查看专注历史`}
+                        aria-label={`${t.name} ${prefix} ${verbose}`}
+                        onClick={() => onHistory(root)} data-tool="command"
+                      >
+                        <Clock3 size={13} />
+                        <span>{isLive ? `专注中 ${compact}` : compact}</span>
+                      </button>
+                    );
+                  })()}
                   {hasExpectation && (
                     <button
                       type="button"
@@ -1629,11 +1654,15 @@ export function GoalBoard({
                 >
                   <History />
                   历史
-                  {!!s.totals?.get(target.id) && (
-                    <small>
-                      {target.parentId ? '贡献' : '投入'} {Math.floor(s.totals.get(target.id)! / 60)} 分钟
-                    </small>
-                  )}
+                  {(() => {
+                    const secs = liveGoalTotals?.get(target.id) ?? s.totals?.get(target.id) ?? 0;
+                    if (secs <= 0) return null;
+                    return (
+                      <small>
+                        {target.parentId ? '贡献' : '投入'} {formatFocusVerbose(secs)}
+                      </small>
+                    );
+                  })()}
                 </button>
                 <button
                   data-tour="goal-expect-open"

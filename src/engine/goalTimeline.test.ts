@@ -7,8 +7,6 @@ function makeTask(id: string, name: string, overrides: Partial<FocusTask> = {}):
     id,
     name,
     done: false,
-    estimatedRounds: 1,
-    completedRounds: 0,
     createdAt: 1000,
     ...overrides,
   };

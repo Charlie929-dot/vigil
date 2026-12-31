@@ -217,8 +217,6 @@ export interface FocusTask {
   id: string;
   name: string;
   done: boolean;
-  estimatedRounds: number;
-  completedRounds: number;
   parentId?: string;
   createdAt: number;
 }
@@ -274,6 +272,7 @@ export interface FocusSessionRecord {
   minutes: number;
   taskName: string;
   completedAt: number;
+  goalIds?: string[];
 }
 
 export type EmergencyPhase = 'idle' | 'waiting' | 'approved' | 'auto_released' | 'denied';
@@ -979,7 +978,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   confirmDiscipline: (target: string) => Promise<VerifiedServerSnapshot>;
   startEmergency: (reason: string, target: string) => Promise<VerifiedServerSnapshot>;
   cancelEmergency: () => Promise<VerifiedServerSnapshot>;
-  completeFocusRound: (minutes: number, taskName: string) => Promise<VerifiedServerSnapshot>;
+  completeFocusRound: (minutes: number, taskName: string, goalIds?: string[]) => Promise<VerifiedServerSnapshot>;
   recoveryAction: (action: string, payload?: unknown) => Promise<VerifiedServerSnapshot>;
   listVisibleWindows: () => Promise<VisibleWindowInfo[]>;
   listInstalledApps?: (forceRefresh?: boolean) => Promise<DetectedAppInfo[]>;

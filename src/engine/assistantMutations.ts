@@ -280,7 +280,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
     const patch=parsePatch(restRow);
     requireField(patch.name,'NAME_REQUIRED');
     let item:FocusTask={id:crypto.randomUUID(),parentId:parent?.id,ownerId:peerId,createdAt:now,
-      done:false,estimatedRounds:1,completedRounds:0,backlog:!!parent?.backlog,plan:'none',...patch,name:patch.name};
+      done:false,backlog:!!parent?.backlog,plan:'none',...patch,name:patch.name};
     if (noteText) item = appendCollabNoteEntry(item, noteText, actorLabel, peerId, now);
     if (collabText) item = appendCollabNoteEntry(item, collabText, actorLabel, peerId, now);
     const children=row.children===undefined?[]:row.children;

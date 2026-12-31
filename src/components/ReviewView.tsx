@@ -1,7 +1,13 @@
 import { AUDIT_FILTER_OPTIONS, filterAuditEntries, type AuditFilter } from '../engine/reviewFilter';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BarChart3, Check, Copy, ShieldCheck, X } from 'lucide-react';
+import { Activity, BarChart3, Check, Copy, ShieldCheck, Target, X } from 'lucide-react';
 import type { AuditEntry, FocusSessionRecord, PolicyConfig, ServerStats } from '../types';
+import type { GoalState } from '../engine/goals';
+import {
+  aggregateGoalFocusBreakdown,
+  buildDayFocusEntries,
+  formatFocusVerbose,
+} from '../engine/focusLedger';
 import { copyBrowserText } from '../engine/tourFrame';
 import { AppUsage } from './AppUsage';
 import '../styles/guardianReview.css';
@@ -18,6 +24,8 @@ interface ReviewViewProps {
   runtime: import('../types').DesktopRuntimeStatus;
   config: PolicyConfig;
   sessions: FocusSessionRecord[];
+  goalsState?: GoalState;
+  liveGoalTotals?: Map<string, number>;
   auditLog: AuditEntry[];
   stats: ServerStats;
   nowMs?: number;
@@ -40,8 +48,10 @@ function formatAuditDayHeader(ts: number, key: string, todayKey: string, yestKey
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }: ReviewViewProps) {
+export function ReviewView({ config, sessions, goalsState, auditLog, stats, runtime, nowMs }: ReviewViewProps) {
   const [showSignatures, setShowSignatures] = useState(false);
+  const [goalRange, setGoalRange] = useState<'7d' | '28d' | 'all'>('7d');
+  const [goalExpanded, setGoalExpanded] = useState(false);
   const [day, selectDay] = useState('');
   const [expanded, setExpanded] = useState(false);
   function setDay(date: string) {
@@ -138,6 +148,15 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
 
   const graceLeft = Math.max(0, config.gracePerDay - config.graceUsedToday);
   const selected = heatmapCells.find((c) => c.dateStr === day);
+  const selectedEntries = useMemo(
+    () => (selected ? buildDayFocusEntries(selected.dateStr, goalsState, selected.sessions) : []),
+    [selected, goalsState],
+  );
+  const goalBreakdown = useMemo(
+    () => aggregateGoalFocusBreakdown(goalsState, goalRange, baseNow),
+    [goalsState, goalRange, baseNow],
+  );
+  const visibleGoalBreakdown = goalExpanded ? goalBreakdown.items : goalBreakdown.items.slice(0, 6);
   const rangeStart = heatmapCells[0]?.dateStr ? `${Number(heatmapCells[0].dateStr.slice(5, 7))}/${Number(heatmapCells[0].dateStr.slice(8, 10))}` : '';
 
   const copySig = async (id: string, sig: string) => {
@@ -271,19 +290,26 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
                   </div>
                   <div className="review-day-detail-metrics">
                     <span>累计专注 <strong className="mono">{selected.mins}</strong> 分钟</span>
-                    <span>完成轮次 <strong className="mono">{selected.sessions.length}</strong> 轮</span>
+                    <span>完成轮次 <strong className="mono">{selectedEntries.length}</strong> 轮</span>
                   </div>
-                  {selected.sessions.length > 0 ? (
+                  {selectedEntries.length > 0 ? (
                     <div className="review-day-detail-sessions">
-                      {selected.sessions.slice(0, expanded ? undefined : SESSION_PREVIEW_LIMIT).map((s) => (
-                        <span key={s.id} className="review-day-session-pill">
-                          {s.taskName || '专注会话'} · {s.minutes}m
+                      {selectedEntries.slice(0, expanded ? undefined : SESSION_PREVIEW_LIMIT).map((entry) => (
+                        <span
+                          key={entry.id}
+                          className={`review-day-session-pill${entry.inProgress ? ' is-live' : ''}`}
+                          title={entry.goalBreakdown
+                            ? entry.goalBreakdown.map((g) => `${g.name} ${formatFocusVerbose(g.seconds)}`).join(' · ')
+                            : entry.note}
+                        >
+                          {entry.label} · {formatFocusVerbose(entry.seconds)}
+                          {entry.inProgress ? '（进行中）' : ''}
                         </span>
                       ))}
-                      {selected.sessions.length > SESSION_PREVIEW_LIMIT && (
+                      {selectedEntries.length > SESSION_PREVIEW_LIMIT && (
                         <button type="button" className="record-filter-pill" aria-expanded={expanded}
                           onClick={() => setExpanded((open) => !open)} data-tool="command">
-                          {expanded ? '收起明细' : `展开其余 ${selected.sessions.length - SESSION_PREVIEW_LIMIT} 轮`}
+                          {expanded ? '收起明细' : `展开其余 ${selectedEntries.length - SESSION_PREVIEW_LIMIT} 轮`}
                         </button>
                       )}
                     </div>
@@ -304,6 +330,70 @@ export function ReviewView({ config, sessions, auditLog, stats, runtime, nowMs }
               </p>
             )}
           </div>
+        </section>
+
+        <section className="card" data-tour="review-goal-breakdown">
+          <div className="card-header">
+            <h2 className="card-title">
+              <Target size={17} />
+              目标投入分布
+            </h2>
+            <div className="audit-filter-bar" role="group" aria-label="切换目标统计范围">
+              {([['7d', '近 7 天'], ['28d', '近 28 天'], ['all', '累计']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="record-filter-pill"
+                  aria-pressed={goalRange === key}
+                  onClick={() => { setGoalRange(key); setGoalExpanded(false); }} data-tool="command"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {goalBreakdown.items.length > 0 ? (
+            <div className="review-goal-list">
+              {visibleGoalBreakdown.map((item) => {
+                const pct = goalBreakdown.totalSeconds > 0
+                  ? Math.max(4, Math.round((item.seconds / goalBreakdown.totalSeconds) * 100))
+                  : 0;
+                return (
+                  <div className="review-goal-row" key={item.key}>
+                    <div className="review-goal-head">
+                      <span className="review-goal-name" title={item.name}>
+                        {item.name}
+                        {item.archivedOrDeleted && <small className="review-goal-tag">已归档</small>}
+                      </span>
+                      <span className="review-goal-meta mono">
+                        {formatFocusVerbose(item.seconds)} · {item.rounds} 轮
+                      </span>
+                    </div>
+                    <div className="review-goal-bar-track" aria-hidden="true">
+                      <div
+                        className={`review-goal-bar-fill${item.isFree ? ' is-free' : ''}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              {goalBreakdown.items.length > 6 && (
+                <button
+                  type="button"
+                  className="record-filter-pill"
+                  aria-expanded={goalExpanded}
+                  onClick={() => setGoalExpanded((v) => !v)} data-tool="command"
+                >
+                  {goalExpanded ? '收起目标' : `展开其余 ${goalBreakdown.items.length - 6} 个目标`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="review-empty-note">
+              开始专注目标后，这里会按目标实时汇总投入时长与轮次分布。
+            </p>
+          )}
         </section>
       </div>
 
