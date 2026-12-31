@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { dueAlerts, groupDueAlerts, reminderMinutes, occurrence } from './planAlerts';
+import { dueAlerts, groupDueAlerts, planAlertPhase, reminderMinutes, occurrence } from './planAlerts';
 
 const task = { id: 'a', name: '计划', done: false,
   createdAt: 0, plan: 3600000, remind: [0, 5, 15] };
@@ -105,4 +105,39 @@ it('多条到期提醒按时间升序返回并按父子树归组', () => {
   expect(groups[1].rootId).toBe('sc');
   expect(groups[1].ancestorNames).toEqual(['运动']);
   expect(groups[1].children).toEqual([]);
+});
+
+it('planAlertPhase 按 plan 与 planEnd（或 15 分钟缓冲）划分 upcoming / due / overdue', () => {
+  const plan = 3_600_000;
+  // 无 planEnd 时使用 15 分钟缓冲
+  expect(planAlertPhase({ plan }, plan - 1)).toBe('upcoming');
+  expect(planAlertPhase({ plan }, plan)).toBe('due');
+  expect(planAlertPhase({ plan }, plan + 15 * 60_000 - 1)).toBe('due');
+  expect(planAlertPhase({ plan }, plan + 15 * 60_000)).toBe('overdue');
+
+  // 有合法 planEnd (> plan) 时以 planEnd 为过期线
+  const planEnd = plan + 45 * 60_000;
+  expect(planAlertPhase({ plan, planEnd }, plan - 1)).toBe('upcoming');
+  expect(planAlertPhase({ plan, planEnd }, plan + 30 * 60_000)).toBe('due');
+  expect(planAlertPhase({ plan, planEnd }, planEnd - 1)).toBe('due');
+  expect(planAlertPhase({ plan, planEnd }, planEnd)).toBe('overdue');
+
+  // planEnd <= plan 或非有限数时回退 15 分钟缓冲
+  expect(planAlertPhase({ plan, planEnd: plan }, plan + 15 * 60_000 - 1)).toBe('due');
+  expect(planAlertPhase({ plan, planEnd: plan }, plan + 15 * 60_000)).toBe('overdue');
+  expect(planAlertPhase({ plan, planEnd: Number.NaN }, plan + 15 * 60_000)).toBe('overdue');
+});
+
+it('重复计划按单次时长平移 planEnd，避免次日误判已过期', () => {
+  const day1Start = +new Date(2026, 1, 1, 9, 0);
+  const day1End = +new Date(2026, 1, 1, 9, 45);
+  const day2Start = +new Date(2026, 1, 2, 9, 0);
+  const day2End = +new Date(2026, 1, 2, 9, 45);
+  const daily = { ...task, plan: day1Start, planEnd: day1End, repeat: 'daily' as const, remind: [0] };
+
+  const during = dueAlerts([daily], {}, +new Date(2026, 1, 2, 9, 30))[0];
+  expect(during?.task.plan).toBe(day2Start);
+  expect(during?.task.planEnd).toBe(day2End);
+  expect(planAlertPhase(during!.task, +new Date(2026, 1, 2, 9, 30))).toBe('due');
+  expect(planAlertPhase(during!.task, day2End)).toBe('overdue');
 });

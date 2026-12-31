@@ -25,7 +25,7 @@ export function guardianWork(
   const missing = rows.filter(
     (r) => r.own && !r.supplementedAt && r.decision === 'need_info' && r.expires > now,
   );
-  const pendingRows = rows.filter((r) => r.decision === 'pending');
+  const pendingRows = rows.filter((r) => r.decision === 'pending' && r.expires > now);
   const pending = busy || pendingRows.length > 0;
   const pairing = peers?.pending.filter((r) => r.status === 'pending' && r.expires > now) ?? [];
   return { awaiting, confirming, missing, pendingRows, pending, pairing };

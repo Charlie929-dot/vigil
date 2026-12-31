@@ -9,7 +9,7 @@ import type {
   GuardianOverview,
 } from '../types';
 import type { Timer } from './focusTimer';
-import { dueAlerts, groupDueAlerts, type DueAlertGroup } from './planAlerts';
+import { dueAlerts, groupDueAlerts, planAlertPhase, type DueAlert, type DueAlertGroup } from './planAlerts';
 import { guardianWork, targetLabel } from './guardianWork';
 
 export const thoughtKinds = ['plan', 'timer', 'goal', 'update', 'guardian', 'system', 'app'] as const;
@@ -155,14 +155,48 @@ function emergencyActiveAt(emergency: EmergencyState | undefined, now: number): 
   );
 }
 
-function groupKey(group: DueAlertGroup) {
-  return group.children.length
-    ? JSON.stringify([group.primary.id, ...group.children.map(child => child.id)])
-    : group.primary.id;
+export type PlanThoughtBucket = 'upcoming' | 'started';
+
+function alertBucket(alert: DueAlert, now: number): PlanThoughtBucket {
+  return planAlertPhase(alert.task, now) === 'upcoming' ? 'upcoming' : 'started';
 }
 
-export function planThoughtId(group: DueAlertGroup) {
-  return eventKey(groupKey(group));
+function alertEventId(alert: DueAlert, bucket: PlanThoughtBucket) {
+  return `${alert.id}:${bucket}`;
+}
+
+function groupKey(group: DueAlertGroup, now: number) {
+  const primary = alertEventId(group.primary, alertBucket(group.primary, now));
+  return group.children.length
+    ? JSON.stringify([primary, ...group.children.map(child => alertEventId(child, alertBucket(child, now)))])
+    : primary;
+}
+
+function uniformBucketGroupKey(group: DueAlertGroup, bucket: PlanThoughtBucket) {
+  const primary = alertEventId(group.primary, bucket);
+  return group.children.length
+    ? JSON.stringify([primary, ...group.children.map(child => alertEventId(child, bucket))])
+    : primary;
+}
+
+export function planThoughtId(group: DueAlertGroup, now = Date.now()) {
+  return eventKey(groupKey(group, now));
+}
+
+export function matchesPlanThoughtId(group: DueAlertGroup, id: string, now = Date.now()) {
+  if (planThoughtId(group, now) === id) return true;
+  if (
+    eventKey(uniformBucketGroupKey(group, 'upcoming')) === id
+    || eventKey(uniformBucketGroupKey(group, 'started')) === id
+  ) {
+    return true;
+  }
+  for (const dismissId of group.primary.dismissIds) {
+    if (eventKey(`${dismissId}:upcoming`) === id || eventKey(`${dismissId}:started`) === id) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function eventKey(id: string) {
@@ -175,8 +209,8 @@ export function thoughtEvents(item: LauncherThought) {
   return members.get(item) ?? [item.id];
 }
 
-function groupEvents(group: DueAlertGroup) {
-  return [group.primary, ...group.children].map(alert => eventKey(alert.id));
+function groupEvents(group: DueAlertGroup, now: number) {
+  return [group.primary, ...group.children].map(alert => eventKey(alertEventId(alert, alertBucket(alert, now))));
 }
 
 export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThought[] {
@@ -204,12 +238,15 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
       const item = group.primary;
       const total = 1 + group.children.length;
       const suffix = total > 1 ? `等 ${total} 项` : '';
+      const phase = planAlertPhase(item.task, now);
       const clock = shortClock(Number(item.task.plan));
-      const text = privacy ? `有 ${total} 项计划到点提醒` : item.minutes > 0 && clock
-        ? `「${item.task.name}」${suffix}将在 ${clock} 开始`
-        : `计划时间到了：「${item.task.name}」${suffix}`;
-      const id = planThoughtId(group);
-      groups.set(id, groupEvents(group));
+      const text = phase === 'upcoming'
+        ? (privacy ? `有 ${total} 项计划即将开始` : clock ? `「${item.task.name}」${suffix}将在 ${clock} 开始` : `「${item.task.name}」${suffix}即将开始`)
+        : phase === 'overdue'
+          ? (privacy ? `有 ${total} 项计划已过期` : `计划已过期：「${item.task.name}」${suffix}`)
+          : (privacy ? `有 ${total} 项计划到点提醒` : `计划时间到了：「${item.task.name}」${suffix}`);
+      const id = planThoughtId(group, now);
+      groups.set(id, groupEvents(group, now));
       push({
         id,
         kind: 'plan',
@@ -219,9 +256,10 @@ export function buildLauncherThoughts(input: LauncherThoughtInput): LauncherThou
     }
     const rest = dueGroups.length - MAX_PLAN_THOUGHTS;
     if (rest > 0) {
-      const more = dueGroups.slice(MAX_PLAN_THOUGHTS).map(groupKey).join('|');
+      const moreGroups = dueGroups.slice(MAX_PLAN_THOUGHTS);
+      const more = moreGroups.map(group => groupKey(group, now)).join('|');
       const id = `plan:more:${rest}:${thoughtHash(more)}`;
-      groups.set(id, dueGroups.slice(MAX_PLAN_THOUGHTS).flatMap(groupEvents));
+      groups.set(id, moreGroups.flatMap(group => groupEvents(group, now)));
       push({
         id,
         kind: 'plan',

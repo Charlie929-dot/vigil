@@ -4,6 +4,20 @@ import { GOAL_MAX_REMINDER_MINUTES } from '../../server/limits.js';
 export const offsets = [0, 15, 30, 45];
 export const maxReminders = 12;
 export const maxMinutes = GOAL_MAX_REMINDER_MINUTES;
+export const PLAN_OVERDUE_GRACE_MS = 15 * 60_000;
+
+export type PlanAlertPhase = 'upcoming' | 'due' | 'overdue';
+
+export function planAlertPhase(task: Pick<FocusTask, 'plan' | 'planEnd'>, now: number): PlanAlertPhase {
+  const plan = typeof task.plan === 'number' && Number.isFinite(task.plan) ? task.plan : NaN;
+  if (!Number.isFinite(plan)) return 'due';
+  if (now < plan) return 'upcoming';
+  const expireAt =
+    typeof task.planEnd === 'number' && Number.isFinite(task.planEnd) && task.planEnd > plan
+      ? task.planEnd
+      : plan + PLAN_OVERDUE_GRACE_MS;
+  return now < expireAt ? 'due' : 'overdue';
+}
 
 export function reminderMinutes(value: FocusTask['remind']) {
   const list = Array.isArray(value) ? value : [value];
@@ -177,8 +191,13 @@ export function dueAlerts(tasks: FocusTask[], alerts: Record<string, number>, no
         }
       }
     }
+    const duration =
+      typeof task.planEnd === 'number' && Number.isFinite(task.planEnd) && task.planEnd > task.plan
+        ? task.planEnd - task.plan
+        : undefined;
     for (const [plan, { best, dismissIds }] of byPlan) {
-      result.push({ task: { ...task, plan }, ...best, dismissIds });
+      const shifted = duration !== undefined ? { ...task, plan, planEnd: plan + duration } : { ...task, plan };
+      result.push({ task: shifted, ...best, dismissIds });
     }
   }
   return result.sort((a, b) => a.at - b.at || a.minutes - b.minutes);

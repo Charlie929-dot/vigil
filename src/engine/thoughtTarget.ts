@@ -4,7 +4,7 @@ import { unreadGoals, type GoalState } from './goals';
 import { guardianWork } from './guardianWork';
 import { dueAlerts, groupDueAlerts } from './planAlerts';
 import { readPlanAlerts } from './planAlertStore';
-import { MAX_PLAN_THOUGHTS, planThoughtId, type LauncherThought } from './thoughts';
+import { MAX_PLAN_THOUGHTS, matchesPlanThoughtId, type LauncherThought } from './thoughts';
 
 // Resolve identifiers against current local data. Never accept a selector or task ID from the overlay.
 export function locateThought(item: LauncherThought, tasks: FocusTask[], goals?: GoalState, data?: GuardianOverview):
@@ -13,9 +13,10 @@ export function locateThought(item: LauncherThought, tasks: FocusTask[], goals?:
   switch (action) {
     case 'today': {
       if (item.kind === 'timer') return { selector: '[data-tour="timer-primary-btn"]' };
-      const groups = groupDueAlerts(tasks, dueAlerts(tasks, readPlanAlerts(), Date.now()));
+      const now = Date.now();
+      const groups = groupDueAlerts(tasks, dueAlerts(tasks, readPlanAlerts(), now));
       const group = id.startsWith('plan:all:') ? groups[0] : id.startsWith('plan:more:')
-        ? groups[MAX_PLAN_THOUGHTS] : groups.find(g => planThoughtId(g) === id);
+        ? groups[MAX_PLAN_THOUGHTS] : groups.find(g => matchesPlanThoughtId(g, id, now));
       const task = item.kind === 'goal' ? unreadGoals(goals)[0]?.id
         : tourId === 'thoughts' && id === 'tour:plan' ? 'notes' : group?.primary.task.id;
       return { task, selector: task ? '.gt-highlighted' : '[data-tour="goals-card"]' };
