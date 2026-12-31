@@ -951,6 +951,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   minimizeOrb: (reason?: 'background') => Promise<void>;
   setFullScreen?: (enabled: boolean) => Promise<boolean>;
   setZenLock?: (locked: boolean) => Promise<boolean>;
+  setZenMemoInput?: (allowed: boolean) => Promise<boolean>;
   setZenDnd?: (enabled: boolean, system?: boolean) => Promise<boolean>;
   setTheme?: (theme: 'day' | 'night') => Promise<void>;
   onZenLeave?: (cb: () => void) => () => void;

@@ -7,7 +7,7 @@ import { GoalBoard, type GoalCommand } from './GoalBoard';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
-import { enterAppFullscreen, exitAppFullscreen, type ZenFullscreenStatus } from '../engine/fullscreen';
+import { enterAppFullscreen, exitAppFullscreen, shouldBlockLockedMemoKey, type ZenFullscreenStatus } from '../engine/fullscreen';
 import {
   formatAutoEnterDelay,
   loadZenLayers,
@@ -495,10 +495,13 @@ export function TodayView({
     clearUnlockResetTimer();
   }, [clearPureHintTimer, clearUnlockResetTimer]);
 
-  // When fullscreen lock is active, swallow all keyboard input without waking pure mode.
+  // When fullscreen lock is active, swallow keyboard input without waking pure mode,
+  // except safe typing/editing inside an open Focus Memo dialog or panel.
+  const zenMemoOpen = focusMemo?.mode === 'record' || Boolean(focusMemo?.panel);
   useEffect(() => {
     if (!zen || !zenLocked) return;
     const blockKey = (e: KeyboardEvent) => {
+      if (zenMemoOpen && !shouldBlockLockedMemoKey(e)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation?.();
@@ -511,7 +514,7 @@ export function TodayView({
       window.removeEventListener('keyup', blockKey, true);
       window.removeEventListener('keypress', blockKey, true);
     };
-  }, [zen, zenLocked]);
+  }, [zen, zenLocked, zenMemoOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -794,7 +797,7 @@ export function TodayView({
         </div>
         <div className="afterglow-top-tools">
           <div className="ag-window-tools">
-            {focusMemo && !zenLocked && (
+            {focusMemo && (
               <button type="button" className="ag-tool-btn" aria-label="专注备忘" title="专注备忘"
                 data-tool="command" onClick={focusMemo.open}><NotebookPen size={16} /></button>
             )}
@@ -1531,7 +1534,7 @@ export function TodayView({
     <div className="today-page" data-guided={inTour || undefined}>
       {zen && createPortal(
         <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
-          {focusMemo?.panel && !zenLocked ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(true)}
+          {focusMemo?.panel ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(true)}
           {pureHint && (
             <div className="ag-pure-hint" role="status">{pureHint}</div>
           )}

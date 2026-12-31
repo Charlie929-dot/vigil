@@ -177,6 +177,87 @@ describe('桌面端窗口全屏控制', () => {
     expect(shouldBlockLockedInput({ code: 'BrightnessDown' })).toBe(true);
     expect(shouldBlockLockedInput({})).toBe(false);
   });
+
+  it('全屏锁键开启备忘输入白名单时，仅放行安全文字/编辑/IME，仍严格拦截逃逸与系统快捷键', () => {
+    // Allowed normal text, CJK, emoji, IME, editing/navigation, and safe text shortcuts
+    expect(shouldBlockLockedInput({ key: 'a' }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: 'A', shift: true }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: ' ' }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: '中' }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: '🎯' }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: 'Process' }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: 'Dead' }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: 'Unidentified', isComposing: true }, true)).toBe(false);
+    for (const key of ['Backspace', 'Delete', 'Enter', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']) {
+      expect(shouldBlockLockedInput({ key }, true), key).toBe(false);
+    }
+    for (const key of ['a', 'c', 'v', 'x', 'z', 'y', 'A', 'C']) {
+      expect(shouldBlockLockedInput({ key, control: true }, true), `Ctrl+${key}`).toBe(false);
+    }
+    expect(shouldBlockLockedInput({ key: 'z', control: true, shift: true }, true)).toBe(false);
+    expect(shouldBlockLockedInput({ key: 'Control', control: true }, true)).toBe(false);
+
+    // Strictly blocked escape/window/devtools/system shortcuts
+    expect(shouldBlockLockedInput({ key: 'Tab', alt: true }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F4', alt: true }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'a', alt: true }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'd', meta: true }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'Tab', meta: true }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F11' }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F12' }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'F5' }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ code: 'F11' }, true)).toBe(true);
+    for (const key of ['w', 'q', 'r', 'n', 't', 'k']) {
+      expect(shouldBlockLockedInput({ key, control: true }, true), `Ctrl+${key}`).toBe(true);
+    }
+    for (const key of ['I', 'R', 'W', 'C']) {
+      expect(shouldBlockLockedInput({ key, control: true, shift: true }, true), `Ctrl+Shift+${key}`).toBe(true);
+    }
+    expect(shouldBlockLockedInput({ code: 'BrightnessUp' }, true)).toBe(true);
+    expect(shouldBlockLockedInput({ key: 'AudioVolumeUp' }, true)).toBe(true);
+  });
+
+  it('setMemoInput 仅在锁定时生效，解锁、退出全屏、reset 或窗口销毁时 Fail-Closed 自动复位', () => {
+    const win = fakeWindow();
+    const controller = createWindowFullscreen(() => win, () => undefined);
+
+    // Rejected when not locked
+    expect(controller.setMemoInput(true)).toBe(false);
+    expect(controller.isMemoInputAllowed()).toBe(false);
+
+    // Allowed while locked; non-boolean values fail closed
+    expect(controller.setLock(true)).toBe(true);
+    expect(controller.setMemoInput('yes')).toBe(false);
+    expect(controller.setMemoInput(true)).toBe(true);
+    expect(controller.isMemoInputAllowed()).toBe(true);
+
+    // Resets on explicit disable
+    expect(controller.setMemoInput(false)).toBe(false);
+    expect(controller.isMemoInputAllowed()).toBe(false);
+
+    // Resets on unlock
+    expect(controller.setMemoInput(true)).toBe(true);
+    controller.setLock(false);
+    expect(controller.isMemoInputAllowed()).toBe(false);
+
+    // Resets on set(false)
+    expect(controller.setLock(true)).toBe(true);
+    expect(controller.setMemoInput(true)).toBe(true);
+    controller.set(false);
+    expect(controller.isMemoInputAllowed()).toBe(false);
+
+    // Resets on reset()
+    expect(controller.setLock(true)).toBe(true);
+    expect(controller.setMemoInput(true)).toBe(true);
+    controller.reset();
+    expect(controller.isMemoInputAllowed()).toBe(false);
+
+    // Fails closed when window is destroyed
+    const destroyed = fakeWindow({ destroyed: true });
+    const gone = createWindowFullscreen(() => destroyed, () => undefined);
+    expect(gone.setMemoInput(true)).toBe(false);
+    expect(gone.isMemoInputAllowed()).toBe(false);
+  });
 });
 
 it('only releases acquired media keys, once per lock', () => {

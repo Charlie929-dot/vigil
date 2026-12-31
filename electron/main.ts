@@ -780,6 +780,7 @@ function createMainWindow(): void {
   // from the previous document cannot keep driving focus verification.
   const clearFocusExpectation = () => {
     focusMonitor?.clear();
+    mainFullscreen.setMemoInput(false);
     mainFullscreen.setLock(false);
     setDesktopZenDnd(false);
   };
@@ -795,7 +796,7 @@ function createMainWindow(): void {
   mainWebContents.on('did-start-navigation', onMainFrameNavigation);
   mainWebContents.on('render-process-gone', clearFocusExpectation);
   mainWebContents.on('before-input-event', (event, input) => {
-    if (mainFullscreen.isLocked() && shouldBlockLockedInput(input)) {
+    if (mainFullscreen.isLocked() && shouldBlockLockedInput(input, mainFullscreen.isMemoInputAllowed())) {
       event.preventDefault();
     }
   });
@@ -1411,6 +1412,7 @@ function registerIpc(): void {
   });
   handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
   handleAuthorized('vigil:set-zen-lock', (_event, locked: unknown) => mainFullscreen.setLock(locked));
+  handleAuthorized('vigil:set-zen-memo-input', (_event, allowed: unknown) => mainFullscreen.setMemoInput(allowed));
   handleAuthorized('vigil:set-zen-dnd', (_event, enabled: unknown, system: unknown) => setDesktopZenDnd(enabled === true, system === true));
   handleAuthorized('vigil:set-theme', (_event, theme: unknown) => {
     browserBridge?.setTheme(theme === 'night' ? 'night' : 'day');

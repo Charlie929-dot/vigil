@@ -6,10 +6,52 @@ export interface LockedInputEvent {
   alt?: boolean;
   control?: boolean;
   meta?: boolean;
+  shift?: boolean;
+  isComposing?: boolean;
 }
 
-export function shouldBlockLockedInput(input: LockedInputEvent): boolean {
-  return Boolean(input.key || input.code || input.alt || input.control || input.meta);
+const MEMO_ALLOWED_KEYS = new Set([
+  'Backspace', 'Delete', 'Enter', 'Tab', 'Escape',
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+  'Home', 'End', 'PageUp', 'PageDown',
+  'Shift', 'CapsLock',
+]);
+const MEMO_CTRL_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y']);
+const MEMO_CTRL_NAV_KEYS = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Backspace', 'Delete',
+]);
+const MEMO_CTRL_SHIFT_NAV_KEYS = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End',
+]);
+
+export function shouldBlockLockedInput(input: LockedInputEvent, allowMemoInput = false): boolean {
+  const hasInput = Boolean(input.key || input.code || input.alt || input.control || input.meta);
+  if (!hasInput) return false;
+  if (!allowMemoInput) return true;
+
+  if (input.alt || input.meta) return true;
+  const key = input.key ?? '';
+  const code = input.code ?? '';
+  if (/^F\d+$/i.test(key) || /^F\d+$/i.test(code)) return true;
+
+  if (input.control) {
+    if (key === 'Control') return false;
+    const lower = key.toLowerCase();
+    if (input.shift) {
+      return !(lower === 'z' || MEMO_CTRL_SHIFT_NAV_KEYS.has(key));
+    }
+    return !(MEMO_CTRL_KEYS.has(lower) || MEMO_CTRL_NAV_KEYS.has(key));
+  }
+
+  if (input.isComposing || key === 'Process' || key === 'Dead') return false;
+  if (MEMO_ALLOWED_KEYS.has(key)) return false;
+
+  const chars = Array.from(key);
+  if (chars.length === 1) {
+    const cp = chars[0].codePointAt(0) ?? 0;
+    if (cp >= 0x20 && cp !== 0x7f) return false;
+  }
+  return true;
 }
 
 export function createWindowFullscreen(
@@ -21,6 +63,7 @@ export function createWindowFullscreen(
   const claimed = new Set<string>();
   let wanted = false;
   let locked = false;
+  let memoInputAllowed = false;
   let lockBlurResume: (() => void) | undefined;
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   function cancelLeave() {
@@ -37,6 +80,7 @@ export function createWindowFullscreen(
   }
 
   function releaseLock(): void {
+    memoInputAllowed = false;
     clearRefocusTimer();
     const resume = lockBlurResume;
     lockBlurResume = undefined;
@@ -72,7 +116,10 @@ export function createWindowFullscreen(
     const win = getWindow();
     if (!win || win.isDestroyed()) return false;
     const next = enabled === true;
-    if (!next) cancelLeave();
+    if (!next) {
+      cancelLeave();
+      memoInputAllowed = false;
+    }
     if (!next && locked) releaseLock();
     if (wanted === next) return next;
     // Electron reports isFullScreen() as false for transparent frameless windows on
@@ -124,10 +171,21 @@ export function createWindowFullscreen(
     return true;
   }
 
+  function setMemoInput(enabled: unknown): boolean {
+    const win = getWindow();
+    if (!locked || !win || win.isDestroyed()) {
+      memoInputAllowed = false;
+      return false;
+    }
+    memoInputAllowed = enabled === true;
+    return memoInputAllowed;
+  }
+
   return {
     cancelLeave,
     reset(): void {
       cancelLeave();
+      memoInputAllowed = false;
       releaseLock();
       wanted = false;
     },
@@ -137,6 +195,8 @@ export function createWindowFullscreen(
       if (!active && locked) {
         const win = getWindow();
         if (!win || win.isDestroyed()) releaseLock();
+      } else if (!active && !locked) {
+        memoInputAllowed = false;
       }
     },
     isActive(): boolean {
@@ -145,8 +205,12 @@ export function createWindowFullscreen(
     isLocked(): boolean {
       return locked;
     },
+    isMemoInputAllowed(): boolean {
+      return locked && memoInputAllowed;
+    },
     set,
     setLock,
+    setMemoInput,
     onBlur(onLeave?: (win: BrowserWindow) => void): void {
       if (!locked) {
         const win = getWindow();

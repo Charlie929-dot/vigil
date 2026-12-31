@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { enterAppFullscreen, exitAppFullscreen, setZenDnd, setZenWindowLock } from './fullscreen';
+import { enterAppFullscreen, exitAppFullscreen, setZenDnd, setZenMemoInput, setZenWindowLock, shouldBlockLockedMemoKey } from './fullscreen';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -58,5 +58,59 @@ describe('沉浸全屏', () => {
     vi.stubGlobal('window', {});
     await expect(setZenWindowLock(true)).resolves.toBe('in-app');
     await expect(setZenDnd(true)).resolves.toBe(false);
+  });
+
+  it('全屏锁键备忘输入开关在桌面端透传 IPC，在浏览器预览或异常时安全返回 false', async () => {
+    const setZenMemoInputApi = vi.fn(async (allowed: boolean) => allowed);
+    vi.stubGlobal('window', { vigilDesktop: { setZenMemoInput: setZenMemoInputApi } });
+    await expect(setZenMemoInput(true)).resolves.toBe(true);
+    expect(setZenMemoInputApi).toHaveBeenCalledWith(true);
+    await expect(setZenMemoInput(false)).resolves.toBe(false);
+    expect(setZenMemoInputApi).toHaveBeenLastCalledWith(false);
+
+    vi.stubGlobal('window', { vigilDesktop: { setZenMemoInput: vi.fn(async () => { throw new Error('ipc failed'); }) } });
+    await expect(setZenMemoInput(true)).resolves.toBe(false);
+
+    vi.stubGlobal('window', {});
+    await expect(setZenMemoInput(true)).resolves.toBe(false);
+  });
+
+  it('前端锁键备忘按键放行仅允许备忘区域内的安全键，阻断外部目标与逃逸快捷键', () => {
+    const inMemoTarget = { closest: (sel: string) => sel.includes('.focus-memo') } as unknown as EventTarget;
+    const inPanelTarget = { closest: (sel: string) => sel.includes('.memo-panel') } as unknown as EventTarget;
+    const outsideTarget = { closest: () => null } as unknown as EventTarget;
+    const key = (overrides: Partial<Parameters<typeof shouldBlockLockedMemoKey>[0]> = {}) => ({
+      key: 'a',
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      target: inMemoTarget,
+      ...overrides,
+    });
+
+    // Allowed inside .focus-memo and .memo-panel
+    expect(shouldBlockLockedMemoKey(key({ key: 'a' }))).toBe(false);
+    expect(shouldBlockLockedMemoKey(key({ key: 'Escape' }))).toBe(false);
+    expect(shouldBlockLockedMemoKey(key({ key: 'Enter', target: inPanelTarget }))).toBe(false);
+    expect(shouldBlockLockedMemoKey(key({ key: 'c', ctrlKey: true }))).toBe(false);
+    expect(shouldBlockLockedMemoKey(key({ key: 'v', ctrlKey: true }))).toBe(false);
+    expect(shouldBlockLockedMemoKey(key({ key: 'z', ctrlKey: true, shiftKey: true }))).toBe(false);
+
+    // Blocked outside memo UI
+    expect(shouldBlockLockedMemoKey(key({ key: 'a', target: outsideTarget }))).toBe(true);
+    expect(shouldBlockLockedMemoKey(key({ key: 'Escape', target: outsideTarget }))).toBe(true);
+    expect(shouldBlockLockedMemoKey(key({ key: 'a', target: null }))).toBe(true);
+
+    // Blocked escape/system/devtools shortcuts even inside memo UI
+    expect(shouldBlockLockedMemoKey(key({ key: 'Tab', altKey: true }))).toBe(true);
+    expect(shouldBlockLockedMemoKey(key({ key: 'd', metaKey: true }))).toBe(true);
+    expect(shouldBlockLockedMemoKey(key({ key: 'F11' }))).toBe(true);
+    expect(shouldBlockLockedMemoKey(key({ key: 'F12' }))).toBe(true);
+    for (const k of ['w', 'q', 'r', 'n', 't']) {
+      expect(shouldBlockLockedMemoKey(key({ key: k, ctrlKey: true })), `Ctrl+${k}`).toBe(true);
+    }
+    expect(shouldBlockLockedMemoKey(key({ key: 'I', ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(shouldBlockLockedMemoKey(key({ key: 'R', ctrlKey: true, shiftKey: true }))).toBe(true);
   });
 });
