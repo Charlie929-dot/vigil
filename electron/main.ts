@@ -73,7 +73,8 @@ function setMainPassThrough(win: BrowserWindow, pass: boolean) {
   passingMouse = pass;
 }
 let launcher: ReturnType<typeof createLauncher> | undefined;
-const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide(), globalShortcut);
+const mainFullscreen = createWindowFullscreen(() => mainWindow, () => launcher?.suspendBlurHide(), globalShortcut,
+  () => { void windowsDnd(false); });
 // An occluded HWND can retain a fully opaque desktop bitmap even after the
 // renderer finished fading out. Keep it out of view until a fresh frame lands.
 let maskedWindow: BrowserWindow | undefined;
@@ -153,7 +154,7 @@ function setDesktopZenDnd(enabled: boolean, system = false) {
   if (enabled) {
     appChangeToastWindow?.hide();
   }
-  return windowsDnd(process.platform === 'win32' && enabled && system);
+  return windowsDnd(process.platform === 'win32' && enabled && system && mainFullscreen.isLocked());
 }
 
 // Own window processes are neutral for focus verification: VIGIL main process plus every

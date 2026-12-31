@@ -195,3 +195,19 @@ it('only releases acquired media keys, once per lock', () => {
   expect(shortcuts.unregister).not.toHaveBeenCalledWith('VolumeDown');
   expect(shortcuts.unregister).toHaveBeenCalledTimes(6);
 });
+
+it('releases system DND exactly once per lock on unlock or teardown', () => {
+  const release = vi.fn();
+  const win = fakeWindow();
+  const controller = createWindowFullscreen(() => win, () => undefined, undefined, release);
+  controller.set(true);
+  controller.setLock(false);
+  expect(release).not.toHaveBeenCalled();
+  controller.setLock(true);
+  controller.setLock(false);
+  controller.setLock(false);
+  expect(release).toHaveBeenCalledOnce();
+  controller.setLock(true);
+  controller.reset();
+  expect(release).toHaveBeenCalledTimes(2);
+});

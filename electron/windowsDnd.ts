@@ -62,7 +62,7 @@ try {
 
 export function startQuietHours() {
   const system32 = path.join(process.env.SystemRoot || 'C:/Windows', 'System32');
-  // A detached Windows process survives the parent's Job Object. Its private
+  // The helper restores the previous mode when its private
   // pipe closes on either a normal stop or an abrupt Electron exit.
   const name = 'vigil-dnd-' + randomUUID();
   let socket: Socket | undefined;
@@ -93,7 +93,7 @@ export function startQuietHours() {
     if (server.listening) server.close();
     socket?.destroy();
     if (!child) return finish();
-    // Killing cmd alone would let a stale PowerShell restore over the next session.
+    // Allow time for restoration before terminating a stuck helper tree.
     shutdown = setTimeout(() => {
       if (!child?.pid || child.exitCode !== null) return;
       execFile(path.join(system32, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
@@ -109,10 +109,10 @@ export function startQuietHours() {
     if (stopped) return server.close();
     const command = Buffer.from(script.replace('PIPE_NAME', name), 'utf16le').toString('base64');
     try {
-      // Windows PowerShell requires a console host when launched detached. Only fixed arguments and base64 enter cmd.
-      child = spawn(path.join(system32, 'cmd.exe'), ['/d', '/c', 'WindowsPowerShell\\v1.0\\powershell.exe',
+      // Launch directly without a detached console that could take focus.
+      child = spawn(path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', command],
-        { cwd: system32, detached: true, windowsHide: true, stdio: 'ignore' });
+        { cwd: system32, windowsHide: true, stdio: 'ignore' });
       child.once('error', stop);
       child.once('close', code => {
         child = undefined;
