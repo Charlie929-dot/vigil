@@ -98,6 +98,7 @@ with sync_playwright() as playwright:
     expect(dnd).to_have_attribute("aria-pressed", "false")
     dnd.click()
     expect(dnd).to_have_attribute("aria-pressed", "true")
+    expect(dnd).to_have_text("勿扰中")
     # Blank-space click in Zen directly toggles pure / controls.
     page.mouse.click(36, 360)
     expect(zstage).to_have_class(re.compile(r"\bis-pure-chrome-hidden\b"))
@@ -115,6 +116,8 @@ with sync_playwright() as playwright:
     expect(lock).to_have_attribute("aria-pressed", "true")
     expect(lock).to_have_text("")
     expect(zstage).to_have_class(re.compile(r"\bis-locked\b"))
+    expect(dnd).to_have_text("勿扰中")
+    expect(dnd).to_have_attribute("title", "网页预览仅模拟通知静音")
     # While locked, mouse blank-space clicks still toggle pure / controls; keyboard input is swallowed without waking pure mode.
     page.mouse.click(36, 360)
     expect(zstage).to_have_class(re.compile(r"\bis-pure-chrome-hidden\b"))
@@ -136,6 +139,7 @@ with sync_playwright() as playwright:
     lock.click(delay=120)
     expect(lock).to_have_attribute("aria-pressed", "true")
     lock.click(delay=2100)
+    expect(dnd).to_have_attribute("title", "锁定时静音 Windows 通知，解锁后恢复")
     expect(lock).to_have_attribute("aria-pressed", "false")
     expect(zen).to_be_visible()
     expect(zen.locator(".is-pure")).to_have_count(0)

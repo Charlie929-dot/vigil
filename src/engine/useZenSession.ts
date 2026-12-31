@@ -44,13 +44,11 @@ function isUserActivelyEditing(): boolean {
 
 export function useZenSession({
   focusing,
-  focusRound,
   blocked,
   emergencyActive,
   onBeforeAutoEnter,
 }: {
   focusing: boolean;
-  focusRound: boolean;
   blocked: boolean;
   emergencyActive: boolean;
   onBeforeAutoEnter: () => void;
@@ -162,7 +160,7 @@ export function useZenSession({
   }, []);
 
   const [systemDnd, setSystemDnd] = useState<ZenSessionController['systemDnd']>('idle');
-  const requestSystem = zenDndActive && focusRound;
+  const requestSystem = zenDndActive && zenLocked && !emergencyActive;
   useEffect(() => {
     let alive = true;
     setSystemDnd(!requestSystem ? 'idle' : window.vigilDesktop ? 'pending' : 'preview');

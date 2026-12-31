@@ -1633,7 +1633,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       (snapshot.emergency.phase === 'approved' || snapshot.emergency.phase === 'auto_released'),
   );
   const zenSession = useZenSession({
-    focusRound: focusing && !timer.finished,
     focusing: focusing && Boolean(timer.endsAt) && !timer.autoPaused,
     blocked: zenBlocked,
     emergencyActive: zenEmergencyActive,

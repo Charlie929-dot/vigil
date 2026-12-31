@@ -16,6 +16,7 @@ export function createWindowFullscreen(
   getWindow: () => BrowserWindow | null,
   suspendBlurHide: () => (() => void) | undefined,
   shortcuts?: Pick<Electron.GlobalShortcut, 'register' | 'unregister'>,
+  onUnlock?: () => void,
 ) {
   const claimed = new Set<string>();
   let wanted = false;
@@ -42,6 +43,7 @@ export function createWindowFullscreen(
     resume?.();
     if (!locked) return;
     locked = false;
+    onUnlock?.();
     for (const key of claimed) {
       try { shortcuts?.unregister(key); } catch { /* app teardown */ }
     }

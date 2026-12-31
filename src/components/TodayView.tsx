@@ -258,10 +258,10 @@ export function TodayView({
   const zen = zenSession.zenOpen;
   const zenLocked = zenSession.zenLocked;
   const zenDnd = zenSession.zenDndActive;
-  const dndLabel = !zenDnd ? '提醒开' : ({
-    idle: '勿扰中', pending: '开启中', active: '已请求勿扰',
-    failed: '仅应用勿扰', preview: '模拟勿扰',
-  })[zenSession.systemDnd];
+  const dndLabel = zenDnd ? '勿扰中' : '勿扰';
+  const dndHint = zenSession.systemDnd === 'failed' ? 'Windows 通知可能仍会出现'
+    : zenSession.systemDnd === 'preview' ? '网页预览仅模拟通知静音'
+    : '锁定时静音 Windows 通知，解锁后恢复';
   const [pure, setPure] = useState(false);
   const [pureHint, setPureHint] = useState<string | null>(null);
   const [zenLayers, setZenLayers] = useState<ZenLayers>(() => loadZenLayers());
@@ -760,7 +760,7 @@ export function TodayView({
               data-tour="zen-dnd-btn"
               aria-pressed={zenDnd}
               aria-label={zenDnd ? dndLabel + '，点击关闭勿扰' : '通知提醒已开启，点击开启勿扰'}
-              title={zenDnd ? '专注计时期间尝试开启 Windows 仅闹钟，结束后恢复。点击关闭勿扰' : '开启应用勿扰，专注计时期间尝试开启 Windows 仅闹钟'}
+              title={dndHint}
               onClick={() => {
                 const next = !zenDnd;
                 zenSession.toggleZenDnd();
