@@ -118,7 +118,8 @@ describe('前端交互回归契约', () => {
     expect(today).toContain('className="ag-actions-side"');
 
     const goalBoardCss = source('./goalBoard.css');
-    expect(goalBoardCss).toMatch(/\.gt-toast\s*\{[^}]*position:\s*absolute/s);
+    expect(goalBoardCss).not.toContain('.gt-toast');
+    expect(appCss).toMatch(/\.verdict-pill\s*\{[^}]*width:\s*fit-content/s);
     expect(goalBoardCss).toMatch(/\.gt-scroll,\s*\.today-quota\s*\{[^}]*scrollbar-gutter:\s*stable/s);
     expect(goalBoardCss).toMatch(/\.gt-board \.gt-now-locate\s*\{[^}]*min-width:\s*74px/s);
 

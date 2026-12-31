@@ -130,6 +130,7 @@ function AttachmentChipView({
       className="iae-inline-chip"
       data-attachment-id={attachmentId}
       contentEditable={false}
+      data-tool="readonly"
       title={name}
     >
       {isImage && previewUrl ? (
@@ -145,6 +146,7 @@ function AttachmentChipView({
         className="iae-inline-chip-remove"
         aria-label={`移除附件 ${name}`}
         tabIndex={-1}
+        data-tool="command"
         onMouseDown={e => e.preventDefault()}
         onClick={e => {
           e.preventDefault();
@@ -624,6 +626,21 @@ function EditorControllerPlugin({
     onChipIdsRemoved,
   ]);
 
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const handleDevSetDraft = (event: Event) => {
+      const nextText = (event as CustomEvent<string>).detail;
+      if (typeof nextText !== 'string') return;
+      editor.update(() => {
+        $setRootPlainText(nextText);
+      });
+    };
+    return editor.registerRootListener((rootElement, prevRootElement) => {
+      prevRootElement?.removeEventListener('vigil-set-draft', handleDevSetDraft);
+      rootElement?.addEventListener('vigil-set-draft', handleDevSetDraft);
+    });
+  }, [editor]);
+
   return null;
 }
 
@@ -952,6 +969,7 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
                     disabled={disabled}
                     aria-label={`取消关联 ${item.name}`}
                     title="取消关联（不删除目标附件库文件）"
+                    data-tool="command"
                     onClick={() => onRemoveExistingAttachment(item.id)}
                   >
                     <X size={11} />
@@ -974,6 +992,7 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
                     className="iae-strip-remove"
                     disabled={disabled}
                     aria-label={`移除附件 ${item.name}`}
+                    data-tool="command"
                     onClick={() => removeStagedItem(item.id)}
                   >
                     <X size={10} />
@@ -990,6 +1009,7 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
                     className="iae-strip-remove"
                     disabled={disabled}
                     aria-label={`移除附件 ${item.name}`}
+                    data-tool="command"
                     onClick={() => removeStagedItem(item.id)}
                   >
                     <X size={11} />
@@ -1058,6 +1078,7 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
             tabIndex={-1}
             aria-hidden="true"
             className="iae-file-input"
+            data-tool="protected"
             onChange={e => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = '';

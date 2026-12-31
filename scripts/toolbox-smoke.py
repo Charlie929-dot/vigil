@@ -23,12 +23,19 @@ def exercise(page):
         expect(target).to_have_attribute("aria-pressed", "true")
 
     def round_trip(field, original, sample):
+        editable = field.evaluate("el => el.isContentEditable")
         field.fill(original)
         tool("滴管")
         field.click()
-        expect(field).to_have_value(original + " " + sample)
+        if editable:
+            expect(field).to_have_text(original + " " + sample)
+        else:
+            expect(field).to_have_value(original + " " + sample)
         field.click()
-        expect(field).to_have_value(original)
+        if editable:
+            expect(field).to_have_text(original)
+        else:
+            expect(field).to_have_value(original)
         covered.add(field.get_attribute("data-tool"))
         tool("正常操作")
 
@@ -49,7 +56,7 @@ def exercise(page):
     tool("滴管")
     note.click()
     expect(badge).to_have_text("2")
-    expect(page.locator('textarea[aria-label="备注"]')).to_have_count(0)
+    expect(page.locator('[aria-label="备注"][data-tool="draft"]')).to_have_count(0)
     assert siblings.all_text_contents() == initial
     note.click()
     expect(badge).to_have_text("1")
@@ -57,10 +64,11 @@ def exercise(page):
     tool("正常操作")
     expect(button("滴管")).to_have_attribute("aria-pressed", "false")
     note.click()
-    note_dialog = page.get_by_role("dialog").filter(has=page.locator('textarea[aria-label="备注"]'))
+    note_field = page.locator('[aria-label="备注"][data-tool="draft"]')
+    note_dialog = page.get_by_role("dialog").filter(has=note_field)
     expect(note_dialog.get_by_text("先听第 3 段，标出漏听的关键词，再核对原文。", exact=True)).to_be_visible()
     covered.add(note.get_attribute("data-tool"))
-    round_trip(page.locator('textarea[aria-label="备注"]'), "保留原文", "已核对原始记录，待补充访谈摘要。")
+    round_trip(note_field, "保留原文", "已核对原始记录，待补充访谈摘要。")
     expect(badge).to_have_text("1")
     page.keyboard.press("Escape")
 

@@ -1,7 +1,20 @@
 import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { useLook } from './Appearance';
 import { GoalComposer } from './GoalComposer';
-import { GoalAttachments, AttachmentButton, useLibrary } from './GoalAttachments';
+import {
+  AttachmentPreviewContext,
+  GoalAttachments,
+  AttachmentButton,
+  uploadGoalAttachmentFiles,
+  useLibrary,
+  type UploadGoalAttachmentInput,
+} from './GoalAttachments';
+import {
+  InlineAttachmentEditor,
+  normalizeExtractedPlainText,
+  type InlineAttachmentEditorHandle,
+  type StagedAttachmentItem,
+} from './InlineAttachmentEditor';
 import { localDay, overdueLabel } from '../engine/goalDays';
 import { buildGoalSyncPrompt, GOAL_PLAYBOOK_PRESETS } from '../engine/exploration';
 import { currentOccurrence, periods, reminderMinutes, repeats } from '../engine/planAlerts';
@@ -35,6 +48,9 @@ import {
   StickyNote,
   NotebookPen,
   FileText,
+  Folder,
+  Image as ImageIcon,
+  Link2,
   Pencil,
   ListChecks,
   ListTree,
@@ -64,7 +80,7 @@ import { copyGoalText } from '../engine/goalClipboard';
 import { inTour, preferences } from '../engine/tourFrame';
 import { formatFocusCompact, formatFocusVerbose } from '../engine/focusLedger';
 import { describeGoalExpectation } from '../engine/focusStatus';
-import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useContext, type ReactNode } from 'react';
 import { goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import {
   COPY_FIELDS,
@@ -88,7 +104,7 @@ import {
   type GoalSearchView,
 } from '../engine/goalSearch';
 import type { useGoals } from '../engine/useGoals';
-import type { CompanionStatus, FocusTask as Task, GoalExpectationCredential } from '../types';
+import type { CompanionStatus, FocusTask as Task, GoalExpectationCredential, GoalNoteAttachment } from '../types';
 import { useGoalDrag } from './useGoalDrag';
 import './goalBoard.css';
 
@@ -631,6 +647,7 @@ export function GoalBoard({
 }) {
   const regionLook = useLook('goals');
   const library = useLibrary();
+  const simulatedAttachments = Boolean(useContext(AttachmentPreviewContext));
   const { state: s, tasks, dispatch } = goals;
   const preview = useRef<HTMLDivElement>(null);
   const delay = useRef<number | undefined>(undefined);
@@ -768,7 +785,25 @@ export function GoalBoard({
     return () => window.clearTimeout(timer);
   }, [collabCopy]);
   const [noteBusy, setNoteBusy] = useState(false);
-  const [editingNote, setEditingNote] = useState<{ id: string; text: string; legacy?: boolean } | null>(null);
+  const [noteDraftText, setNoteDraftText] = useState('');
+  const [noteStaged, setNoteStaged] = useState<StagedAttachmentItem[]>([]);
+  const [noteError, setNoteError] = useState('');
+  const noteEditorRef = useRef<InlineAttachmentEditorHandle>(null);
+  const [editingNote, setEditingNote] = useState<{
+    id: string;
+    text: string;
+    legacy?: boolean;
+    existingAttachments: GoalNoteAttachment[];
+    stagedAttachments: StagedAttachmentItem[];
+    error?: string;
+  } | null>(null);
+  const notePopupId = popup?.mode === 'note' ? popup.id : undefined;
+  useEffect(() => {
+    setEditingNote(null);
+    setNoteStaged([]);
+    setNoteError('');
+    setNoteDraftText(notePopupId ? (notes.get(notePopupId) ?? '') : '');
+  }, [notePopupId, notes]);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
   const [now, setNow] = useState(() => Date.now());
@@ -1884,8 +1919,11 @@ export function GoalBoard({
                     title={noteText || t.collabNotes?.length ? undefined : '备注'}
                     onMouseEnter={(e) => {
                       const latestCollab = t.collabNotes?.at(-1);
+                      const latestCollabBody = latestCollab
+                        ? latestCollab.text || (latestCollab.attachments?.length ? `[附件 ${latestCollab.attachments.length} 项]` : '')
+                        : '';
                       const previewText = latestCollab
-                        ? `${latestCollab.actor}：${latestCollab.text}`
+                        ? `${latestCollab.actor}：${latestCollabBody}`
                         : noteText;
                       if (previewText) showPreview(e.currentTarget, previewText.slice(0, 140));
                     }}
@@ -2188,7 +2226,9 @@ export function GoalBoard({
               popup.mode === 'note' && (() => {
                 const legacyNote = target.note?.trim() ? target.note : '';
                 const entries = [
-                  ...(legacyNote ? [{ id: '__legacy__', actor: '我', text: legacyNote, at: target.createdAt, legacy: true as const }] : []),
+                  ...(legacyNote
+                    ? [{ id: '__legacy__', actor: '我', text: legacyNote, at: target.createdAt, legacy: true as const, attachments: undefined as GoalNoteAttachment[] | undefined }]
+                    : []),
                   ...(target.collabNotes ?? []).map((entry) => {
                     let label = entry.actor;
                     if (entry.actorId) {
@@ -2197,15 +2237,184 @@ export function GoalBoard({
                         if (alias) label = alias;
                       } catch { /* ignore */ }
                     }
-                    return { id: entry.id, actor: label, text: entry.text, at: entry.at, legacy: false as const };
+                    return {
+                      id: entry.id,
+                      actor: label,
+                      text: entry.text,
+                      at: entry.at,
+                      legacy: false as const,
+                      attachments: entry.attachments,
+                    };
                   }),
                 ];
+
+                const buildUploadInputs = (staged: StagedAttachmentItem[]): UploadGoalAttachmentInput[] =>
+                  staged.map((item) =>
+                    item.nativeClipboard
+                      ? { nativeClipboard: true, name: item.name, source: 'paste' }
+                      : { file: item.file!, source: item.source, name: item.name },
+                  );
+
+                const openNoteAttachment = async (att: GoalNoteAttachment) => {
+                  if (!library?.goalAttachments) {
+                    onNotify?.('crimson', '无法打开附件', '请在桌面端打开目标附件');
+                    return;
+                  }
+                  try {
+                    await library.goalAttachments({ goalId: popup.root, action: 'open', attachmentId: att.id });
+                    if (simulatedAttachments) {
+                      onNotify?.('slate', '当前会话中的资料', att.name);
+                    }
+                  } catch (err) {
+                    const msg =
+                      (err instanceof Error ? err.message : String(err)).replace(/^Error:\s*/i, '').trim() ||
+                      '打开附件失败';
+                    onNotify?.('crimson', '无法打开附件', msg);
+                  }
+                };
+
+                const submitNewNote = async () => {
+                  const text = normalizeExtractedPlainText(noteDraftText).trim();
+                  if ((!text && noteStaged.length === 0) || noteBusy) return;
+                  setNoteBusy(true);
+                  setNoteError('');
+                  try {
+                    let uploadedNotes: GoalNoteAttachment[] = [];
+                    if (noteStaged.length > 0) {
+                      if (!library?.goalAttachments) {
+                        const msg = '当前环境不支持上传附件，请在桌面端添加。';
+                        setNoteError(msg);
+                        onNotify?.('crimson', '无法上传附件', msg);
+                        return;
+                      }
+                      const result = await uploadGoalAttachmentFiles({
+                        api: library,
+                        goalId: popup.root,
+                        files: buildUploadInputs(noteStaged),
+                        simulated: simulatedAttachments,
+                        notify: true,
+                      });
+                      if (result.uploaded.length === 0 && result.failed.length > 0) {
+                        const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
+                        setNoteError(`附件上传失败，备注未保存：${detail}`);
+                        onNotify?.('crimson', '附件上传失败，备注未保存', detail);
+                        return;
+                      }
+                      uploadedNotes = result.uploaded.map((item) => ({
+                        id: item.id,
+                        name: item.name,
+                        kind: item.kind,
+                      }));
+                      if (result.failed.length > 0) {
+                        const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
+                        onNotify?.('crimson', '备注已添加，部分附件上传失败', detail);
+                      }
+                    }
+                    const ok = await dispatch({
+                      type: 'tree',
+                      op: 'collabNote',
+                      id: target.id,
+                      text,
+                      ...(uploadedNotes.length > 0 ? { attachments: uploadedNotes } : {}),
+                    });
+                    if (ok) {
+                      notes.delete(target.id);
+                      setNoteDraftText('');
+                      setNoteStaged([]);
+                      setNoteError('');
+                      noteEditorRef.current?.clear();
+                    }
+                  } finally {
+                    setNoteBusy(false);
+                  }
+                };
+
+                const submitEditNote = async (entry: (typeof entries)[number]) => {
+                  if (!editingNote || noteBusy) return;
+                  const nextText = normalizeExtractedPlainText(editingNote.text).trim();
+                  const keptExisting = editingNote.existingAttachments;
+                  const staged = editingNote.stagedAttachments;
+                  if (!nextText && keptExisting.length === 0 && staged.length === 0) return;
+                  setNoteBusy(true);
+                  setEditingNote((prev) => (prev ? { ...prev, error: '' } : prev));
+                  try {
+                    let uploadedNotes: GoalNoteAttachment[] = [];
+                    if (staged.length > 0) {
+                      if (!library?.goalAttachments) {
+                        const msg = '当前环境不支持上传附件，请在桌面端添加。';
+                        setEditingNote((prev) => (prev ? { ...prev, error: msg } : prev));
+                        onNotify?.('crimson', '无法上传附件', msg);
+                        return;
+                      }
+                      const result = await uploadGoalAttachmentFiles({
+                        api: library,
+                        goalId: popup.root,
+                        files: buildUploadInputs(staged),
+                        simulated: simulatedAttachments,
+                        notify: true,
+                      });
+                      if (result.uploaded.length === 0 && result.failed.length > 0) {
+                        const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
+                        setEditingNote((prev) => (prev ? { ...prev, error: `附件上传失败，备注未保存：${detail}` } : prev));
+                        onNotify?.('crimson', '附件上传失败，备注未保存', detail);
+                        return;
+                      }
+                      uploadedNotes = result.uploaded.map((item) => ({
+                        id: item.id,
+                        name: item.name,
+                        kind: item.kind,
+                      }));
+                      if (result.failed.length > 0) {
+                        const detail = result.failed.map((f) => `${f.name}（${f.error}）`).join('；');
+                        onNotify?.('crimson', '备注已保存，部分附件上传失败', detail);
+                      }
+                    }
+                    const combinedMap = new Map<string, GoalNoteAttachment>();
+                    for (const att of [...keptExisting, ...uploadedNotes]) {
+                      if (!combinedMap.has(att.id)) combinedMap.set(att.id, att);
+                    }
+                    const finalAttachments = [...combinedMap.values()];
+                    const ok = entry.legacy
+                      ? finalAttachments.length > 0
+                        ? await dispatch({
+                            type: 'tree',
+                            op: 'collabNote',
+                            id: target.id,
+                            text: nextText,
+                            attachments: finalAttachments,
+                            clearLegacyNote: true,
+                          })
+                        : await dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch: { note: nextText } })
+                      : await dispatch({
+                          type: 'tree',
+                          op: 'editCollabNote',
+                          id: target.id,
+                          noteId: entry.id,
+                          text: nextText,
+                          attachments: finalAttachments,
+                        });
+                    if (ok) setEditingNote(null);
+                  } finally {
+                    setNoteBusy(false);
+                  }
+                };
+
+                const canSubmitNew = !noteBusy && (!!normalizeExtractedPlainText(noteDraftText).trim() || noteStaged.length > 0);
+                const hasNewDraft = notes.has(target.id) || noteDraftText.length > 0 || noteStaged.length > 0;
+
                 return (
                   <div style={{ display: 'grid', gap: '10px' }}>
                     {!!entries.length && (
                       <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '6px' }}>
                         {entries.map((entry) => {
                           const isEditing = editingNote?.id === entry.id;
+                          const canSaveEdit = Boolean(
+                            isEditing &&
+                              !noteBusy &&
+                              (normalizeExtractedPlainText(editingNote.text).trim() ||
+                                editingNote.existingAttachments.length > 0 ||
+                                editingNote.stagedAttachments.length > 0),
+                          );
                           return (
                             <div key={entry.id} style={{ fontSize: '12px', padding: '7px 9px', borderRadius: '6px', background: 'rgba(128,128,128,0.1)' }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', opacity: 0.78, marginBottom: '4px' }}>
@@ -2221,7 +2430,17 @@ export function GoalBoard({
                                       className="btn btn-sm"
                                       style={{ padding: '1px 6px', fontSize: '11px' }}
                                       disabled={noteBusy}
-                                      onClick={() => setEditingNote({ id: entry.id, text: entry.text, legacy: entry.legacy })} data-tool="command"
+                                      onClick={() =>
+                                        setEditingNote({
+                                          id: entry.id,
+                                          text: entry.text,
+                                          legacy: entry.legacy,
+                                          existingAttachments: entry.attachments ? [...entry.attachments] : [],
+                                          stagedAttachments: [],
+                                          error: '',
+                                        })
+                                      }
+                                      data-tool="command"
                                     >
                                       编辑
                                     </button>
@@ -2241,7 +2460,8 @@ export function GoalBoard({
                                         } finally {
                                           setNoteBusy(false);
                                         }
-                                      }} data-tool="command"
+                                      }}
+                                      data-tool="command"
                                     >
                                       删除
                                     </button>
@@ -2251,40 +2471,94 @@ export function GoalBoard({
                               {isEditing ? (
                                 <form
                                   style={{ display: 'grid', gap: '6px' }}
-                                  onSubmit={async (e) => {
+                                  onSubmit={(e) => {
                                     e.preventDefault();
-                                    const nextText = editingNote.text.trim();
-                                    if (!nextText || noteBusy) return;
-                                    setNoteBusy(true);
-                                    try {
-                                      const ok = entry.legacy
-                                        ? await dispatch({ type: 'tree', op: 'edit', ids: [target.id], patch: { note: nextText } })
-                                        : await dispatch({ type: 'tree', op: 'editCollabNote', id: target.id, noteId: entry.id, text: nextText });
-                                      if (ok) setEditingNote(null);
-                                    } finally {
-                                      setNoteBusy(false);
-                                    }
+                                    void submitEditNote(entry);
                                   }}
                                 >
-                                  <textarea
-                                    rows={3}
+                                  <InlineAttachmentEditor
+                                    key={`edit-note-${entry.id}`}
+                                    variant="note"
+                                    submitMode="mod-enter"
                                     maxLength={goalNoteLimit}
-                                    aria-label="编辑备注"
+                                    ariaLabel="编辑备注"
+                                    placeholder="编辑备注，可粘贴、拖入或上传附件…（Ctrl+Enter 保存）"
                                     value={editingNote.text}
                                     disabled={noteBusy}
-                                    onChange={(e) => setEditingNote({ ...editingNote, text: e.target.value })}
-                                    onKeyDown={(e) => {
-                                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
-                                        e.currentTarget.form?.requestSubmit();
-                                    }} data-tool="draft"
+                                    dataTool="draft"
+                                    autoFocus
+                                    existingAttachments={editingNote.existingAttachments}
+                                    onRemoveExistingAttachment={(attId) =>
+                                      setEditingNote((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              existingAttachments: prev.existingAttachments.filter((a) => a.id !== attId),
+                                              error: '',
+                                            }
+                                          : prev,
+                                      )
+                                    }
+                                    stagedAttachments={editingNote.stagedAttachments}
+                                    onStagedAttachmentsChange={(next) =>
+                                      setEditingNote((prev) =>
+                                        prev ? { ...prev, stagedAttachments: next, error: '' } : prev,
+                                      )
+                                    }
+                                    onChange={(nextText) =>
+                                      setEditingNote((prev) => (prev ? { ...prev, text: nextText, error: '' } : prev))
+                                    }
+                                    onSubmit={() => {
+                                      void submitEditNote(entry);
+                                    }}
+                                    onError={(msg) =>
+                                      setEditingNote((prev) => (prev ? { ...prev, error: msg } : prev))
+                                    }
                                   />
+                                  {editingNote.error && (
+                                    <small className="gt-note-error" role="alert">
+                                      {editingNote.error}
+                                    </small>
+                                  )}
                                   <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
                                     <button type="button" className="btn btn-sm" disabled={noteBusy} onClick={() => setEditingNote(null)} data-tool="command">取消</button>
-                                    <button type="submit" className="btn btn-primary btn-sm" disabled={noteBusy || !editingNote.text.trim()} data-tool="command">保存</button>
+                                    <button type="submit" className="btn btn-primary btn-sm" disabled={!canSaveEdit} data-tool="command">保存</button>
                                   </div>
                                 </form>
                               ) : (
-                                <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.text}</div>
+                                <>
+                                  {entry.text && (
+                                    <div className="gt-note-text">{entry.text}</div>
+                                  )}
+                                  {!!entry.attachments?.length && (
+                                    <div className="gt-note-attachments" aria-label="备注附件">
+                                      {entry.attachments.map((att) => (
+                                        <button
+                                          key={att.id}
+                                          type="button"
+                                          className="gt-note-att-pill"
+                                          title={`打开附件：${att.name}`}
+                                          disabled={noteBusy}
+                                          onClick={() => void openNoteAttachment(att)}
+                                          data-tool="command"
+                                        >
+                                          <span className="gt-note-att-icon" aria-hidden="true">
+                                            {att.kind === 'folder' ? (
+                                              <Folder size={12} />
+                                            ) : att.kind === 'screenshot' ? (
+                                              <ImageIcon size={12} />
+                                            ) : att.kind === 'url' ? (
+                                              <Link2 size={12} />
+                                            ) : (
+                                              <FileText size={12} />
+                                            )}
+                                          </span>
+                                          <span className="gt-note-att-name">{att.name}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </div>
                           );
@@ -2293,62 +2567,69 @@ export function GoalBoard({
                     )}
                     <form
                       className="gt-form"
-                      onSubmit={async (e) => {
+                      onSubmit={(e) => {
                         e.preventDefault();
-                        const form = e.currentTarget;
-                        const text = String(new FormData(form).get('value') || '').trim();
-                        if (!text || noteBusy) return;
-                        setNoteBusy(true);
-                        try {
-                          const ok = await dispatch({
-                            type: 'tree',
-                            op: 'collabNote',
-                            id: target.id,
-                            text,
-                          });
-                          if (ok) {
-                            notes.delete(target.id);
-                            form.reset();
-                          }
-                        } finally {
-                          setNoteBusy(false);
-                        }
+                        void submitNewNote();
                       }}
                     >
-                      <textarea
-                        key={target.id + ':' + entries.length}
-                        name="value"
-                        rows={3}
-                        aria-label="备注"
-                        placeholder="写下备注、进展或给助手的说明…（Ctrl+Enter 添加）"
+                      <InlineAttachmentEditor
+                        ref={noteEditorRef}
+                        key={`new-note-${target.id}`}
+                        variant="note"
+                        submitMode="mod-enter"
                         maxLength={goalNoteLimit}
-                        defaultValue={notes.get(target.id) ?? ''}
+                        ariaLabel="备注"
+                        placeholder="写下备注、进展或给助手的说明，可粘贴/拖入附件…（Ctrl+Enter 添加）"
+                        value={noteDraftText}
                         disabled={noteBusy}
-                        onChange={(e) => {
-                          const value = e.target.value;
-                          if (!value) notes.delete(target.id);
-                          else notes.set(target.id, value);
+                        dataTool="draft"
+                        stagedAttachments={noteStaged}
+                        onStagedAttachmentsChange={(next) => {
+                          setNoteStaged(next);
+                          if (noteError) setNoteError('');
                         }}
-                        onKeyDown={(e) => {
-                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
-                            e.currentTarget.form?.requestSubmit();
-                        }} data-tool="draft"
+                        onChange={(nextText) => {
+                          setNoteDraftText(nextText);
+                          if (noteError) setNoteError('');
+                          if (!nextText) notes.delete(target.id);
+                          else notes.set(target.id, nextText);
+                        }}
+                        onSubmit={() => {
+                          void submitNewNote();
+                        }}
+                        onError={(msg) => setNoteError(msg)}
                       />
+                      {noteError && (
+                        <small className="gt-note-error" role="alert">
+                          {noteError}
+                        </small>
+                      )}
                       <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', width: '100%' }}>
-                        {notes.has(target.id) && (
+                        {hasNewDraft && (
                           <button
                             type="button"
                             className="btn btn-sm"
                             style={{ marginLeft: 0 }}
+                            disabled={noteBusy}
                             onClick={() => {
                               notes.delete(target.id);
+                              setNoteDraftText('');
+                              setNoteStaged([]);
+                              setNoteError('');
                               close();
-                            }} data-tool="command"
+                            }}
+                            data-tool="command"
                           >
                             放弃草稿
                           </button>
                         )}
-                        <button className="btn btn-primary btn-sm" style={{ marginLeft: 0 }} disabled={noteBusy} data-tool="command">
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          style={{ marginLeft: 0 }}
+                          disabled={!canSubmitNew}
+                          data-tool="command"
+                        >
                           {noteBusy ? '添加中…' : '添加备注'}
                         </button>
                       </div>
@@ -2483,7 +2764,14 @@ export function GoalBoard({
           ))}
         </div>
       )}
-      <GoalComposer laterView={view === 'later'} waitingView={view === 'waiting' || (locked && view === 'today')} onAddTask={onAddTask} goals={goals} onSaved={showSaved}/>
+      <GoalComposer
+        laterView={view === 'later'}
+        waitingView={view === 'waiting' || (locked && view === 'today')}
+        onAddTask={onAddTask}
+        goals={goals}
+        onSaved={showSaved}
+        onNotify={onNotify}
+      />
       <div className="gt-bar">
         <div className="gt-bar-utils" role="group" aria-label="辅助工具">
           <button

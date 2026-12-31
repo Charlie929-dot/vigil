@@ -148,7 +148,7 @@ export function GoalPopover({
       if (!menu && e.key === 'Tab') {
         const focusables = Array.from(
           el.querySelectorAll<HTMLElement>(
-            'button, input, textarea, select, summary, a[href], [tabindex]:not([tabindex="-1"])',
+            'button, input:not([type="file"]):not([type="hidden"]), textarea, select, summary, a[href], [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
           ),
         ).filter((node) => !node.matches(':disabled') && node.getClientRects().length > 0);
         if (focusables.length) {
@@ -179,7 +179,7 @@ export function GoalPopover({
     document.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', place);
     const first =
-      el.querySelector<HTMLElement>('input,textarea,select') ??
+      el.querySelector<HTMLElement>('input:not([type="file"]):not([type="hidden"]),textarea,select,[contenteditable="true"]') ??
       el.querySelector<HTMLElement>(':scope > :not(header) button:not(:disabled)') ??
       el.querySelector<HTMLElement>('button:not(:disabled)');
     first?.focus({ preventScroll: true });

@@ -69,9 +69,17 @@ export function editPreviewField(state: GoalState, id: string, field: Field, now
   };
 }
 
-type TextControl = HTMLTextAreaElement | HTMLInputElement;
+type TextControl = HTMLTextAreaElement | HTMLInputElement | HTMLElement;
 function isTextControl(el: Element): el is TextControl {
-  return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && ['search', 'text'].includes(el.type));
+  return (
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLInputElement && ['search', 'text'].includes(el.type)) ||
+    (el instanceof HTMLElement && el.isContentEditable)
+  );
+}
+function readControlText(el: TextControl): string {
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) return el.value;
+  return (el.textContent ?? '').replace(/\u200b/g, '');
 }
 const drafts = new WeakMap<TextControl, { before: string; after: string }>();
 
@@ -81,17 +89,24 @@ function draftControl(el: TextControl): Injection {
   const sample = search ? '学习' : note ? '已核对原始记录，待补充访谈摘要。' :
     el.closest('.gt-split-form') ? '整理访谈提纲' : '复核调研数据';
   const previous = drafts.get(el);
-  const restore = previous && previous.after === el.value ? previous : undefined;
+  const current = readControlText(el);
+  const restore = previous && previous.after === current ? previous : undefined;
   return {
     target: '草稿', label: restore ? '恢复原草稿' : search ? '填写搜索词' : note ? '填写备注草稿' : '填写任务草稿',
     restoring: !!restore,
     run: () => {
-      const before = el.value;
+      const before = readControlText(el);
       const after = restore ? restore.before : before + (before ? ' ' : '') + sample;
-      if (el.maxLength >= 0 && after.length > el.maxLength) throw Error('草稿已达字数上限');
-      // Dispatch the same input event as typing, without submitting the form.
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, after);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+      if ((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && el.maxLength >= 0 && after.length > el.maxLength) {
+        throw Error('草稿已达字数上限');
+      }
+      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+        // Dispatch the same input event as typing, without submitting the form.
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, after);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        el.dispatchEvent(new CustomEvent('vigil-set-draft', { detail: after, bubbles: true }));
+      }
       if (restore) drafts.delete(el);
       else drafts.set(el, { before, after });
     },
