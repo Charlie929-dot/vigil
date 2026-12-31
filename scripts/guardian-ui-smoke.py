@@ -421,6 +421,12 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(page.locator('html')).to_have_attribute('data-theme','night')
     night_icons = page.locator('.orbit.docked .satellite .node-globe')
     expect(night_icons).to_have_count(4)
+    def icon_styles(icons):
+        return icons.evaluate_all("""icons => icons.map(icon => {
+          const {color, backgroundColor, backgroundImage, borderTopWidth} = getComputedStyle(icon)
+          return [color, backgroundColor, backgroundImage, borderTopWidth]
+        })""")
+    dock_styles = icon_styles(night_icons)
     assert night_icons.evaluate_all("""icons => icons.every(icon => {
       const style = getComputedStyle(icon)
       return style.backgroundImage === 'none' && style.borderTopWidth === '0px'
@@ -618,6 +624,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,di
     expect(panel.locator('.quick-panel nav')).to_have_css('background-color',home_surface)
     panel.evaluate('setNight(true)')
     expect(panel.locator('.quick-panel nav')).not_to_have_css('background-color',home_surface)
+    assert icon_styles(panel.locator('.quick-panel nav .node-globe')) == dock_styles
+    panel.evaluate('setNight(false)')
+    expect(panel.locator('.quick-panel nav')).to_have_css('background-color',home_surface)
+    assert nav_colors(panel)==home_colors
     panel.get_by_text('继续专注').click()
     panel.get_by_text('短休').click()
     expect(panel.locator('.timer-confirm')).to_be_visible()
