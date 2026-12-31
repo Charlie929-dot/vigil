@@ -560,6 +560,16 @@ export function GoalBoard({
   const [busyDay, setBusyDay] = useState(false);
   const timeline = useRef<ScheduleHandle>(null);
   const [showCalendar, setShowCalendar] = useState(false);
+  const previousRound = useRef({ locked, members: roundMembers });
+  useLayoutEffect(() => {
+    const previous = previousRound.current;
+    previousRound.current = { locked, members: roundMembers };
+    // Starting or ending a timer swaps the source of the selection.
+    if (!showCalendar || previous.locked !== locked) return;
+    const previousIds = new Set(previous.members.map(task => task.id));
+    if (roundMembers.some(task => !previousIds.has(task.id))) setShowCalendar(false);
+  }, [locked, roundMembers, showCalendar]);
+
   const [schedule, setSchedule] = useState<string[]>([]);
   useEffect(() => {
     setSchedule((prev) => {

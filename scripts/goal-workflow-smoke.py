@@ -864,9 +864,9 @@ with sync_playwright() as playwright:
     launcher = page.locator(".dev-wrench")
     for index, text in [(1, "准备明日评审"), (3, "梳理下周阅读清单"), (4, "归档上周会议纪要")]:
         page.locator(".gt-views button").nth(index).click()
-        for add in [True, False]:
+        for should_add in [True, False]:
             drop_on(".gt-views button[aria-pressed=true]")
-            if add:
+            if should_add:
                 expect(page.locator(".gt-scroll")).to_contain_text(text)
             else:
                 expect(page.locator(".gt-scroll")).not_to_contain_text(text)
@@ -931,4 +931,23 @@ with sync_playwright() as playwright:
     expect(remove).to_have_count(0)
     assert not errors, errors
     print("PASS narrow focus goal picker / long titles / remove")
+    page.close()
+    page = browser.new_page(viewport={"width": 1250, "height": 720})
+    page.set_default_timeout(8000)
+    start_study(page, errors)
+    page.locator('[data-tour="orbit-action-0"]').click()
+    board = page.locator(".gt-board")
+    field = board.get_by_label("新增今日小目标")
+    rows = board.locator(".gt-live .gt-label")
+    add("整理阅读笔记")
+    add("专注切换测试")
+    calendar = page.locator(".sc-switch .schedule-tab")
+    calendar.click()
+    button("加入专注 专注切换测试").click()
+    expect(page.locator("[data-show-focus]")).to_have_attribute("aria-pressed", "true")
+    calendar.click()
+    button("取消专注选择 专注切换测试").click()
+    expect(button("加入专注 专注切换测试")).to_be_enabled()
+    expect(calendar).to_have_attribute("aria-pressed", "true")
+    print("PASS focus navigation on add only")
     browser.close()
