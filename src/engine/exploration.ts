@@ -120,7 +120,7 @@ export const introductions: Record<Feature, string> = {
   thoughts: '只有悬浮球时，计划、更新、审批与系统提醒会变成上升气泡，点击跳转。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
-  privacy: '统一为全局主题，或单设小悬浮球与快捷面板。管理主题预设、隐私和备份。',
+  privacy: '在样式工作台调色调位置、换背景图与毛玻璃，统一主题并管理预设、隐私和备份。',
   updates: '在主界面、悬浮球或快速查找中查看更新并下载，重启后弹出更新内容。',
 };
 
@@ -283,7 +283,7 @@ export function matchesFeature(id: Feature, query: string) {
   const meta = featureSummary(id);
   const group = featureGroups.find(item => item.id === meta.group);
   const terms = [features[id], introductions[id], meta.summary, meta.shortcut, group?.label,
-    id === 'privacy' && '面板表盘 计时按钮 点选控件 自定义 CSS 导入主题 导出主题 配色 圆角 外观与基础',
+    id === 'privacy' && '统一为全局主题 面板表盘 计时按钮 点选控件 自定义 CSS 导入主题 导出主题 配色 圆角 外观与基础 小悬浮球 快捷面板 样式工作台 调色盘 自定义颜色 透明度 大小与位置 拖拽定位 图片背景 示例背景 背景虚化 毛玻璃 遮罩',
     id === 'companion' && 'vigil_status vigil-doctor doctor 自检 watchdog.sh 看门狗 VM 换代 心跳 离线',
     meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
   return query.trim().toLowerCase().replace(/\s*\+\s*/g, '+').split(/\s+/).every(word => terms.includes(word));
@@ -1243,7 +1243,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '切换日间或夜间模式',
             path: '主界面 → 偏好设置 → 外观与基础 → 主题',
             actionHint: '选择日间或夜间模式，切换配色后查看悬浮球',
-            body: '在「小悬浮球与快捷面板」点选预览中的控件，或选「统一为全局主题」清除单设和自定义 CSS。可先在「主题预设」输入名称并点「保存为预设」，点名称切换，点「删除」后确认移除。',
+            body: '在「小悬浮球与快捷面板」点选预览中的控件，或在「样式工作台」通过调色盘、大小与位置拖拽画布、图片背景（支持本地图片与内置示例）及毛玻璃虚化自由定制外观；选「统一为全局主题」可清除单设、工作台调整和自定义 CSS。可先在「主题预设」输入名称并点「保存为预设」，点名称切换，点「删除」后确认移除。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-theme"]',
             waitFor: 'click',
