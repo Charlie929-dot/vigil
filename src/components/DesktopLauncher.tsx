@@ -1,3 +1,4 @@
+import { controlColors } from '../engine/controlColors';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowUpRight, ChevronDown, Clock, Compass, Inbox, MessageSquare, Pause, Play } from 'lucide-react';
 import { freshTimer, hasProgress, isCountUp, TIMER_MODE_META } from '../engine/focusTimer';
@@ -14,7 +15,7 @@ type LauncherSide = 'left' | 'right';
 declare global {
   interface Window {
     vigilLauncher?: {
-      send(action: string): void;
+      send(action: string, colors?: Record<string, string>): void;
       subscribe(listener: (state: LauncherState | null, expanded: boolean, mode?: LauncherPanelMode, side?: LauncherSide) => void): () => void;
       onPulse?(listener: (kind: 'absorb' | 'bloom') => void): () => void;
       reportShape?(rects: Array<{ x: number; y: number; width: number; height: number }>): void;
@@ -22,7 +23,12 @@ declare global {
     };
   }
 }
-const send = (action: string) => window.vigilLauncher?.send(action);
+const send = (action: string) => {
+  const selector = { 'pick:ball': '.desktop-launcher', 'pick:panel': '.quick-panel',
+    'pick:panelButton': '.timer-toggle', 'pick:panelDial': '.quick-panel .mini-dial' }[action];
+  const target = selector && document.querySelector(selector);
+  window.vigilLauncher?.send(action, target ? controlColors(target) : undefined);
+};
 const idle = freshTimer('focus');
 
 // Electron keeps the host bounds in DIP when page zoom shrinks the CSS viewport.

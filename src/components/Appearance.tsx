@@ -1,4 +1,4 @@
-import { LookControls, LauncherPreview } from './LookControls';
+import { LookControls } from './LookControls';
 import { type LauncherEdit, launcherAreas, type LauncherArea } from '../engine/themeOptions';
 import { ThemeStudio } from './ThemeStudio';
 import { StyleStudioPanel } from './StyleStudioPanel';
@@ -177,16 +177,21 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     if (!picking) return;
-    return window.vigilDesktop?.onNavigate?.(({ saveLauncherLook: request }) => {
+    return window.vigilDesktop?.onNavigate?.(async ({ saveLauncherLook: request }) => {
       if (!request || !Object.hasOwn(launcherAreas, request.area)) return;
-      const next = { ...prefs };
-      if (request.look) next[request.area] = request.look;
-      else delete next[request.area];
+      const confirm = window.vigilDesktop?.confirmLauncherLook;
+      if (!confirm || !await confirm(request.id, 'claim').catch(() => false)) return;
       let ok = false;
-      try { save(validate(next)); ok = true; } catch { /* The editor keeps the draft for retry. */ }
-      void window.vigilDesktop?.confirmLauncherLook?.(request.id, ok);
+      try {
+        const next = validate(JSON.parse(preferences.getItem(key) || '{}'));
+        if (request.look) next[request.area] = request.look;
+        else delete next[request.area];
+        save(validate(next));
+        ok = true;
+      } catch { /* Keep the draft and leave unreadable preferences untouched. */ }
+      void confirm(request.id, ok).catch(() => {});
     });
-  }, [picking, prefs, save]);
+  }, [picking, save]);
   const [mode, launch] = useState<'css'|'pick'|LauncherArea|null>(null);
   useLayoutEffect(() => {
     if (!mode) return;
@@ -235,8 +240,7 @@ export function useLook(area?: string | null) {
 }
 
 export function AppearanceEditor({ close, theme, onTheme }: { close: () => void; theme: 'day' | 'night'; onTheme: (mode: 'day' | 'night') => void }) {
-  const { prefs, save, launch, live, studio, saveStudio, resetStudio } = useContext(Looks);
-  const displayPrefs = live ? { ...prefs, [live.area]: live.look } : prefs;
+  const { prefs, save, launch, studio, saveStudio, resetStudio } = useContext(Looks);
   const [pending, preview] = useState<{ prefs: Prefs; mode: 'day' | 'night'; styleStudio?: StyleStudioConfig }>();
   const [message, notify] = useState('');
   function download() {
@@ -267,7 +271,6 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
   const { palette = 'jade' } = resolvedLook(prefs, area);
   const overrides = Object.keys(prefs).filter(k => k !== 'all' && k !== 'css').length;
   const studioCustomized = isStyleStudioCustomized(studio);
-  const launcher = area === 'orbit' || Object.hasOwn(launcherAreas, area);
   function selectArea(next: Area) {
     setConfirmGlobal(undefined);
     setArea(next);
@@ -296,9 +299,7 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
       </select>
     </div>
     <div className="look-line look-shortcuts">
-      <button type="button" aria-pressed={launcher} onClick={() => selectArea(launcher ? 'all' : 'panel')} data-tool="command">
-        {launcher ? '返回全局主题' : '小悬浮球与快捷面板'}
-      </button>
+      <button type="button" onClick={() => { close(); launch('pick'); }} data-tool="command">点选控件</button>
       <button type="button" disabled={!overrides && !prefs.css && !studioCustomized} onClick={() => setConfirmGlobal(prefs)} data-tool="command">统一为全局主题</button>
     </div>
     {confirmGlobal === prefs && <div className="theme-import" role="group" aria-label="确认统一主题">
@@ -318,14 +319,12 @@ export function AppearanceEditor({ close, theme, onTheme }: { close: () => void;
         : local ? `${areas[area]}已单独设置` : '跟随上级 · ' + palettes[palette]}</small>
       <button type="button" disabled={!local} onClick={() => change()} data-tool="command">{area === 'all' ? '恢复默认' : '取消单设'}</button>
     </div>
-    {launcher && <LauncherPreview prefs={displayPrefs} area={area} select={part => { selectArea(part); launch(part); }}/>}
     <StyleStudioPanel config={studio} theme={theme} onChange={handleSaveStudio} onReset={resetStudio} />
     <ThemePresets prefs={prefs} mode={theme} apply={(next, mode) => {
       save(next); onTheme(mode); preview(undefined); notify(''); setError(false);
     }} />
     {prefs.css && <small>自定义 CSS 已设置，可能覆盖主题颜色。</small>}
     <div className="theme-actions">
-      <button type="button" onClick={() => { close(); launch('pick'); }} data-tool="command">点选控件</button>
       <button type="button" onClick={() => launch('css')} data-tool="command">自定义 CSS</button>
       <label>导入主题<input type="file" accept=".json,application/json" onChange={e => {
         const file = e.target.files?.[0]; e.target.value = ''; if (file) void load(file);

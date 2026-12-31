@@ -5,7 +5,7 @@
 :is(.finder,.drawer-panel,.orbit-tools)[data-shape] { border-radius: var(--radius-md); }
 .look-editor { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 .look-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-.look-line select, .look-editor button:not(:where(.launcher-preview *)) {
+.look-line select, .look-editor button {
   background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm); font-size: 12px; padding: 6px 10px; min-height: 32px;
 }
@@ -14,13 +14,13 @@
 .look-options button { color: var(--tone); background: var(--paper); padding: 10px 3px; flex-wrap: wrap; }
 .look-options i { background: var(--tone); width: 14px; height: 14px; border-radius: 50%; }
 .look-shapes { display: flex; gap: 4px; }
-.look-editor button[aria-pressed=true]:not(:where(.launcher-preview *)) { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; font-weight: 650; }
+.look-editor button[aria-pressed=true] { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; font-weight: 650; }
 .look-shapes button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .look-line small { color: var(--ink-secondary); }
 .look-editor [role=alert] { color: var(--crimson); }
 .theme-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .theme-modes .pill-choice { justify-content: center; min-height: 36px; }
-.look-editor small:not(:where(.launcher-preview .quick-panel *)) { font-size: 12px; line-height: 1.55; color: var(--ink-secondary); }
+.look-editor small { font-size: 12px; line-height: 1.55; color: var(--ink-secondary); }
 .look-editor .look-options button { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .look-editor .look-line select { color: var(--ink); }
 @container (max-width: 325px) {
@@ -63,23 +63,3 @@
 .preset-switch:hover { border-color: var(--tone); }
 
 .look-shortcuts button[aria-pressed=true] { color: var(--accent); }
-.launcher-preview { scroll-margin-block: 12px; display: grid; gap: 10px; min-width: 0; }
-.launcher-samples {
-  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 18px;
-  padding: 14px 4px; background: var(--bg); border-radius: var(--radius-md);
-}
-.launcher-samples .ball-sample { display: grid; border-radius: var(--radius-md); justify-items: center; gap: 5px; padding: 6px; border: none; background: transparent; }
-.ball-sample .desktop-launcher-tag { display: flex; align-items: center; max-width: none; }
-.launcher-samples :is(.desktop-launcher,.quick-panel,.mini-dial,button) { cursor: pointer; }
-.panel-sample { --signal: var(--accent); }
-.launcher-preview[data-selected=ball] .ball-sample,
-.launcher-preview[data-selected=panel] .quick-panel,
-.launcher-preview[data-selected=panelDial] .quick-panel .mini-dial,
-.launcher-preview[data-selected=panelButton] .timer-toggle {
-  outline: 2px solid var(--accent); outline-offset: 3px;
-}
-@container (max-width: 385px) {
-  .launcher-samples { gap: 8px; }
-  .launcher-samples .ball-sample { display: flex; }
-}
-@container (max-width: 280px) { .panel-sample { zoom: .8; } }

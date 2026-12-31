@@ -945,7 +945,7 @@ export interface VigilDesktopApi extends Partial<AttachmentAPI> {
   setFocusExpectation?: (input: FocusExpectationRequest | null) => Promise<FocusPresenceSnapshot>;
   getFocusState?: () => Promise<FocusPresenceSnapshot>;
   onFocusEvent?: (cb: (event: FocusPresenceEvent) => void) => () => void;
-  confirmLauncherLook?: (id: number, ok: boolean) => Promise<void>;
+  confirmLauncherLook?: (id: number, ok: boolean | 'claim') => Promise<boolean>;
   onOrbControl?: (listener: (action: import('./engine/launcher').LauncherControl) => void) => () => void;
   onOrbTransition?: (listener: (transition: OrbTransitionEvent) => void) => () => void;
   setOrbPassThrough: (pass: boolean) => Promise<void>;

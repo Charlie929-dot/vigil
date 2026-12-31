@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, screen } from 'electron';
 import path from 'node:path';
-import { palettes, shapes, validLauncherStyle, type LauncherArea, type LauncherEdit, type Look } from '../src/engine/themeOptions';
+import { colorFields, palettes, shapes, validLauncherStyle, type LauncherArea, type LauncherEdit, type Look } from '../src/engine/themeOptions';
 import type { LauncherState } from '../src/engine/launcher';
 
 function checked(area: LauncherArea, input: unknown): Look | undefined {
@@ -18,8 +18,9 @@ export function createLookEditor(load: (win: BrowserWindow, route: string) => vo
   owner: () => BrowserWindow | undefined, current: () => LauncherState | null, publish: () => void) {
   let win: BrowserWindow | undefined;
   let draft: LauncherEdit | undefined;
+  let colors: Record<string, string> = {};
   let serial = 0;
-  let pending: { id: number; finish: (ok: boolean) => void } | undefined;
+  let pending: { id: number; claim: () => boolean; finish: (ok: boolean) => void } | undefined;
   function close() {
     const old = win;
     win = undefined;
@@ -35,7 +36,7 @@ export function createLookEditor(load: (win: BrowserWindow, route: string) => vo
     const { area } = draft;
     if (action === 'read') {
       const { palette, shape, ball, panel, panelButton, panelDial, night } = state;
-      return { area, night, prefs: { orbit: { palette, shape }, ball, panel, panelButton, panelDial } };
+      return { area, night, colors, prefs: { orbit: { palette, shape }, ball, panel, panelButton, panelDial } };
     }
     if (action !== 'preview' && action !== 'save') return false;
     draft = { area, look: checked(area, input) };
@@ -46,18 +47,34 @@ export function createLookEditor(load: (win: BrowserWindow, route: string) => vo
     const id = ++serial;
     return new Promise<boolean>(resolve => {
       const timer = setTimeout(() => pending?.finish(false), 5000);
-      pending = { id, finish(ok) { clearTimeout(timer); pending = undefined; resolve(ok); } };
+      let claimed = false;
+      pending = { id, claim() {
+        if (claimed) return false;
+        claimed = true;
+        clearTimeout(timer);
+        return true;
+      }, finish(ok) { clearTimeout(timer); pending = undefined; resolve(ok); } };
       main.webContents.send('vigil:navigate', { saveLauncherLook: { ...draft, id } });
     });
   });
   return {
     get draft() { return draft; },
     close,
-    confirm(id: number, ok: boolean) {
-      if (pending && pending.id === id) pending.finish(ok === true);
+    confirm(id: number, ok: boolean | 'claim') {
+      if (!pending || pending.id !== id) return false;
+      if (ok === 'claim') return pending.claim();
+      pending.finish(ok === true);
+      return true;
     },
-    open(area: LauncherArea, anchor: Electron.Rectangle) {
+    open(area: LauncherArea, anchor: Electron.Rectangle, sample?: unknown) {
       if (win) return;
+      colors = {};
+      if (sample && typeof sample === 'object') {
+        for (const key of Object.keys(colorFields)) {
+          const value = (sample as Record<string, unknown>)[key];
+          if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) colors[key] = value;
+        }
+      }
       const work = screen.getDisplayMatching(anchor).workArea;
       const width = Math.min(370, work.width), height = Math.min(490, work.height);
       const right = anchor.x + anchor.width + 12;

@@ -1,3 +1,4 @@
+import { controlColors } from '../engine/controlColors';
 import { GripVertical, MousePointer2, Pipette, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { controlSize, compileTheme, controlSelector, cssLimit } from '../engine/themeCss';
@@ -31,7 +32,8 @@ function useMoveSurface() {
   };
 }
 
-export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone }: {
+export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone, initialColors }: {
+  initialColors?: Record<string, string>;
   standalone?: boolean;
   onLive: (value?: LauncherEdit) => void;
   onPicking: (active: boolean) => void;
@@ -75,24 +77,14 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
     else delete patched.custom;
     setLook(patched.palette || patched.shape || patched.custom ? patched : undefined);
   }
-  function readColors(el: Element) {
-    const computed = getComputedStyle(el);
-    const canvas = document.createElement('canvas').getContext('2d');
-    if (canvas) setColors(Object.fromEntries(['color', 'background-color', 'border-top-color'].map(prop => {
-        canvas.fillStyle = computed.getPropertyValue(prop);
-        canvas.fillRect(0, 0, 1, 1);
-        const rgb = canvas.getImageData(0, 0, 1, 1).data.slice(0, 3);
-        canvas.clearRect(0, 0, 1, 1);
-        return [prop.replace('border-top', 'border'), '#' + Array.from(rgb, c => c.toString(16).padStart(2, '0')).join('')];
-      })));
-  }
   useLayoutEffect(() => {
     if (!part) return;
+    if (standalone) { setColors(initialColors ?? {}); return; }
     const selector = { ball: '.desktop-launcher', panel: '.quick-panel', panelDial: '.quick-panel .mini-dial', panelButton: '.timer-toggle' };
-    const el = document.querySelector((pick ? '.dev-desktop-stage ' : '.look-editor ') + selector[part])
+    const el = document.querySelector('.dev-desktop-stage ' + selector[part])
       ?? document.querySelector(selector[part]);
-    readColors(el ?? dialog.current!);
-  }, [part, pick]);
+    if (el) setColors(controlColors(el));
+  }, [part, standalone, initialColors]);
   useLayoutEffect(() => {
     if (!part || (look?.custom && !validLauncherStyle(part, look.custom))) return;
     onLive({ area: part, look });
@@ -193,7 +185,7 @@ export function ThemeStudio({ prefs, save, launch, onPicking, onLive, standalone
         width: Math.round(parseFloat(computed.width)), height: Math.round(parseFloat(computed.height)), row,
         align: row ? ({ 'flex-start': 'left', 'flex-end': 'right', center: 'center' }[justify] ?? '') : computed.textAlign,
       });
-      readColors(el);
+      setColors(controlColors(el));
       select(controlSelector(el)); edit(css);
     }
     function key(e: KeyboardEvent) {

@@ -58,7 +58,7 @@ dialog.theme-studio { position:fixed; inset:12px 14px 12px auto; margin:auto 0; 
   display:flex; align-items:center; justify-content:center; gap:5px; font-size:13px; padding:7px 9px;
   border:1px solid var(--border-strong); border-radius:10px;
 }
-.theme-studio button[aria-pressed=true]:not(.launcher-preview *) { border-color:currentColor; box-shadow:inset 0 0 0 1px currentColor }
+.theme-studio button[aria-pressed=true] { border-color:currentColor; box-shadow:inset 0 0 0 1px currentColor }
 .theme-studio footer { border-top:1px solid var(--border); padding-top:12px; flex-wrap:wrap }
 @media(max-width:440px) { .theme-picker { top:52px } }
 

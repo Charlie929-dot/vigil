@@ -338,7 +338,7 @@ html:has(.launcher-thoughts-surface) body { background:transparent }
 .quick-action { display: grid; min-width: 0; }
 .quick-action .timer-toggle { min-width: 0; }
 .quick-panel .quick-action .timer-toggle { border-radius: var(--radius-md); }
-:is(.launcher-surface, .ball-sample)[data-shape=square] .desktop-launcher-tag { border-radius: var(--radius-sm); }
+.launcher-surface[data-shape=square] .desktop-launcher-tag { border-radius: var(--radius-sm); }
 
 .desktop-launcher .mini-dial { color:var(--ball-ink,var(--ink)) }
 .desktop-launcher .mini-dial .dial-clock { font-size:min(var(--ball-font,14px),calc(var(--ball-size,62px) * .26)); color:var(--ball-ink,var(--ink)) }

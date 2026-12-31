@@ -3,7 +3,7 @@ import type { LauncherArea, LauncherEdit, Look } from '../engine/themeOptions';
 import type { Prefs } from '../engine/themePresets';
 import { ThemeStudio } from './ThemeStudio';
 
-type Snapshot = { area: LauncherArea; prefs: Prefs; night: boolean };
+type Snapshot = { colors: Record<string, string>; area: LauncherArea; prefs: Prefs; night: boolean };
 declare global {
   interface Window {
     launcherEditor?: {
@@ -32,7 +32,7 @@ export function LauncherLookWindow() {
     return () => { mounted = false; };
   }, []);
   return <div className="launcher-edit-window">{initial &&
-    <ThemeStudio standalone prefs={initial.prefs} launch={initial.area} onPicking={() => {}} onLive={update}
+    <ThemeStudio standalone initialColors={initial.colors} prefs={initial.prefs} launch={initial.area} onPicking={() => {}} onLive={update}
       save={async prefs => {
         if (!await window.launcherEditor!.save(prefs[initial.area])) throw Error('Save failed');
       }}/>}
