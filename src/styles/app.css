@@ -310,6 +310,58 @@ code {
   }
 }
 
+/* Docked views share the reserved reminder row, including when both alerts are active. */
+.is-docked .notice-stack:has(.emergency-strip) {
+  width: min(680px, calc(100% - 16px));
+  flex-direction: row;
+  justify-content: center;
+  gap: 6px;
+}
+
+.notice-stack .emergency-strip {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+}
+
+.notice-stack .emergency-strip-inner {
+  flex-wrap: nowrap;
+  height: 36px;
+  padding: 3px 5px;
+  gap: 6px;
+}
+
+.notice-stack .emergency-strip-lead {
+  flex: 1 1 auto;
+  gap: 6px;
+}
+
+.notice-stack .emergency-strip-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice-stack .emergency-strip-action {
+  width: auto;
+  padding: 4px 9px;
+}
+
+@media (max-width: 620px) {
+  .notice-stack .emergency-action-prefix,
+  .notice-stack .emergency-strip-icon {
+    display: none;
+  }
+
+  .notice-stack:has(.emergency-strip) .reminder-expand {
+    flex: none;
+    width: 36px;
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+  }
+}
+
 .workspace {
   flex: 1;
   max-width: 1180px;
@@ -6508,7 +6560,7 @@ button.ag-zen-badge.is-dnd.is-active {
 
 .ag-zen-settings-popover {
   width: min(416px, calc(100% - 24px));
-  max-height: min(82vh, 560px);
+  max-height: min(82vh, 560px, calc(100% - 28px));
   overflow-y: auto;
   gap: 10px;
 }

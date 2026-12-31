@@ -1951,6 +1951,39 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const showGuardianTree = mountedTabs.guardian || tab === 'guardian';
   const showRulesTree = mountedTabs.rules || tab === 'rules' || hasRulesOverlayTrigger;
   const showReviewTree = mountedTabs.review || tab === 'review';
+  const emergencyStrip = emergencyActive && (
+    <div className="emergency-strip" role="alert">
+      <div className="emergency-strip-inner">
+        <div className="emergency-strip-lead">
+          <span className="emergency-strip-icon" aria-hidden="true">
+            <AlertTriangle size={16} strokeWidth={2.2} />
+          </span>
+          <span className="emergency-strip-text" title={snapshot.emergency.selfGranted ? snapshot.emergency.target : undefined}>
+            {snapshot.emergency.selfGranted ? (
+              <>离线自律放行生效中<span className="emergency-strip-detail"> · 仅限 {snapshot.emergency.target}</span></>
+            ) : (
+              <>全局应急放行生效中<span className="emergency-strip-detail"> · 全部应用与网站</span></>
+            )}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="emergency-strip-action"
+          onClick={async () => {
+            try {
+              await client.cancelEmergency();
+              pushToast('emerald', '已恢复常规守护');
+            } catch (err) {
+              pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
+            }
+          }} data-tool="command"
+        >
+          <ShieldCheck size={14} strokeWidth={2.2} aria-hidden="true" />
+          <span className="emergency-action-prefix">急事办完，</span>恢复守护
+        </button>
+      </div>
+    </div>
+  );
   return (
     <div
       data-desktop={runtime.isDesktop}
@@ -2000,39 +2033,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         absorbPulse={orbAbsorbTick}
         progress={timer.endsAt && !isCountUp(timer) ? Math.min(1, timerSecondsLeft / timerTotalSeconds(timer, timerDurations)) : 0}
         clock={timer.endsAt || (timer.deadlineAt && focusing) ? clockLabel(timerSecondsLeft) : ''} timer={timer} actOnTimer={actOnTimer}/>
-      {emergencyActive && (
-        <div className="emergency-strip" role="alert">
-          <div className="emergency-strip-inner">
-            <div className="emergency-strip-lead">
-              <span className="emergency-strip-icon" aria-hidden="true">
-                <AlertTriangle size={16} strokeWidth={2.2} />
-              </span>
-              <span className="emergency-strip-text">
-                {snapshot.emergency.selfGranted ? (
-                  <>离线自律放行生效中<span className="emergency-strip-detail"> · 仅限 {snapshot.emergency.target}</span></>
-                ) : (
-                  <>全局应急放行生效中<span className="emergency-strip-detail"> · 全部应用与网站</span></>
-                )}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="emergency-strip-action"
-              onClick={async () => {
-                try {
-                  await client.cancelEmergency();
-                  pushToast('emerald', '已恢复常规守护');
-                } catch (err) {
-                  pushToast('crimson', '恢复守护失败', err instanceof Error ? err.message : undefined);
-                }
-              }} data-tool="command"
-            >
-              <ShieldCheck size={14} strokeWidth={2.2} aria-hidden="true" />
-              急事办完，恢复守护
-            </button>
-          </div>
-        </div>
-      )}
+      {tab === null && emergencyStrip}
 
       {pendingAppChanges.length > 0 && !appChangeModalOpen && !zenSession.zenDndActive && (
         <div className="app-change-banner" role="status" data-tour="app-change-banner">
@@ -2096,6 +2097,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       )}
 
       <div className="notice-stack" inert={reminderPaused}>
+        {tab !== null && emergencyStrip}
         <PlanReminder
           goals={goals}
           busy={focusing || timer.mode !== 'focus'}

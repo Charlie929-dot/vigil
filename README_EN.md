@@ -126,6 +126,8 @@ Run `npm run dev` for the browser desktop simulator. F8 → 场景 → 完整工
 
 ## Editing and signing rules
 
+In Guard Rules → App Groups, drag an app onto an existing group or either **New app group** button. Protected processes such as browsers show a warning and stay in place.
+
 With the external assistant enabled, turn on 规则协作 for a trusted paired assistant in 偏好设置 → 外部助手. Either side can propose a change; `rules` returns the editable-field schema (including the block-page title and message) and limits. Rule permissions support three levels (`off`, `collab`, `auto`): in `auto` mode, valid assistant `propose_rules` updates are signed and applied immediately without requiring per-change clicks; in `collab` mode, the other side must approve within 30 minutes. Existing peers upgrade conservatively to `collab`. Guardian verifies the original version and signs the change locally. Chat, reminders and supervision stay with the assistant. See the [HTTP and MCP examples](docs/LOCAL_GUARDIAN.md#助手操作).
 
 Open 守护规则 to edit schedules, application groups and websites. Select 核对变更 to review the draft, then 签名并应用 to sign and apply it. Drafts support undo and survive tab changes until you quit. The current rules stay active until signing. Signing ends any active group extension.

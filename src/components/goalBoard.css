@@ -836,6 +836,24 @@
     margin-top: 12px;
   }
 }
+@media (max-width: 740px), (max-height: 560px) {
+  .today-page .card .ag-popover-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+  }
+  .today-page .card .ag-glass-popover,
+  .today-page .card .ag-floating-center {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(360px, calc(100vw - 24px));
+    max-height: min(82dvh, 520px);
+    z-index: 60;
+  }
+}
 @media (max-width: 740px) {
   .app-shell .workspace[data-view='today'] {
     padding: 8px;
@@ -925,22 +943,6 @@
   .today-page .card .ag-circle-tool {
     width: 34px;
     height: 34px;
-  }
-  .today-page .card .ag-popover-scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 59;
-  }
-  .today-page .card .ag-glass-popover,
-  .today-page .card .ag-floating-center {
-    position: fixed;
-    left: 50%;
-    top: 50%;
-    bottom: auto;
-    transform: translate(-50%, -50%);
-    width: min(360px, calc(100vw - 24px));
-    max-height: min(82dvh, 520px);
-    z-index: 60;
   }
   .gt-board .gt-empty {
     padding: 16px 10px;
