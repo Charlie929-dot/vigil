@@ -5,9 +5,14 @@ import { MemoPanel, type MemoController } from './FocusMemo';
 import { GoalBoard, type GoalCommand } from './GoalBoard';
 
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { hasMinimizeAction, triggerMinimizeAction } from '../engine/devDesktopBridge';
-import { enterAppFullscreen, exitAppFullscreen, type ZenFullscreenStatus } from '../engine/fullscreen';
+import {
+  enterAppFullscreen,
+  exitAppFullscreen,
+  waitForFullscreenViewport,
+  type ZenFullscreenStatus,
+} from '../engine/fullscreen';
 import {
   formatAutoEnterDelay,
   loadZenLayers,
@@ -272,7 +277,12 @@ export function TodayView({
   const [zenSettingsOpen, setZenSettingsOpen] = useState(false);
   const [lockPulseKey, setLockPulseKey] = useState(0);
   const [fullscreenState, setFullscreenState] = useState<ZenFullscreenStatus>('idle');
+  const fullscreenStateRef = useRef<ZenFullscreenStatus>('idle');
+  fullscreenStateRef.current = fullscreenState;
+  const [zenPhase, setZenPhase] = useState<'closed' | 'entering' | 'open' | 'exiting'>('closed');
   const zenOpenRef = useRef(false);
+  const zenTransitionSeqRef = useRef(0);
+  const zenTransitionCancelRef = useRef<(() => void) | null>(null);
   const pureHintTimer = useRef<number | null>(null);
 
   // Soundscape state hydrated from singleton engine
@@ -381,40 +391,93 @@ export function TodayView({
     setLockPulseKey((k) => k + 1);
   }, []);
 
+  const focusZenToggle = useCallback(() => {
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-tour="zen-btn"]')?.focus());
+  }, []);
+
   function closeZen() {
     if (zenLocked) {
       pulseLockControl();
       return;
     }
     if (!zenSession.closeZen()) return;
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-tour="zen-btn"]')?.focus());
   }
 
   // Synchronize fullscreen & pure mode whenever Zen opens (manually or via auto-enter sleep) or closes.
-  useEffect(() => {
+  // Hold the portal across native fullscreen resize so neither entering nor exiting flashes
+  // intermediate layouts at the wrong window dimensions.
+  useLayoutEffect(() => {
     if (zen && !zenOpenRef.current) {
       zenOpenRef.current = true;
+      const seq = ++zenTransitionSeqRef.current;
+      zenTransitionCancelRef.current?.();
+      zenTransitionCancelRef.current = null;
+      const prevWidth = window.innerWidth;
+      const prevHeight = window.innerHeight;
       setEditingIntention(false);
       setZenSettingsOpen(false);
       if (zenSession.zenInitialPure) {
         enterPureMode();
       }
+      setZenPhase('entering');
+      fullscreenStateRef.current = 'pending';
       setFullscreenState('pending');
       void enterAppFullscreen().then((next) => {
-        if (zenOpenRef.current) setFullscreenState(next);
+        if (seq !== zenTransitionSeqRef.current || !zenOpenRef.current) return;
+        fullscreenStateRef.current = next;
+        setFullscreenState(next);
+        if (next === 'native') {
+          zenTransitionCancelRef.current = waitForFullscreenViewport(() => {
+            if (seq === zenTransitionSeqRef.current && zenOpenRef.current) {
+              zenTransitionCancelRef.current = null;
+              setZenPhase('open');
+            }
+          }, { prevWidth, prevHeight, timeoutMs: 140 });
+        } else {
+          const raf = window.requestAnimationFrame(() => {
+            if (seq === zenTransitionSeqRef.current && zenOpenRef.current) {
+              zenTransitionCancelRef.current = null;
+              setZenPhase('open');
+            }
+          });
+          zenTransitionCancelRef.current = () => window.cancelAnimationFrame(raf);
+        }
       });
     } else if (!zen && zenOpenRef.current) {
       zenOpenRef.current = false;
+      const seq = ++zenTransitionSeqRef.current;
+      zenTransitionCancelRef.current?.();
+      zenTransitionCancelRef.current = null;
+      const wasNative = fullscreenStateRef.current === 'native';
+      const prevWidth = window.innerWidth;
+      const prevHeight = window.innerHeight;
       unlockPress.current = false;
       clearUnlockResetTimer();
       exitPureMode();
       setEditingIntention(false);
       setZenGoalPickerOpen(false);
       setZenSettingsOpen(false);
+      fullscreenStateRef.current = 'idle';
       setFullscreenState('idle');
-      void exitAppFullscreen();
+      if (!wasNative) {
+        setZenPhase('closed');
+        void exitAppFullscreen();
+        focusZenToggle();
+      } else {
+        setZenPhase('exiting');
+        void exitAppFullscreen().finally(() => {
+          if (seq !== zenTransitionSeqRef.current || zenOpenRef.current) return;
+          zenTransitionCancelRef.current = waitForFullscreenViewport(() => {
+            if (seq === zenTransitionSeqRef.current && !zenOpenRef.current) {
+              zenTransitionCancelRef.current = null;
+              setZenPhase('closed');
+              focusZenToggle();
+            }
+          }, { prevWidth, prevHeight, timeoutMs: 160 });
+        });
+      }
     }
-  }, [zen, zenSession.zenInitialPure, zenSession.zenAutoEntered, zenSession.zenLocked, clearUnlockResetTimer, enterPureMode, exitPureMode, showPureHint]);
+  }, [zen, zenSession.zenInitialPure, zenSession.zenAutoEntered, zenSession.zenLocked, clearUnlockResetTimer, enterPureMode, exitPureMode, focusZenToggle, showPureHint]);
 
   // Close popovers and blur focused controls when keyboard lock engages.
   useEffect(() => {
@@ -467,6 +530,8 @@ export function TodayView({
   }, [pendingSwitch, closePendingSwitch]);
 
   useEffect(() => () => {
+    zenTransitionCancelRef.current?.();
+    zenTransitionCancelRef.current = null;
     if (!zenOpenRef.current) return;
     zenOpenRef.current = false;
     void exitAppFullscreen();
@@ -1527,10 +1592,23 @@ export function TodayView({
     </div>
   );
 
+  const effectiveZenPhase = zen
+    ? (zenPhase === 'open' ? 'open' : 'entering')
+    : (zenPhase === 'exiting' ? 'exiting' : 'closed');
+  const showZenPortal = effectiveZenPhase !== 'closed';
+  const isDesktopHost = typeof window !== 'undefined' && Boolean(window.vigilDesktop);
+
   return (
     <div className="today-page" data-guided={inTour || undefined}>
-      {zen && createPortal(
-        <div className="zen-backdrop is-afterglow" ref={modalFocus} role="dialog" aria-modal="true" aria-label="沉浸专注模式">
+      {showZenPortal && createPortal(
+        <div
+          className={`zen-backdrop is-afterglow${effectiveZenPhase === 'entering' ? ' is-entering' : effectiveZenPhase === 'exiting' ? ' is-exiting' : ''}`}
+          data-desktop={isDesktopHost ? 'true' : undefined}
+          ref={zen ? modalFocus : undefined}
+          role="dialog"
+          aria-modal="true"
+          aria-label="沉浸专注模式"
+        >
           {focusMemo?.panel && !zenLocked ? <MemoPanel memo={focusMemo} leaveZen={closeZen}/> : renderAfterglowStage(true)}
           {pureHint && (
             <div className="ag-pure-hint" role="status">{pureHint}</div>

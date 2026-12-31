@@ -137,18 +137,55 @@ export function useFocusSkin() {
   return [resolvedChoice, setChoice, status, pack, refreshPack] as const;
 }
 
+interface CachedBlobUrl {
+  url: string;
+  refs: number;
+  revokeTimer?: ReturnType<typeof setTimeout>;
+}
+
+const blobUrlCache = new WeakMap<Blob, CachedBlobUrl>();
+const BLOB_REVOKE_GRACE_MS = 1000;
+
+function acquireBlobUrl(blob: Blob): string {
+  const existing = blobUrlCache.get(blob);
+  if (existing) {
+    if (existing.revokeTimer !== undefined) {
+      clearTimeout(existing.revokeTimer);
+      existing.revokeTimer = undefined;
+    }
+    existing.refs += 1;
+    return existing.url;
+  }
+  const url = URL.createObjectURL(blob);
+  blobUrlCache.set(blob, { url, refs: 1 });
+  return url;
+}
+
+function releaseBlobUrl(blob: Blob): void {
+  const entry = blobUrlCache.get(blob);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs > 0) return;
+  entry.revokeTimer = setTimeout(() => {
+    if (entry.refs > 0) return;
+    blobUrlCache.delete(blob);
+    URL.revokeObjectURL(entry.url);
+  }, BLOB_REVOKE_GRACE_MS);
+}
+
 function LocalMedia({ skin }: { skin: Background }) {
-  const [url, setUrl] = useState('');
   const media = skin.media;
+  const activeBlob = media && !(skin.still && media.kind === 'gif') ? media.blob : null;
+  const [url, setUrl] = useState(() => (activeBlob ? (blobUrlCache.get(activeBlob)?.url ?? '') : ''));
   useLayoutEffect(() => {
-    if (!media || (skin.still && media.kind === 'gif')) {
+    if (!activeBlob) {
       setUrl('');
       return;
     }
-    const source = URL.createObjectURL(media.blob);
+    const source = acquireBlobUrl(activeBlob);
     setUrl(source);
-    return () => URL.revokeObjectURL(source);
-  }, [media, skin.still]);
+    return () => releaseBlobUrl(activeBlob);
+  }, [activeBlob]);
   const style = { opacity: 1 - skin.dim / 100 };
   return <div className="focus-photo-base" aria-hidden="true">
     {media?.kind === 'video'

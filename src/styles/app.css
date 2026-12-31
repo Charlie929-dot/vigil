@@ -5362,6 +5362,33 @@ input.text-input[type="time"] {
 .zen-backdrop.is-afterglow {
   padding: 0;
   background: #1c2329;
+  contain: layout paint style;
+}
+
+.zen-backdrop.is-afterglow .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer) {
+  transition: opacity 110ms ease-out;
+}
+
+.zen-backdrop.is-afterglow.is-entering .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer) {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+.zen-backdrop.is-afterglow.is-exiting {
+  pointer-events: none;
+}
+
+.zen-backdrop.is-afterglow.is-exiting .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer) {
+  opacity: 0;
+  transition: opacity 70ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zen-backdrop.is-afterglow .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer),
+  .zen-backdrop.is-afterglow.is-exiting .afterglow-stage > :is(.afterglow-top, .afterglow-center, .afterglow-footer) {
+    transition: none;
+  }
 }
 
 .afterglow-vignette {

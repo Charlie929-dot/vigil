@@ -69,6 +69,19 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(src).toMatch(/\.ag-time > \[role=timer\]\s*\{[^}]*pointer-events:\s*none/s);
   });
 
+  it('全屏进出同步视口尺寸，并在桌面透明窗口禁用全屏毛玻璃重采样', () => {
+    const view = read('./TodayView.tsx');
+    const appCss = read('../styles/app.css');
+    const dsCss = read('../styles/design-system.css');
+    expect(view).toContain('waitForFullscreenViewport');
+    expect(view).toContain("effectiveZenPhase === 'entering'");
+    expect(view).toContain("effectiveZenPhase === 'exiting'");
+    expect(view).toContain("data-desktop={isDesktopHost ? 'true' : undefined}");
+    expect(appCss).toContain('.zen-backdrop.is-afterglow.is-entering');
+    expect(appCss).toContain('.zen-backdrop.is-afterglow.is-exiting');
+    expect(dsCss).toContain('.zen-backdrop[data-desktop=true]');
+  });
+
   it('goalBoard.css 与 goals.css 保障零跳动纯净模式、窄屏按钮不重叠与拖拽不塌陷', () => {
     const boardCss = read('./goalBoard.css');
     const goalsCss = read('../styles/goals.css');
