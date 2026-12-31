@@ -410,10 +410,18 @@ export function DevAssistantPreview({ close, goals, state }: {
               emergency: Boolean(peer?.emergency),
             },
             todayGoals: writable && peer
-              ? {status:'complete', ...readGoalPage(state, {action:'vigil_list_goals'}, {peerId:peer.id,scope:'all'})}
+              ? {status:'complete', ...readGoalPage(state, {action:'vigil_list_goals', status:'active', summary:true}, {peerId:peer.id,scope:'all'})}
               : {status:'denied'},
             ...(peer?.emergency ? { pendingEmergency: [] } : {}),
-            conflictExample: { code: 'CONFLICT_REVISION', retryable: true, currentRevision: 5 },
+            conflictExample: {
+              status: 'failed',
+              error: 'REVISION_CONFLICT',
+              retryable: false,
+              currentRevision: 5,
+              revisionField: 'baseRevision',
+              latestSnapshot: { rootId: 'goal-1', revision: 5, name: '写周报', done: false, childCount: 2 },
+            },
+            rateLimitExample: { code: 'QUEUE_FULL', retryable: true, retryAfterMs: 5000 },
           }, null, 2)}
         </pre>
       </section>

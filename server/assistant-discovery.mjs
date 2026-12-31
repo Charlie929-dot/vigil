@@ -92,7 +92,8 @@ export function discover(context) {
     changes:[
       '按当前授权与桌面在线状态返回可用工具；桌面离线时仍支持目标离线持久化排队（queued_offline）与只读快照。',
       '统一备注流（notes/note）：vigil_update_goal 支持免 baseRevision 纯追加备注或批量修改，不再拆分独立协作备注概念。',
-      '减少工具调用：todayGoals 随附全量活跃目标与完整备注，vigil_status 内联 targets 与 rules，目标读写默认等待桌面同步返回。',
+      '接口减负与过滤：todayGoals 默认精简为根目标摘要与计数，写操作与 batch 回执不再附带全量 todayGoals；vigil_list_goals 支持 rootId、summary、fields 过滤（按 rootId/parentId 查树，不按名字猜）。',
+      '错误诊断增强：REVISION_CONFLICT 回带目标最新快照 latestSnapshot（不盲覆盖），限流与队列满错误补充 retryAfterMs 字段。',
       '支持在事件流中实时推送目录与权限变更（event: catalog）。',
     ],
     instructions:instructionsFor(tools),

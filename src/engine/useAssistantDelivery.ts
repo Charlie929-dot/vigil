@@ -36,6 +36,9 @@ export async function deliverAssistantRequest(request: Request, manage: Manage, 
       reply.currentRevision = error.currentRevision;
       if ('rootId' in error) reply.rootId = error.rootId;
       reply.revisionField = error.revisionField;
+      if ('latestSnapshot' in error && error.latestSnapshot && typeof error.latestSnapshot === 'object' && !Array.isArray(error.latestSnapshot)) {
+        reply.latestSnapshot = error.latestSnapshot;
+      }
     }
     reply.error = /^[A-Z_]{2,80}$/.test(code) ? code : 'DESKTOP_REJECTED';
   }

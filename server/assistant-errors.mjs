@@ -18,6 +18,9 @@ export function assistantError(statusCode, code, message, extra = {}) {
     message,
     retryable: typeof extra.retryable === 'boolean' ? extra.retryable : (statusCode === 429 || statusCode === 503),
   };
+  if (statusCode === 429 && !(typeof extra.retryAfterMs === 'number' && Number.isFinite(extra.retryAfterMs) && extra.retryAfterMs > 0)) {
+    details.retryAfterMs = 5000;
+  }
   for (const [k, v] of Object.entries(extra)) {
     if (v !== undefined && k !== 'retryable') details[k] = v;
   }

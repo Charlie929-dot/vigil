@@ -72,6 +72,7 @@ const LIMIT_REGISTRY = {
   GOAL_OFFLINE_SNAPSHOT_MAX_BYTES: 'internal',
   GOAL_ATTACHMENT_SUMMARY_MAX_ITEMS: 'internal',
   GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH: 'internal',
+  GOAL_CONFLICT_SNAPSHOT_MAX_BYTES: 'internal',
   FOCUS_EXPECTED_MAX_DOMAINS: 'internal',
   FOCUS_EXPECTED_MAX_PROCESSES: 'internal',
   FOCUS_MAX_GOAL_IDS: 'internal',
@@ -84,6 +85,7 @@ const LIMIT_REGISTRY = {
   COMPANION_ONLINE_WINDOW_MS: 'prompt_and_schema',
   ASSISTANT_WAIT_MAX_MS: 'prompt_and_schema',
   GOAL_MAX_ITEMS: 'prompt_and_schema',
+  GOAL_LIST_FIELDS: 'prompt_and_schema',
   ATTACHMENT_CHUNK_BYTES: 'cross_layer',
   GOAL_ID_MIN_LENGTH: 'prompt_and_schema',
   GOAL_ID_MAX_LENGTH: 'prompt_and_schema',
@@ -273,5 +275,29 @@ describe('closed-world server, prompt and doc surface contracts', () => {
     expect(typeof VIGIL_PROTOCOL_VERSION).toBe('number');
     const mcpSrc = readRepo('server/companion-mcp.mjs');
     expect(mcpSrc).toMatch(/typeof data\.apiVersion === 'number'[\s\S]{0,80}String\(data\.apiVersion\)/);
+  });
+
+  it('validates every published inputSchema.examples entry across high-frequency tools', () => {
+    const fullTools = discover(FULL_PEER).tools;
+    const expectedExampleTools = [
+      'vigil_list_goals', 'vigil_focus_history', 'vigil_create_goal', 'vigil_update_goal',
+      'vigil_move_goal', 'vigil_delete_goal', 'vigil_restore_goal', 'vigil_goal_receipt',
+      'vigil_status', 'vigil_submit', 'vigil_query', 'vigil_confirm', 'vigil_revoke_grant',
+      'vigil_propose_rules', 'vigil_emergency_decide', 'vigil_request_quit', 'vigil_approve_quit',
+    ];
+    for (const toolName of expectedExampleTools) {
+      const tool = fullTools.find((t) => t.name === toolName);
+      expect(tool, `missing tool ${toolName}`).toBeTruthy();
+      expect(Array.isArray(tool.inputSchema.examples) && tool.inputSchema.examples.length > 0, `${toolName} missing inputSchema.examples`).toBe(true);
+    }
+    for (const tool of fullTools) {
+      if (!Array.isArray(tool.inputSchema?.examples)) continue;
+      for (const example of tool.inputSchema.examples) {
+        expect(
+          () => dispatchOperation(() => ({ ok: true }), fullTools, tool.name, example),
+          `invalid schema example for ${tool.name}: ${JSON.stringify(example)}`,
+        ).not.toThrow();
+      }
+    }
   });
 });
