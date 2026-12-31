@@ -23,44 +23,55 @@ describe('今日小目标', () => {
     expect(state.goals.map(g => g.id)).toEqual(['three', 'one', 'two', 'mine']);
   });
 
-  it('promotes an explicit order mode change without reordering the steps', () => {
+  it('preserves goal and step order on explicit order mode change', () => {
     const { state } = setup([{ ...root, id: 'other' }, root, step, { ...step, id: 'next', done: false }]);
     updateGoals(state, { type: 'split', parentId: root.id, names: [], ordered: true }, now);
-    expect(activeTasks(state).map(t => t.id)).toEqual(['mine', 'step', 'next', 'other']);
+    expect(activeTasks(state).map(t => t.id)).toEqual(['other', 'mine', 'step', 'next']);
   });
 
-  it('promotes edits without disturbing manual order on fold, no-op or timed changes', () => {
+  it('inserts new untimed roots first while preserving order on edit, toggle, reopen and split', () => {
     const { state } = setup([root, { ...root, id: 'b' }, { ...root, id: 'c', plan: now }]);
     const ids = () => state.goals.map(g => g.id);
     const edit = (id: string, name: string) =>
       updateGoals(state, { type: 'tree', op: 'edit', ids: [id], patch: { name } }, now);
+    updateGoals(state, { type: 'add', id: 'fresh', name: '新目标' }, now);
+    expect(ids()).toEqual(['fresh', 'mine', 'b', 'c']);
     edit('b', 'changed');
-    expect(ids()).toEqual(['b', 'mine', 'c']);
-    updateGoals(state, { type: 'tree', op: 'move', id: 'b', target: 'mine', place: 'after' }, now);
+    expect(ids()).toEqual(['fresh', 'mine', 'b', 'c']);
+    updateGoals(state, { type: 'tree', op: 'batchEdit', edits: [{ ids: ['b'], patch: { name: 'batch' } }] }, now);
+    expect(ids()).toEqual(['fresh', 'mine', 'b', 'c']);
+    updateGoals(state, { type: 'toggle', id: 'b' }, now);
+    updateGoals(state, { type: 'reopen', id: 'b' }, now);
+    expect(ids()).toEqual(['fresh', 'mine', 'b', 'c']);
+    updateGoals(state, { type: 'split', parentId: 'b', names: ['子一', '子二'], ordered: false }, now);
+    expect(ids()).toEqual(['fresh', 'mine', 'b', 'c']);
+    expect(latest(state.goals[2]).items.slice(1).map(t => t.name)).toEqual(['子一', '子二']);
+    updateGoals(state, { type: 'tree', op: 'move', id: 'b', target: 'mine', place: 'before' }, now);
     updateGoals(state, { type: 'tree', op: 'edit', ids: ['b'], patch: { folded: true } }, now);
-    edit('b', 'changed');
     edit('c', 'scheduled');
-    expect(ids()).toEqual(['mine', 'b', 'c']);
+    expect(ids()).toEqual(['fresh', 'b', 'mine', 'c']);
   });
 
-  it.each([true, false])('keeps new siblings together and respects ordered=%s', ordered => {
+  it.each([true, false])('appends imported subtasks after existing siblings and preserves order on edit (ordered=%s)', ordered => {
     const { state } = setup([{ ...root, ordered }, { ...step, done: false }]);
     updateGoals(state, { type: 'tree', op: 'import', parentId: root.id, text: 'A\n  B\nC' }, now);
     const names = () => activeTasks(state).slice(1).map(t => t.name);
-    expect(names()).toEqual(ordered ? [step.name, 'A', 'B', 'C'] : ['A', 'B', 'C', step.name]);
-    updateGoals(state, { type: 'tree', op: 'edit', ids: [step.id], patch: { name: 'D' } }, now, 'assistant');
-    expect(names()).toEqual(['D', 'A', 'B', 'C']);
+    expect(names()).toEqual([step.name, 'A', 'B', 'C']);
+    const idA = activeTasks(state).find(t => t.name === 'A')!.id;
+    updateGoals(state, { type: 'tree', op: 'edit', ids: [idA], patch: { name: 'A1' } }, now, 'assistant');
+    expect(names()).toEqual([step.name, 'A1', 'B', 'C']);
     expect(latest(state.goals[0]).items[3].parentId).toBe(latest(state.goals[0]).items[2].id);
   });
 
-  it('promotes assistant renames and appends only on first delivery', () => {
+  it('preserves goal order on assistant rename and appends subtasks at the end', () => {
     const { state, send } = setup();
     send(add, { ...add, goalId: 'two', seq: 2 }, { ...rename, seq: 3 });
-    expect(state.goals[0].id).toBe('one');
+    expect(state.goals.map(g => g.id)).toEqual(['two', 'one']);
     const append: GoalEvent = { ...add, action: 'append_goal', baseRevision: 2, seq: 4, name: 'A' };
     send(append, { ...append, baseRevision: 3, seq: 5, name: 'B' });
     send(append);
-    expect(latest(state.goals[0]).items.slice(1).map(t => t.name)).toEqual(['B', 'A']);
+    expect(state.goals.map(g => g.id)).toEqual(['two', 'one']);
+    expect(latest(state.goals[1]).items.slice(1).map(t => t.name)).toEqual(['A', 'B']);
   });
 
   it('preserves migrated order, namesakes and completed steps without fabricating past actions', () => {

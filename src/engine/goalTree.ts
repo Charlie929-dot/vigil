@@ -1,8 +1,8 @@
 import { checkDay, localDay, goalDays } from './goalDays';
-import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, prioritizeGoals, record, type GoalState, type Goal } from './goals';
+import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import { GOAL_COLLAB_NOTES_MAX_PER_TASK } from '../../server/limits.js';
-import type { FocusTask as Task, GoalCollabNote } from '../types';
+import type { FocusTask as Task, GoalCollabNote, GoalNoteAttachment } from '../types';
 
 export function revealGoal(tasks: Task[], id: string, folds: Map<string, boolean>) {
   const parents = new Map(tasks.map(task => [task.id, task.parentId]));
@@ -47,8 +47,8 @@ export type TreeAction = { type: 'tree' } & (
   | { op: 'move'; id: string; target?: string; place: 'before' | 'after' | 'inside' | 'active' | 'backlog' }
   | { op: 'round'; roundId?: string; startedAt?: number; inProgress?: boolean; credits?: Map<string, number>; seconds: number; ids: string[]; name: string }
   | { op: 'note'; at?: number; note: string }
-  | { op: 'collabNote'; id: string; text: string; actor?: string; actorId?: string }
-  | { op: 'editCollabNote'; id: string; noteId: string; text: string }
+  | { op: 'collabNote'; id: string; text: string; actor?: string; actorId?: string; attachments?: GoalNoteAttachment[]; clearLegacyNote?: boolean }
+  | { op: 'editCollabNote'; id: string; noteId: string; text: string; attachments?: GoalNoteAttachment[] }
   | { op: 'deleteCollabNote'; id: string; noteId: string }
 );
 export function needsTime(t: Task) {
@@ -155,6 +155,28 @@ export function accrueCredits(credits: Map<string, number>, ids: string[], secon
   }
 }
 
+const validNoteAttachmentKinds = new Set<GoalNoteAttachment['kind']>(['file', 'folder', 'url', 'screenshot']);
+
+function cleanNoteAttachments(raw?: GoalNoteAttachment[]): GoalNoteAttachment[] | undefined {
+  if (!raw?.length) return undefined;
+  const seen = new Set<string>();
+  const list: GoalNoteAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item.id !== 'string' || !item.id.trim() || typeof item.name !== 'string' || !item.name.trim()) continue;
+    if (!validNoteAttachmentKinds.has(item.kind)) continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    list.push({ id: item.id, name: item.name, kind: item.kind });
+  }
+  return list.length ? list : undefined;
+}
+
+function sameNoteAttachments(a?: GoalNoteAttachment[], b?: GoalNoteAttachment[]) {
+  if (!a?.length && !b?.length) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((item, i) => item.id === b[i].id && item.name === b[i].name && item.kind === b[i].kind);
+}
+
 export function changeTree(s: GoalState, a: TreeAction, now: number) {
   const all = activeTasks(s);
   function create(rows: Task[]) {
@@ -172,7 +194,8 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   }
   if (a.op === 'collabNote') {
     const text = a.text.trim();
-    if (!text || text.length > goalNoteLimit)
+    const attachments = cleanNoteAttachments(a.attachments);
+    if ((!text && !attachments?.length) || text.length > goalNoteLimit)
       throw Error(`备注需为 1–${goalNoteLimit} 字`);
     const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
     if (!g) throw Error('目标已移除');
@@ -182,28 +205,46 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       actor: a.actor?.trim() || '我',
       ...(a.actorId ? { actorId: a.actorId } : {}),
       text,
+      ...(attachments ? { attachments } : {}),
     };
     const next = latest(g).items.map((t) => {
       if (t.id !== a.id) return t;
-      const list = [...(t.collabNotes ?? []), entry].slice(-GOAL_COLLAB_NOTES_MAX_PER_TASK);
-      return { ...t, collabNotes: list };
+      const list = a.clearLegacyNote
+        ? [entry, ...(t.collabNotes ?? [])].slice(0, GOAL_COLLAB_NOTES_MAX_PER_TASK)
+        : [...(t.collabNotes ?? []), entry].slice(-GOAL_COLLAB_NOTES_MAX_PER_TASK);
+      const copy: Task = { ...t, collabNotes: list };
+      if (a.clearLegacyNote) delete copy.note;
+      return copy;
     });
-    record(g, normalizeTree(next), now, '添加备注');
+    record(g, normalizeTree(next), now, a.clearLegacyNote ? '编辑备注' : '添加备注');
     return;
   }
   if (a.op === 'editCollabNote') {
     const text = a.text.trim();
-    if (!text || text.length > goalNoteLimit)
+    const hasAttachmentsField = 'attachments' in a;
+    const nextAttachments = hasAttachmentsField ? cleanNoteAttachments(a.attachments) : undefined;
+    if (text.length > goalNoteLimit)
       throw Error(`备注需为 1–${goalNoteLimit} 字`);
     const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
     if (!g) throw Error('目标已移除');
+    if (!text) {
+      const targetEntry = latest(g).items.find((t) => t.id === a.id)?.collabNotes?.find((e) => e.id === a.noteId);
+      const effectiveAttachments = hasAttachmentsField ? nextAttachments : targetEntry?.attachments;
+      if (!effectiveAttachments?.length)
+        throw Error(`备注需为 1–${goalNoteLimit} 字`);
+    }
     let changed = false;
     const next = latest(g).items.map((t) => {
       if (t.id !== a.id || !t.collabNotes?.length) return t;
       const list = t.collabNotes.map((entry) => {
-        if (entry.id !== a.noteId || entry.text === text) return entry;
+        if (entry.id !== a.noteId) return entry;
+        const resolvedAttachments = hasAttachmentsField ? nextAttachments : entry.attachments;
+        if (entry.text === text && sameNoteAttachments(entry.attachments, resolvedAttachments)) return entry;
         changed = true;
-        return { ...entry, text };
+        const updated: GoalCollabNote = { ...entry, text };
+        if (resolvedAttachments?.length) updated.attachments = resolvedAttachments;
+        else delete updated.attachments;
+        return updated;
       });
       return { ...t, collabNotes: list };
     });
@@ -297,7 +338,6 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       }));
       record(goal, normalizeTree([...rows.map(t => t === parent
         ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t), ...added]), now, '拆分子任务');
-      prioritizeGoals(s, [goal], new Set(added.map(t => t.id)));
       remember([goal]);
       return;
     }
@@ -346,8 +386,6 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         return { ids: item.ids, raw: item.patch, patch, hasDomains, domains };
       });
     if (!prepared.length) return;
-    const edited: Goal[] = [];
-    const ids = new Set(prepared.filter(item => Object.keys(item.raw).some(k => k !== 'folded')).flatMap(item => item.ids));
     for (const g of s.goals) {
       const rows = latest(g).items;
       const matching = prepared.filter((item) => rows.some((t) => item.ids.includes(t.id)));
@@ -396,9 +434,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         if (!t.backlog) active.add(t.id);
       }
       record(g, normalizeTree(next), now, '编辑目标');
-      edited.push(g);
     }
-    prioritizeGoals(s, edited, ids);
     return;
   }
   const g = s.goals.find((x) => latest(x).items.some((t) => t.id === a.id));
@@ -421,7 +457,6 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         : t,
     );
     record(g, normalizeTree(next), now, '更新完成进度');
-    prioritizeGoals(s, [g], new Set([a.id]));
     return;
   }
   if (a.op !== 'move') return;
