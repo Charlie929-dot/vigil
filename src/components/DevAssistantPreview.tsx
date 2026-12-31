@@ -1,13 +1,14 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { History, Plus, X } from 'lucide-react';
 import { unreadGoals, activeTasks, type GoalAction, type GoalState } from '../engine/goals';
-import { devSim } from '../engine/devDesktopSim';
+import { devSim, type DemoAdapterVersionMode } from '../engine/devDesktopSim';
 import type { useGoals } from '../engine/useGoals';
 import { copyBrowserText } from '../engine/tourFrame';
 import type { CompanionStatus, EmergencyState, FocusTask, GoalExpectationCredential } from '../types';
 import { previewCreation } from '../../server/assistant-dispatch.mjs';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
-import { discover } from '../../server/assistant-discovery.mjs';
+import { CATALOG_REVISION, discover } from '../../server/assistant-discovery.mjs';
+import { VIGIL_VERSION } from '../../server/version.mjs';
 import { readGoalPage } from '../engine/assistantQuery';
 import { AttachmentPreviewContext } from './GoalAttachments';
 import { describeGoalAllowance } from '../engine/goalExpectationAllowances';
@@ -240,6 +241,7 @@ export function DevAssistantPreview({ close, goals, state }: {
   state: GoalState;
 }) {
   const [presenceMode, setPresenceMode] = useState<DemoPresence>(() => devSim.getPresence());
+  const [adapterVersionMode, setAdapterVersionMode] = useState<DemoAdapterVersionMode>(() => devSim.getAdapterVersionMode());
   const [manage] = useState(() => devSim.manageCompanions.bind(devSim));
   const [online, setOnline] = useState(true);
   async function injectEmergency(stage: DemoEmergencyStage) {
@@ -371,6 +373,34 @@ export function DevAssistantPreview({ close, goals, state }: {
             助手已收到（60 秒审批中）
           </button>
         </div>
+        <div className="emg-demo-actions" style={{ marginTop: 8 }}>
+          {([
+            ['matched', '版本一致'],
+            ['version_outdated', '适配器版本落后'],
+            ['catalog_mismatch', '目录修订号不一致'],
+            ['server_outdated', '桌面端版本偏旧'],
+            ['unknown', '未上报版本'],
+          ] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={`pill-choice sm ${adapterVersionMode === mode ? 'active' : ''}`}
+              aria-pressed={adapterVersionMode === mode}
+              onClick={() => {
+                setAdapterVersionMode(mode);
+                devSim.setAdapterVersionMode(mode);
+                void manage({ action: 'list' }).then(status => {
+                  if (dialog.current?.open) {
+                    setPeer(status.active.find(p => p.goalScope === 'all')
+                      ?? status.active.find(p => p.goals) ?? status.active[0]);
+                  }
+                });
+              }} data-tool="command"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </section>
       <button type="button" className="btn btn-sm" onClick={() => {
         void devSim.addStudyPeer().then(status => {
@@ -381,6 +411,7 @@ export function DevAssistantPreview({ close, goals, state }: {
         });
       }} data-tool="command">注入已配对学习助手</button>
       <CompanionPanel
+        key={adapterVersionMode}
         simulated
         standalone
         paused={tab !== 'companion'}
@@ -398,17 +429,23 @@ export function DevAssistantPreview({ close, goals, state }: {
           <span className="chip">模拟数据</span>
         </div>
         <p className="companion-note">
-          展示外部助手调用 <code>vigil_status</code>（按当前权限裁剪）与 409 版本冲突结构化回执的样例，不连接真实服务。
+          展示外部助手调用 <code>vigil_status</code>（按当前权限裁剪）、适配器版本不一致升级提醒与 409 版本冲突结构化回执的样例，不连接真实服务。
         </p>
         <pre className="companion-break" style={{ fontSize: 11.5, margin: 0, whiteSpace: 'pre-wrap' }}>
           {JSON.stringify({
-            server: { desktopOnline: online, disciplineMode: true },
+            server: {
+              version: VIGIL_VERSION,
+              catalogRevision: CATALOG_REVISION,
+              desktopOnline: online,
+              disciplineMode: true,
+            },
             permissions: {
               goalScope: peer?.goalScope ?? 'off',
               attachments: Boolean(peer?.attachments),
               ruleScope: peer?.ruleScope ?? (peer?.rules ? 'collab' : 'off'),
               emergency: Boolean(peer?.emergency),
             },
+            ...(peer?.adapterUpgrade ? { adapterUpgrade: peer.adapterUpgrade } : {}),
             todayGoals: writable && peer
               ? {status:'complete', ...readGoalPage(state, {action:'vigil_list_goals', status:'active', summary:true}, {peerId:peer.id,scope:'all'})}
               : {status:'denied'},

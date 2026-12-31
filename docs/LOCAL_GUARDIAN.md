@@ -187,7 +187,7 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 
 **升级已连接的助手**
 
-在「偏好设置 → 外部助手」找到对应卡片。常驻服务报告旧版本时，点击「升级客户端」复制指令。未上报版本时，确认原安装是旧版一键安装后，在「连接地址与网络诊断 → 旧版适配器维护」复制对应助手的指令，交给该助手在原安装账户下执行。仅运行 stdio 的会话不参与常驻服务版本判断。升级保留配对、权限与配置。旧客户端首次升级需能直连本机或 Tailscale 私网，使用显式代理时请先恢复直连。新版可复用已配置的代理。完成后运行 `~/.vigil-companion/vigil-doctor`，并重启仍在运行的 stdio MCP 会话。
+在「偏好设置 → 外部助手」找到对应卡片。全模式接入（stdio / `--heartbeat` / `--call` / `--doctor`、Streamable HTTP `/mcp`、HTTP `/api/companion` 与 `/api/companion/pair`、SSE `/api/companion/events` 以及中继 Bridge）都会通过请求头（`X-Vigil-Adapter-Version`、`X-Vigil-Catalog-Revision`）或请求体上报适配器版本号（`adapterVersion`）与工具目录修订号（`catalogRevision`）。当任一项与当前服务端/桌面端不一致时，桌面卡片会主动展示版本差异与「复制原位升级指令」提醒，助手端响应也会附带结构化 `adapterUpgrade` 提醒（stdio MCP 同时发 `notifications/message` 警告并补充到 `instructions`，`--heartbeat` 落盘 `emergency-state.json` 并记录日志，`--doctor` 输出版本告警）。未上报版本时，确认原安装是旧版一键安装后，可在「连接地址与网络诊断 → 旧版适配器维护」复制对应助手的指令，交给该助手在原安装账户下执行。升级保留配对、权限与配置。旧客户端首次升级需能直连本机或 Tailscale 私网，使用显式代理时请先恢复直连。新版可复用已配置的代理。完成后运行 `~/.vigil-companion/vigil-doctor`，并重启仍在运行的 stdio MCP 会话。
 
 升级器先验证配对路由，再核对固定文件清单和逐文件 SHA-256。清单由配对服务提供，校验依赖对该服务的信任。目录或钩子路径不安全时停止对应操作，请检查所有者和组写入权限。不要通过放宽权限或关闭校验来重试。
 

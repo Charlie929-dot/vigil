@@ -468,11 +468,11 @@ export function CompanionPanel({
   const advancedSettings = (
     <div className="companion-advanced-body">
       {advancedExtra}
-      {active.some(p => p.goals !== undefined && p.upgradeAvailable === undefined) && (
+      {active.some(p => p.goals !== undefined && p.upgradeAvailable === undefined && !p.adapterStatus) && (
         <details className="companion-subdetails">
           <summary data-tool="command">旧版适配器维护</summary>
-          <p className="companion-note">以下助手未报告常驻服务版本。仅在确认使用旧版一键安装时复制指令，交给原安装账户执行。</p>
-          {active.filter(p => p.goals !== undefined && p.upgradeAvailable === undefined).map(p => (
+          <p className="companion-note">以下助手尚未上报适配器版本或工具目录修订号。仅在确认使用旧版一键安装时复制指令，交给原安装账户执行。</p>
+          {active.filter(p => p.goals !== undefined && p.upgradeAvailable === undefined && !p.adapterStatus).map(p => (
             <button type="button" key={p.id} className="btn btn-sm" disabled={!!busyKey}
               onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)} data-tool="command">
               {copiedAction === `upgrade:${p.id}` ? '已复制升级指令' : `复制「${agentLabel(p)}」原位升级指令`}
@@ -992,6 +992,12 @@ export function CompanionPanel({
             </span>
           </div>
 
+          {active.some(p => Boolean(p.adapterUpgrade || p.upgradeAvailable)) && (
+            <p role="status" className="soft-banner tone-brass companion-upgrade-alert">
+              检测到已连接助手的适配器版本或工具目录修订号与本机不一致，请及时升级以同步最新工具定义与协议能力。
+            </p>
+          )}
+
           <div className="companion-card-list">
             {active.map((p) => {
               const presence = companionLastSeen(p.lastSeen);
@@ -1001,6 +1007,18 @@ export function CompanionPanel({
                 : p.reportedRoute === 'loopback'
                   ? '经本机或隧道'
                   : '';
+              const upgradeNotice = p.adapterUpgrade;
+              const needsAdapterUpgrade = Boolean(upgradeNotice ? upgradeNotice.upgradeRequired : p.upgradeAvailable);
+              const hasVersionMismatch = Boolean(upgradeNotice || p.upgradeAvailable);
+              const versionBadge = upgradeNotice?.status === 'server_outdated'
+                ? '桌面端偏旧'
+                : upgradeNotice?.status === 'catalog_mismatch'
+                  ? '工具目录待同步'
+                  : hasVersionMismatch
+                    ? '需升级适配器'
+                    : p.adapterVersion
+                      ? `v${p.adapterVersion}`
+                      : '';
               return (
                 <article
                   key={p.id}
@@ -1016,6 +1034,11 @@ export function CompanionPanel({
                       <span className={`chip companion-status-chip ${presence.online ? 'chip-emerald' : ''}`}>
                         {presence.online ? '在线' : '离线'}
                       </span>
+                      {versionBadge && (
+                        <span className={`chip companion-status-chip ${hasVersionMismatch ? 'chip-brass' : ''}`}>
+                          {versionBadge}
+                        </span>
+                      )}
                       {replaceFor?.id === p.id && (
                         <span className="chip chip-brass companion-status-chip">正在重新配对</span>
                       )}
@@ -1023,12 +1046,61 @@ export function CompanionPanel({
                     </div>
                     <small
                       className="companion-agent-sub"
-                      title={`助手编号 ${p.id.slice(0, 8)} · ${typeof p.lastSeen === 'number' && Number.isFinite(p.lastSeen) ? `最后通信 ${presence.full}` : presence.full}${p.reportedRoute ? ` · 报告${p.reportedRoute === 'serve' ? '经 Tailscale' : '经本机或隧道'}` : ''}`}
+                      title={`助手编号 ${p.id.slice(0, 8)} · ${typeof p.lastSeen === 'number' && Number.isFinite(p.lastSeen) ? `最后通信 ${presence.full}` : presence.full}${p.reportedRoute ? ` · 报告${p.reportedRoute === 'serve' ? '经 Tailscale' : '经本机或隧道'}` : ''}${p.adapterVersion ? ` · 适配器 v${p.adapterVersion}` : ''}${p.catalogRevision ? ` · 目录 ${p.catalogRevision}` : ''}`}
                     >
                       {presence.label}
                       {route && ` · ${route}`}
+                      {p.catalogRevision && ` · 目录 ${p.catalogRevision}`}
                     </small>
                   </div>
+
+                  {!legacy && hasVersionMismatch && (
+                    <div role="status" className="soft-banner tone-brass companion-upgrade-alert">
+                      <div>
+                        <strong>
+                          {upgradeNotice?.status === 'server_outdated'
+                            ? '当前 VIGIL 桌面端版本低于助手适配器'
+                            : upgradeNotice?.status === 'catalog_mismatch'
+                              ? '适配器工具目录修订号不一致'
+                              : '适配器版本落后，建议原位升级'}
+                        </strong>
+                        <p className="companion-note" style={{ margin: '4px 0 0' }}>
+                          {upgradeNotice?.message || '检测到外部助手适配器版本落后于当前本机，请复制原位升级指令更新适配器。'}
+                        </p>
+                        {(p.adapterVersion || p.catalogRevision || state?.serverVersion || state?.catalogRevision) && (
+                          <p className="companion-note" style={{ margin: '4px 0 0' }}>
+                            已上报：{p.adapterVersion ? `v${p.adapterVersion}` : '未上报版本'}
+                            {p.catalogRevision ? `（${p.catalogRevision}）` : ''}
+                            {' · '}本机：{state?.serverVersion ? `v${state.serverVersion}` : '当前版本'}
+                            {state?.catalogRevision ? `（${state.catalogRevision}）` : ''}
+                          </p>
+                        )}
+                      </div>
+                      {needsAdapterUpgrade && (
+                        <div style={{ marginTop: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busyKey === `upgrade:${p.id}` || busyKey === `revoke:${p.id}`}
+                            onClick={() => void update('upgrade_prompt', p.id, undefined, `upgrade:${p.id}`)}
+                            data-tool="command"
+                          >
+                            {copiedAction === `upgrade:${p.id}` ? (
+                              <>
+                                <Check size={13} />
+                                已复制升级指令
+                              </>
+                            ) : (
+                              <>
+                                <ArrowUpCircle size={13} />
+                                复制原位升级指令
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {legacy ? (
                     <p className="companion-legacy-hint">

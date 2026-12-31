@@ -522,6 +522,8 @@ export interface CompanionStatus {
   enabled?: boolean;
   listenError?: string;
   prompt?: string;
+  serverVersion?: string;
+  catalogRevision?: string;
   localUrl?: string;
   remote?: string;
   expires?: number;
@@ -533,7 +535,37 @@ export interface CompanionStatus {
     fingerprint?: string; hostFingerprint?: string; attempts?: number; demo?: boolean;
   };
   pending: Array<{ reverse?: boolean; id: string; name: string; code: string; expires: number; status: string }>;
-  active: Array<{ upgradeAvailable?: boolean; lastSeen?: number; reportedRoute?: 'serve' | 'loopback'; id: string; name: string; rules?: boolean; ruleScope?: RuleScope; emergency?: boolean; goals?: boolean; goalScope?: GoalScope; attachments?: boolean }>;
+  active: Array<{
+    upgradeAvailable?: boolean;
+    adapterStatus?: AdapterUpgradeStatus;
+    adapterVersion?: string;
+    catalogRevision?: string;
+    adapterUpgrade?: AdapterUpgradeNotice;
+    lastSeen?: number;
+    reportedRoute?: 'serve' | 'loopback';
+    id: string;
+    name: string;
+    rules?: boolean;
+    ruleScope?: RuleScope;
+    emergency?: boolean;
+    goals?: boolean;
+    goalScope?: GoalScope;
+    attachments?: boolean;
+  }>;
+}
+
+export type AdapterUpgradeStatus = 'ok' | 'adapter_outdated' | 'catalog_mismatch' | 'server_outdated' | 'unknown';
+
+export interface AdapterUpgradeNotice {
+  status: 'adapter_outdated' | 'catalog_mismatch' | 'server_outdated';
+  mismatch: boolean;
+  upgradeRequired: boolean;
+  adapterVersion?: string;
+  expectedVersion: string;
+  catalogRevision?: string;
+  expectedCatalogRevision: string;
+  message: string;
+  command?: string;
 }
 
 export interface RuleProposal {

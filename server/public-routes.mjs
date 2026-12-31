@@ -5,6 +5,7 @@ import {
   VIGIL_PROTOCOL_VERSION,
   VIGIL_VERSION,
 } from './version.mjs';
+import { CATALOG_REVISION } from './assistant-discovery.mjs';
 import { ACCESS } from './http-router.mjs';
 
 export function publicRoutes(ctx) {
@@ -32,6 +33,7 @@ export function publicRoutes(ctx) {
       } : undefined,
       version: VIGIL_VERSION,
       protocolVersion: VIGIL_PROTOCOL_VERSION,
+      catalogRevision: CATALOG_REVISION,
       capabilities: [...VIGIL_CAPABILITIES],
       agentName: store.state.agentName,
       fingerprint: auth.fingerprint,

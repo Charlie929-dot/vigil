@@ -21,6 +21,7 @@ import {
   VIGIL_VERSION,
   normalizeProtocolVersion,
 } from './version.mjs';
+import { CATALOG_REVISION, evaluateAdapterVersion } from './assistant-discovery.mjs';
 import { acceptWebSocketUpgrade } from './ws-lite.mjs';
 
 const PEER_TTL_MS = 45_000;
@@ -396,6 +397,9 @@ export class VigilRelayHub {
         client: a.client || 'bridge',
         bridgeVersion: a.bridgeVersion || '',
         protocolVersion: a.protocolVersion || 0,
+        ...(a.adapterVersion ? { adapterVersion: a.adapterVersion } : {}),
+        ...(a.catalogRevision ? { catalogRevision: a.catalogRevision } : {}),
+        ...(a.adapterUpgrade ? { adapterUpgrade: a.adapterUpgrade } : {}),
         connectedAt: a.connectedAt,
         lastSeenAt: a.lastSeen,
         authorityFingerprint: a.authorityFingerprint || '',
@@ -507,6 +511,12 @@ export class VigilRelayHub {
           }
 
           const declaredName = role === 'agent' ? String(msg.name || '').trim().slice(0, 48) : '';
+          const adapterEval = role === 'agent'
+            ? evaluateAdapterVersion({
+                adapterVersion: msg.adapterVersion ?? msg.bridgeVersion ?? msg.version,
+                catalogRevision: msg.catalogRevision,
+              })
+            : null;
           session = {
             id: peerId,
             role,
@@ -515,6 +525,9 @@ export class VigilRelayHub {
             client: String(msg.client || transport),
             bridgeVersion: String(msg.bridgeVersion || msg.version || '').trim().slice(0, 32),
             protocolVersion: normalizeProtocolVersion(msg.protocolVersion),
+            adapterVersion: adapterEval?.adapterVersion || '',
+            catalogRevision: adapterEval?.catalogRevision || '',
+            adapterUpgrade: adapterEval?.notice || null,
             authorityFingerprint: String(msg.authorityFingerprint || ''),
             authInfo,
             channel,
@@ -544,6 +557,8 @@ export class VigilRelayHub {
             server_time: now,
             serverVersion: VIGIL_VERSION,
             protocolVersion: VIGIL_PROTOCOL_VERSION,
+            catalogRevision: CATALOG_REVISION,
+            ...(adapterEval?.notice ? { adapterUpgrade: adapterEval.notice } : {}),
             capabilities: VIGIL_CAPABILITIES,
             ...(role === 'human' ? { presence: this.getPresenceSnapshot() } : {}),
             ...this.getAuthorityMeta(),

@@ -16,6 +16,7 @@ import {
   evaluateComponentVersion,
   normalizeProtocolVersion,
 } from './version.mjs';
+import { CATALOG_REVISION, evaluateAdapterVersion } from './assistant-discovery.mjs';
 import { connectWebSocket } from './ws-lite.mjs';
 
 const MAX_HOOK_REQUESTS = 8;
@@ -165,6 +166,8 @@ export function createVigilBridge(options = {}) {
   let peerOnline = false;
   let authorityMode = 'server';
   let serverVersion = '';
+  let serverCatalogRevision = '';
+  let adapterUpgrade = null;
   let serverProtocolVersion = 0;
   let serverCapabilities = null;
   let stopped = false;
@@ -639,6 +642,17 @@ export function createVigilBridge(options = {}) {
               authorityMode = String(msg.authority_mode || 'server');
               serverVersion = String(msg.serverVersion || msg.version || '').trim();
               serverProtocolVersion = normalizeProtocolVersion(msg.protocolVersion);
+              serverCatalogRevision = typeof msg.catalogRevision === 'string' ? msg.catalogRevision.trim() : '';
+              adapterUpgrade = msg.adapterUpgrade && typeof msg.adapterUpgrade === 'object'
+                ? msg.adapterUpgrade
+                : (serverCatalogRevision
+                  ? evaluateAdapterVersion({
+                      adapterVersion: VIGIL_VERSION,
+                      catalogRevision: CATALOG_REVISION,
+                      expectedVersion: serverVersion || VIGIL_VERSION,
+                      expectedCatalogRevision: serverCatalogRevision,
+                    }).notice || null
+                  : null);
               serverCapabilities = Array.isArray(msg.capabilities) ? msg.capabilities : null;
               backoffMs = 1000;
               lastError = '';
@@ -652,6 +666,9 @@ export function createVigilBridge(options = {}) {
                 const vc = getVersionCheck();
                 if (vc?.needsUpgrade) {
                   console.warn(`[vigil-bridge] version mismatch (${vc.status}): ${vc.summary}`);
+                }
+                if (adapterUpgrade?.message) {
+                  console.warn(`[vigil-bridge] ${adapterUpgrade.message}`);
                 }
               }
               resolve(msg);
@@ -710,6 +727,8 @@ export function createVigilBridge(options = {}) {
           name: declaredAgentName,
           client: 'vigil-pa-bridge',
           bridgeVersion: VIGIL_VERSION,
+          adapterVersion: VIGIL_VERSION,
+          catalogRevision: CATALOG_REVISION,
           protocolVersion: VIGIL_PROTOCOL_VERSION,
           authorityFingerprint,
         });
@@ -832,10 +851,14 @@ export function createVigilBridge(options = {}) {
           declaredAgentName,
           agentId,
           bridgeVersion: VIGIL_VERSION,
+          adapterVersion: VIGIL_VERSION,
+          catalogRevision: CATALOG_REVISION,
           protocolVersion: VIGIL_PROTOCOL_VERSION,
           serverVersion,
+          serverCatalogRevision,
           serverProtocolVersion,
           versionCheck: getVersionCheck(),
+          ...(adapterUpgrade ? { adapterUpgrade } : {}),
           proxyConfigured: Boolean(proxy),
           lastError,
           lastErrorAt,
