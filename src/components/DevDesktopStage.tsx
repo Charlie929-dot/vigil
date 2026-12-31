@@ -1,6 +1,6 @@
 import { inTour } from '../engine/tourFrame';
 import { ballSize } from '../engine/overlayLayout';
-import { type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BookOpen, Code2, Maximize2, Minus, Monitor, ShieldCheck, Square, Trash2, Tv, X } from 'lucide-react';
 import { devDesktopBridge } from '../engine/devDesktopBridge';
 import { devSim } from '../engine/devDesktopSim';
@@ -489,6 +489,27 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     );
     return { x: Math.round(x), y: Math.round(y) };
   }, [ballPos, panelSide]);
+
+  // The simulated desktop shares a viewport with the picker. Keep its controls reachable.
+  useLayoutEffect(() => {
+    const picker = document.querySelector<HTMLElement>('.theme-picker');
+    if (!picker || !panelExpanded) return;
+    const avoidPanel = () => {
+      picker.style.removeProperty('visibility');
+      const r = picker.getBoundingClientRect();
+      if (r.width && r.left < panelPos.x + PANEL_W && r.right > panelPos.x &&
+          r.top < panelPos.y + PANEL_H && r.bottom > panelPos.y) picker.style.visibility = 'hidden';
+    };
+    const observer = new ResizeObserver(avoidPanel);
+    observer.observe(picker);
+    avoidPanel();
+    window.addEventListener('resize', avoidPanel);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', avoidPanel);
+      picker.style.removeProperty('visibility');
+    };
+  }, [panelExpanded, panelPos]);
 
   const triggerMockAppChange = useCallback(() => {
     const now = Date.now();
