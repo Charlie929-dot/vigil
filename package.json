@@ -46,7 +46,10 @@
     "dist": "npm run build && npm run pack:extension && electron-builder --win --publish never",
     "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@lexical/react": "0.54.0",
+    "lexical": "0.54.0"
+  },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
