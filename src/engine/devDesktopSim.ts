@@ -1,11 +1,14 @@
 import { updateSimulatedGoalCredential } from './devSimCredentials';
 import { pairingPermissions, goalPermissionChange, rulePermissionChange, previewUpgradePrompt } from './companionView';
 import { guardianStatus } from '../../server/status';
+import { VIGIL_VERSION } from '../../server/version.mjs';
+import { CATALOG_REVISION, evaluateAdapterVersion } from '../../server/assistant-discovery.mjs';
 import {
   DEFAULT_BROWSER_BRIDGE_PORT,
   GUARDIAN_DAILY_UNLIMITED,
   GUARDIAN_TEMP_MAX_MINUTES,
 } from '../../server/limits.js';
+export type DemoAdapterVersionMode = 'matched' | 'version_outdated' | 'catalog_mismatch' | 'server_outdated' | 'unknown';
 import type {
   AgentBrainInfo,
   AppChangeEvent,
@@ -422,12 +425,36 @@ export class DevSimStore {
   }
 
   private presence: 'online' | 'offline_5m' | 'never_seen' = 'online';
+  private adapterVersionMode: DemoAdapterVersionMode = 'matched';
 
   getPresence() { return this.presence; }
 
   setPresence(value: typeof this.presence) {
     this.presence = value;
     this.patchRuntime({ agentOnline: value === 'online' });
+  }
+
+  getAdapterVersionMode(): DemoAdapterVersionMode { return this.adapterVersionMode; }
+
+  setAdapterVersionMode(mode: DemoAdapterVersionMode) {
+    this.adapterVersionMode = mode;
+    this.touch();
+  }
+
+  private simulatedAdapterReport() {
+    switch (this.adapterVersionMode) {
+      case 'version_outdated':
+        return { adapterVersion: '2.10.0', catalogRevision: '2.10.0/0000cafe' };
+      case 'catalog_mismatch':
+        return { adapterVersion: VIGIL_VERSION, catalogRevision: `${VIGIL_VERSION}/0000cafe` };
+      case 'server_outdated':
+        return { adapterVersion: '99.0.0', catalogRevision: '99.0.0/0000cafe' };
+      case 'unknown':
+        return {};
+      case 'matched':
+      default:
+        return { adapterVersion: VIGIL_VERSION, catalogRevision: CATALOG_REVISION };
+    }
   }
 
   canWriteGoals(id: string) {
@@ -457,12 +484,31 @@ export class DevSimStore {
 
   private companionView(): CompanionStatus {
     const now = Date.now();
+    const versionEval = evaluateAdapterVersion(this.simulatedAdapterReport());
+    const versionFields: Pick<
+      CompanionStatus['active'][number],
+      'upgradeAvailable' | 'adapterStatus' | 'adapterVersion' | 'catalogRevision' | 'adapterUpgrade'
+    > = {
+      ...(versionEval.upgradeAvailable !== undefined ? { upgradeAvailable: versionEval.upgradeAvailable } : {}),
+      ...(versionEval.status !== 'unknown'
+        ? { adapterStatus: versionEval.status as CompanionStatus['active'][number]['adapterStatus'] }
+        : {}),
+      ...(versionEval.adapterVersion ? { adapterVersion: versionEval.adapterVersion } : {}),
+      ...(versionEval.catalogRevision ? { catalogRevision: versionEval.catalogRevision } : {}),
+      ...(versionEval.notice
+        ? { adapterUpgrade: versionEval.notice as CompanionStatus['active'][number]['adapterUpgrade'] }
+        : {}),
+    };
     const status: CompanionStatus = {
       enabled: this.companion.enabled,
+      serverVersion: VIGIL_VERSION,
+      catalogRevision: CATALOG_REVISION,
       localUrl: this.companion.localUrl,
       relay: { ...this.companion.relay },
       active: clone(this.companion.active).map(peer => ({
-        ...peer, lastSeen: this.presence === 'online' ? now : this.presence === 'offline_5m' ? now - 300000 : undefined,
+        ...peer,
+        ...versionFields,
+        lastSeen: this.presence === 'online' ? now : this.presence === 'offline_5m' ? now - 300000 : undefined,
       })),
       pending: clone(this.companion.pending),
       goalPlaybook: this.companion.goalPlaybook ? { ...this.companion.goalPlaybook } : { style: 'balanced', custom: '' },

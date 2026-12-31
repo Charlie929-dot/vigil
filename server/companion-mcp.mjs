@@ -15,7 +15,15 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { adapterTools, instructions, instructionsFor, dispatchLine, toolNotice } from './mcp-rpc.mjs';
-import { resolveRemoteTools, resolveRemoteInstructions, catalogFor } from './assistant-discovery.mjs';
+import {
+  ADAPTER_VERSION_HEADER,
+  CATALOG_REVISION,
+  CATALOG_REVISION_HEADER,
+  resolveRemoteTools,
+  resolveRemoteInstructions,
+  catalogFor,
+  evaluateAdapterVersion,
+} from './assistant-discovery.mjs';
 import { rejectRemovedGoalAction } from './assistant-dispatch.mjs';
 import { VIGIL_VERSION } from './version.mjs';
 import {
@@ -529,6 +537,7 @@ function defaultEmergencyState() {
     lastEventAt: 0,
     lastPingAt: 0,
     catalog: null,
+    adapterUpgrade: null,
     lastConnectedAt: 0,
     lastError: '',
     pending: null,
@@ -558,6 +567,8 @@ function readEmergencyStateFromDisk(filePath) {
         lastPingAt: Number(parsed.lastPingAt) || 0,
         catalog: parsed.catalog && typeof parsed.catalog === 'object' && !Array.isArray(parsed.catalog)
           ? parsed.catalog : null,
+        adapterUpgrade: parsed.adapterUpgrade && typeof parsed.adapterUpgrade === 'object' && !Array.isArray(parsed.adapterUpgrade)
+          ? parsed.adapterUpgrade : null,
         lastConnectedAt: Number(parsed.lastConnectedAt) || 0,
         lastError: typeof parsed.lastError === 'string' ? parsed.lastError : '',
         pending: parsed.pending && typeof parsed.pending === 'object' ? parsed.pending : null,
@@ -838,6 +849,8 @@ async function sendOnce(base, route, credential, payload, timeout = 15000, signa
         Authorization: 'Bearer ' + credential,
         'Content-Type': 'application/json',
         'X-Vigil-Route': base.startsWith('https:') ? 'serve' : 'loopback',
+        [ADAPTER_VERSION_HEADER]: VIGIL_VERSION,
+        [CATALOG_REVISION_HEADER]: CATALOG_REVISION,
       },
       body: JSON.stringify(payload),
     });
@@ -1010,8 +1023,13 @@ function saveProfile(value) {
 async function adoptRecovery(timeout = COMPANION_HEARTBEAT_TIMEOUT_MS, signal) {
   if (!valid(profileKey)) return false;
   try {
-    const reply = await post('/pair', profileKey, { action: 'status' }, { timeout, signal });
+    const reply = await post('/pair', profileKey, {
+      action: 'status',
+      adapterVersion: VIGIL_VERSION,
+      catalogRevision: CATALOG_REVISION,
+    }, { timeout, signal });
     if (reply.status === 'paired') {
+      checkServerVersionMismatch(reply);
       switchToken(profileKey);
       return true;
     }
@@ -1128,11 +1146,13 @@ async function beat() {
   const credential = token;
   const payload = {
     action: 'status',
-    ...(headless ? { adapterVersion: VIGIL_VERSION } : {}),
+    adapterVersion: VIGIL_VERSION,
+    catalogRevision: CATALOG_REVISION,
     ...(valid(profileKey) && credential !== profileKey ? { recoveryKey: profileKey } : {}),
   };
   try {
-    await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: stdioSignal });
+    const reply = await post('/pair', credential, payload, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS, signal: stdioSignal });
+    checkServerVersionMismatch(reply);
     if ((notifyTools || subscriptions.size) && !stdioSignal?.aborted) void refreshTools();
     if (beatFailures && headless) console.error('[vigil] 联系心跳已恢复。');
     beatFailures = 0;
@@ -1275,7 +1295,11 @@ async function runClaim() {
   }
   if (valid(token)) {
     try {
-      const reply = await post('/pair', token, { action: 'status' });
+      const reply = await post('/pair', token, {
+        action: 'status',
+        adapterVersion: VIGIL_VERSION,
+        catalogRevision: CATALOG_REVISION,
+      });
       if (reply.status === 'paired') {
         process.stdout.write('\n');
         return;
@@ -1371,6 +1395,74 @@ function notifyEmergencyEvent(data) {
   });
 }
 
+let latestAdapterUpgrade = null;
+let lastNotifiedUpgradeKey = '';
+
+function withUpgradeInstruction(text) {
+  if (!latestAdapterUpgrade?.message) return text;
+  if (text.includes(latestAdapterUpgrade.message)) return text;
+  return `${text} ${latestAdapterUpgrade.message}`.trim();
+}
+
+function applyAdapterUpgradeNotice(notice) {
+  if (!notice || typeof notice !== 'object' || !notice.status) {
+    if (latestAdapterUpgrade) {
+      latestAdapterUpgrade = null;
+      lastNotifiedUpgradeKey = '';
+      if (headless) {
+        persistEmergencyState(state => {
+          state.adapterUpgrade = null;
+        });
+      }
+    }
+    return null;
+  }
+  latestAdapterUpgrade = notice;
+  const key = `${notice.status}:${notice.expectedVersion || ''}:${notice.expectedCatalogRevision || ''}`;
+  if (headless) {
+    persistEmergencyState(state => {
+      state.adapterUpgrade = notice;
+    });
+    if (lastNotifiedUpgradeKey !== key) {
+      lastNotifiedUpgradeKey = key;
+      console.error(`[vigil] ${scrubSecrets(notice.message || '检测到适配器版本不一致，请及时升级。')}`);
+    }
+  } else if (!cli && !claimMode && !doctorMode && !upgradeMode && notifyTools && lastNotifiedUpgradeKey !== key) {
+    lastNotifiedUpgradeKey = key;
+    writeJsonLine({
+      jsonrpc: '2.0',
+      method: 'notifications/message',
+      params: {
+        level: 'warning',
+        logger: 'vigil',
+        data: { kind: 'adapter_upgrade', ...notice },
+      },
+    });
+  }
+  return notice;
+}
+
+function checkServerVersionMismatch(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.adapterUpgrade && typeof payload.adapterUpgrade === 'object' && payload.adapterUpgrade.mismatch) {
+    return applyAdapterUpgradeNotice(payload.adapterUpgrade);
+  }
+  const serverVersion = typeof payload.serverVersion === 'string'
+    ? payload.serverVersion
+    : (typeof payload.server?.version === 'string' ? payload.server.version : '');
+  const serverCatalog = typeof payload.catalogRevision === 'string'
+    ? payload.catalogRevision
+    : (typeof payload.server?.catalogRevision === 'string' ? payload.server.catalogRevision : '');
+  if (!serverVersion && !serverCatalog) return latestAdapterUpgrade;
+  const evaluated = evaluateAdapterVersion({
+    adapterVersion: VIGIL_VERSION,
+    catalogRevision: CATALOG_REVISION,
+    expectedVersion: serverVersion || VIGIL_VERSION,
+    expectedCatalogRevision: serverCatalog || CATALOG_REVISION,
+  });
+  return applyAdapterUpgradeNotice(evaluated.notice || null);
+}
+
 function createSseParser(onEvent, onPing) {
   const MAX_FRAME_BYTES = 65536;
   const decoder = new TextDecoder();
@@ -1461,9 +1553,11 @@ function handleHeadlessEmergencyClear() {
 
 function handleHeadlessCatalog(data) {
   if (!data || typeof data !== 'object') return;
+  const upgrade = checkServerVersionMismatch(data);
   persistEmergencyState(state => {
     state.lastEventAt = Date.now();
     if (data.permissions?.emergency === false) state.pending = null;
+    state.adapterUpgrade = upgrade || null;
     state.catalog = {
       apiVersion: typeof data.apiVersion === 'string'
         ? data.apiVersion
@@ -1588,6 +1682,8 @@ async function openEventStream(credential, signal) {
   const headers = {
     Authorization: 'Bearer ' + credential,
     'X-Vigil-Route': selected.startsWith('https:') ? 'serve' : 'loopback',
+    [ADAPTER_VERSION_HEADER]: VIGIL_VERSION,
+    [CATALOG_REVISION_HEADER]: CATALOG_REVISION,
   };
   const url = selected + '/api/companion/events';
   if (selected.startsWith('https:')) {
@@ -2110,7 +2206,8 @@ function refreshTools() {
         return unpaired;
       }
       availableTools = withLocalAdapterTools(resolveRemoteTools(result));
-      availableInstructions = resolveRemoteInstructions(result, availableTools, instructions);
+      checkServerVersionMismatch(result);
+      availableInstructions = withUpgradeInstruction(resolveRemoteInstructions(result, availableTools, instructions));
       const next = JSON.stringify([result?.catalogRevision,result?.accessRevision,availableTools.map(t=>t.name)]);
       if ((notifyTools || subscriptions.size) && revision !== undefined && revision !== next) {
         if (process.stdout.writableNeedDrain) return availableTools;
@@ -2191,17 +2288,40 @@ async function execute(tool, rawInput) {
   if (input.action === 'discover') {
     const { result } = await post('', credential, { action: 'discover' });
     if (result && typeof result === 'object') {
-      return { result: { ...result, tools: withLocalAdapterTools(resolveRemoteTools(result)) } };
+      const upgrade = checkServerVersionMismatch(result);
+      return {
+        result: {
+          ...result,
+          tools: withLocalAdapterTools(resolveRemoteTools(result)),
+          ...(upgrade && !result.adapterUpgrade ? { adapterUpgrade: upgrade } : {}),
+        },
+      };
     }
     return { result };
   }
   if (input.action === 'pair') {
-    const { status, name, selected } = await post('/pair', credential, { action: 'status' });
-    return { status, name, ...(candidate ? { candidate } : {}), ...(routes.length > 1 ? { route: selected } : {}) };
+    const reply = await post('/pair', credential, {
+      action: 'status',
+      adapterVersion: VIGIL_VERSION,
+      catalogRevision: CATALOG_REVISION,
+    });
+    const upgrade = checkServerVersionMismatch(reply);
+    const { status, name, selected } = reply;
+    return {
+      status,
+      name,
+      ...(candidate ? { candidate } : {}),
+      ...(routes.length > 1 ? { route: selected } : {}),
+      ...(upgrade ? { adapterUpgrade: upgrade } : {}),
+    };
   }
   // Forward all remote operations verbatim so the desktop/server remains the single source of truth
   // for tool availability, schema validation, and authorization.
   const { result } = await post('', credential, input);
+  const upgrade = checkServerVersionMismatch(result);
+  if (upgrade && result && typeof result === 'object' && !Array.isArray(result) && !result.adapterUpgrade) {
+    return { result: { ...result, adapterUpgrade: upgrade } };
+  }
   return { result };
 }
 
@@ -2328,7 +2448,8 @@ async function runDoctor() {
     add('emergencyHook', 'ok', '未配置 VIGIL_EMERGENCY_HOOK');
   }
 
-  // 8. Reachability probe (short timeout, read-only status check)
+  // 8. Reachability & adapter version probe (short timeout, read-only status check)
+  let adapterUpgrade = null;
   const probeCredential = valid(token) ? token : (valid(profileKey) ? profileKey : '');
   if (!routesOk || hasUnexpandedHome(base)) {
     add('connectivity', 'error', '因 VIGIL_SERVER_URL 无效，跳过连通性探测');
@@ -2336,8 +2457,18 @@ async function runDoctor() {
     add('connectivity', 'warn', '尚无已配对凭证，跳过连通性探测');
   } else {
     try {
-      const reply = await post('/pair', probeCredential, { action: 'status' }, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
+      const reply = await post('/pair', probeCredential, {
+        action: 'status',
+        adapterVersion: VIGIL_VERSION,
+        catalogRevision: CATALOG_REVISION,
+      }, { timeout: COMPANION_HEARTBEAT_TIMEOUT_MS });
       add('connectivity', 'ok', `服务端可达（status=${reply.status || 'ok'}）`);
+      adapterUpgrade = checkServerVersionMismatch(reply);
+      if (adapterUpgrade) {
+        add('adapterVersion', 'warn', adapterUpgrade.message);
+      } else {
+        add('adapterVersion', 'ok', `适配器 v${VIGIL_VERSION}（${CATALOG_REVISION}）与服务端一致`);
+      }
     } catch (err) {
       add('connectivity', 'error', `服务端不可达或鉴权失败（${formatErrorReason(err)}）`);
     }
@@ -2345,7 +2476,15 @@ async function runDoctor() {
 
   const ok = !checks.some(c => c.status === 'error');
   const warnings = checks.filter(c => c.status === 'warn').map(c => `${c.name}: ${c.detail}`);
-  process.stdout.write(JSON.stringify({ ok, checks, warnings, emergencyState: stateSummary }) + '\n');
+  process.stdout.write(JSON.stringify({
+    ok,
+    adapterVersion: VIGIL_VERSION,
+    catalogRevision: CATALOG_REVISION,
+    ...(adapterUpgrade ? { adapterUpgrade } : {}),
+    checks,
+    warnings,
+    emergencyState: stateSummary,
+  }) + '\n');
   process.exitCode = ok ? 0 : 1;
 }
 

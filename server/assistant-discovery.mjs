@@ -35,6 +35,179 @@ export function computeCatalogRevision({
 }
 
 export const CATALOG_REVISION = computeCatalogRevision();
+export const ADAPTER_VERSION = VIGIL_VERSION;
+export const ADAPTER_VERSION_HEADER = 'X-Vigil-Adapter-Version';
+export const CATALOG_REVISION_HEADER = 'X-Vigil-Catalog-Revision';
+export const ADAPTER_UPGRADE_HEADER = 'X-Vigil-Adapter-Upgrade';
+export const ADAPTER_VERSION_RE = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/;
+export const CATALOG_REVISION_RE = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}\/[0-9a-f]{8}$/;
+
+export function normalizeAdapterVersion(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return ADAPTER_VERSION_RE.test(trimmed) ? trimmed : '';
+}
+
+export function normalizeCatalogRevision(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return CATALOG_REVISION_RE.test(trimmed) ? trimmed : '';
+}
+
+function compareSemver(left, right) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+export function evaluateAdapterVersion({
+  adapterVersion = '',
+  catalogRevision = '',
+  expectedVersion = VIGIL_VERSION,
+  expectedCatalogRevision = CATALOG_REVISION,
+} = {}) {
+  const reportedVersion = normalizeAdapterVersion(adapterVersion);
+  const reportedCatalog = normalizeCatalogRevision(catalogRevision);
+  const expectedVer = normalizeAdapterVersion(expectedVersion) || String(expectedVersion || '');
+  const expectedCat = normalizeCatalogRevision(expectedCatalogRevision) || String(expectedCatalogRevision || '');
+
+  if (!reportedVersion && !reportedCatalog) {
+    return {
+      status: 'unknown',
+      mismatch: false,
+      upgradeAvailable: undefined,
+      adapterVersion: '',
+      catalogRevision: '',
+      expectedVersion: expectedVer,
+      expectedCatalogRevision: expectedCat,
+      notice: undefined,
+    };
+  }
+
+  const versionCmp = reportedVersion && normalizeAdapterVersion(expectedVer)
+    ? compareSemver(reportedVersion, expectedVer)
+    : 0;
+  const catalogMismatch = Boolean(reportedCatalog && expectedCat && reportedCatalog !== expectedCat);
+
+  let status = 'ok';
+  let upgradeAvailable = false;
+  let mismatch = false;
+
+  if (reportedVersion && versionCmp < 0) {
+    status = 'adapter_outdated';
+    upgradeAvailable = true;
+    mismatch = true;
+  } else if (reportedVersion && versionCmp > 0) {
+    status = 'server_outdated';
+    upgradeAvailable = false;
+    mismatch = true;
+  } else if (catalogMismatch) {
+    status = 'catalog_mismatch';
+    upgradeAvailable = true;
+    mismatch = true;
+  }
+
+  if (!mismatch) {
+    return {
+      status,
+      mismatch: false,
+      upgradeAvailable,
+      adapterVersion: reportedVersion,
+      catalogRevision: reportedCatalog,
+      expectedVersion: expectedVer,
+      expectedCatalogRevision: expectedCat,
+      notice: undefined,
+    };
+  }
+
+  let message = '';
+  let command = '';
+  if (status === 'adapter_outdated') {
+    const catalogNote = catalogMismatch
+      ? `，且工具目录修订号（${reportedCatalog}）与服务端（${expectedCat}）不一致`
+      : '';
+    message = `检测到外部助手适配器版本（v${reportedVersion}）落后于当前 VIGIL 服务端（v${expectedVer}）${catalogNote}，请提醒用户升级适配器（运行 ~/.vigil-companion/vigil-upgrade 或在 VIGIL 桌面端「外部助手」复制原位升级指令，无需重新配对）。`;
+    command = '~/.vigil-companion/vigil-upgrade';
+  } else if (status === 'catalog_mismatch') {
+    message = `检测到外部助手工具目录修订号（${reportedCatalog}）与当前 VIGIL 服务端（${expectedCat}）不一致，可能缺少最新工具定义或参数说明，请提醒用户升级适配器（运行 ~/.vigil-companion/vigil-upgrade 或在 VIGIL 桌面端「外部助手」复制原位升级指令）。`;
+    command = '~/.vigil-companion/vigil-upgrade';
+  } else {
+    message = `检测到外部助手适配器版本（v${reportedVersion}）高于当前 VIGIL 服务端（v${expectedVer}），请提醒用户升级 VIGIL 桌面端/服务端以对齐版本。`;
+  }
+
+  const notice = {
+    status,
+    mismatch: true,
+    upgradeRequired: status !== 'server_outdated',
+    ...(reportedVersion ? { adapterVersion: reportedVersion } : {}),
+    expectedVersion: expectedVer,
+    ...(reportedCatalog ? { catalogRevision: reportedCatalog } : {}),
+    expectedCatalogRevision: expectedCat,
+    message,
+    ...(command ? { command } : {}),
+  };
+
+  return {
+    status,
+    mismatch: true,
+    upgradeAvailable,
+    adapterVersion: reportedVersion,
+    catalogRevision: reportedCatalog,
+    expectedVersion: expectedVer,
+    expectedCatalogRevision: expectedCat,
+    notice,
+  };
+}
+
+function readHeaderValue(headers, name) {
+  if (!headers) return undefined;
+  const lower = name.toLowerCase();
+  if (typeof headers.get === 'function') {
+    const value = headers.get(lower);
+    return value === null ? undefined : value;
+  }
+  if (typeof headers === 'object') {
+    const value = headers[lower] ?? headers[name];
+    return Array.isArray(value) ? value[0] : value;
+  }
+  return undefined;
+}
+
+export function extractAdapterReport(headers, body, meta, clientInfo) {
+  const fromBodyVersion = body && typeof body === 'object' ? body.adapterVersion : undefined;
+  const fromBodyCatalog = body && typeof body === 'object' ? body.catalogRevision : undefined;
+  const fromMetaVersion = meta && typeof meta === 'object' ? meta['vigil/adapterVersion'] : undefined;
+  const fromMetaCatalog = meta && typeof meta === 'object' ? meta['vigil/catalogRevision'] : undefined;
+  const fromClientVersion = clientInfo && typeof clientInfo === 'object' &&
+    typeof clientInfo.name === 'string' && clientInfo.name.startsWith('vigil-')
+    ? clientInfo.version
+    : undefined;
+  const fromHeaderVersion = readHeaderValue(headers, ADAPTER_VERSION_HEADER);
+  const fromHeaderCatalog = readHeaderValue(headers, CATALOG_REVISION_HEADER);
+
+  const adapterVersion = fromBodyVersion !== undefined
+    ? fromBodyVersion
+    : fromMetaVersion !== undefined
+      ? fromMetaVersion
+      : fromHeaderVersion !== undefined
+        ? fromHeaderVersion
+        : fromClientVersion;
+
+  const catalogRevision = fromBodyCatalog !== undefined
+    ? fromBodyCatalog
+    : fromMetaCatalog !== undefined
+      ? fromMetaCatalog
+      : fromHeaderCatalog;
+
+  return {
+    ...(adapterVersion !== undefined ? { adapterVersion } : {}),
+    ...(catalogRevision !== undefined ? { catalogRevision } : {}),
+  };
+}
+
 
 const OFFLINE_CAPABLE_GOAL_TOOLS = new Set([
   'vigil_list_goals',

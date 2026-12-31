@@ -309,7 +309,11 @@ it('starts the presence heartbeat when the event watcher adopts a recovery key',
     await waitFor(() => statusRequests >= 1, 3000);
     proc.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
     await waitFor(() => statusRequests >= 3, 2500);
-    expect(fake.requests.some(r => r.body?.adapterVersion !== undefined)).toBe(false);
+    const statusReq = fake.requests.find(r => r.body?.action === 'status');
+    expect(statusReq?.body.adapterVersion).toBe(VIGIL_VERSION);
+    expect(statusReq?.body.catalogRevision).toMatch(new RegExp(`^${VIGIL_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[0-9a-f]{8}$`));
+    expect(statusReq?.headers['x-vigil-adapter-version']).toBe(VIGIL_VERSION);
+    expect(statusReq?.headers['x-vigil-catalog-revision']).toBe(statusReq?.body.catalogRevision);
   } finally {
     proc.child.stdin.end();
     proc.child.kill();

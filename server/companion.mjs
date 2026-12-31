@@ -2,7 +2,15 @@ import { listenHttp } from './http-helpers.mjs';
 import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { peerRuleScope } from './guardian-rules.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
-import { discover } from './assistant-discovery.mjs';
+import {
+  ADAPTER_UPGRADE_HEADER,
+  ADAPTER_VERSION_HEADER,
+  CATALOG_REVISION,
+  CATALOG_REVISION_HEADER,
+  discover,
+  evaluateAdapterVersion,
+  extractAdapterReport,
+} from './assistant-discovery.mjs';
 import { previewCreation, validateAction, dispatchOperation, rejectRemovedGoalAction } from './assistant-dispatch.mjs';
 import { ASSISTANT_ACTIONS, ASSISTANT_PROMPT_FRAGMENTS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
@@ -48,6 +56,7 @@ function readAdapterManifest() {
   return JSON.stringify({
     version: VIGIL_VERSION,
     protocolVersion: VIGIL_PROTOCOL_VERSION,
+    catalogRevision: CATALOG_REVISION,
     files: [...ADAPTER_FILES],
     checksums,
   });
@@ -173,24 +182,34 @@ export function createCompanions(store, config, request, pruneRules) {
       });
     }
   }
-  function record(peer, route, contact = true, adapterVersion) {
+  function record(peer, route, contact = true, versionReport) {
     const now = Date.now();
     const validRoute = route === 'serve' || route === 'loopback' ? route : undefined;
     const prevActivity = activity.get(peer.id);
     const nextRoute = validRoute ?? prevActivity?.reportedRoute;
+    const report = typeof versionReport === 'string'
+      ? { adapterVersion: versionReport }
+      : (versionReport && typeof versionReport === 'object' ? versionReport : undefined);
+    const hasReport = Boolean(report && (report.adapterVersion !== undefined || report.catalogRevision !== undefined));
     let upgradeAvailable = prevActivity?.upgradeAvailable;
-    if (adapterVersion !== undefined) {
-      const release = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/;
-      upgradeAvailable = undefined;
-      if (typeof adapterVersion === 'string' && release.test(adapterVersion) && release.test(VIGIL_VERSION)) {
-        const installed = adapterVersion.split('.').map(Number);
-        const current = VIGIL_VERSION.split('.').map(Number);
-        const index = current.findIndex((part, i) => part !== installed[i]);
-        upgradeAvailable = index >= 0 && installed[index] < current[index];
-      }
+    let adapterStatus = prevActivity?.adapterStatus;
+    let adapterVersion = prevActivity?.adapterVersion;
+    let catalogRevision = prevActivity?.catalogRevision;
+    let adapterUpgrade = prevActivity?.adapterUpgrade;
+    if (hasReport) {
+      const evaluated = evaluateAdapterVersion(report);
+      upgradeAvailable = evaluated.upgradeAvailable;
+      adapterStatus = evaluated.status === 'unknown' ? undefined : evaluated.status;
+      adapterVersion = evaluated.adapterVersion || undefined;
+      catalogRevision = evaluated.catalogRevision || undefined;
+      adapterUpgrade = evaluated.notice;
     }
     activity.set(peer.id, {
       ...(upgradeAvailable !== undefined ? { upgradeAvailable } : {}),
+      ...(adapterStatus ? { adapterStatus } : {}),
+      ...(adapterVersion ? { adapterVersion } : {}),
+      ...(catalogRevision ? { catalogRevision } : {}),
+      ...(adapterUpgrade ? { adapterUpgrade } : {}),
       lastSeen: now,
       ...(nextRoute ? { reportedRoute: nextRoute } : {}),
     });
@@ -212,11 +231,19 @@ export function createCompanions(store, config, request, pruneRules) {
         }
       }
     }
+    const versionChanged =
+      upgradeAvailable !== prevActivity?.upgradeAvailable ||
+      adapterStatus !== prevActivity?.adapterStatus ||
+      adapterVersion !== prevActivity?.adapterVersion ||
+      catalogRevision !== prevActivity?.catalogRevision;
     if (!prevActivity || now - prevActivity.lastSeen >= 30000 ||
-        nextRoute !== prevActivity.reportedRoute || upgradeAvailable !== prevActivity.upgradeAvailable) touch();
+        nextRoute !== prevActivity.reportedRoute || versionChanged) touch();
     if (contact) {
       try { store.contactPulse?.(peer); } catch { /* stale contact pulse falls back to self-discipline */ }
     }
+  }
+  function peerAdapterUpgrade(peer) {
+    return peer ? activity.get(peer.id)?.adapterUpgrade : undefined;
   }
   const waiters = new Set();
   const eventStreams = new Set();
@@ -366,7 +393,8 @@ export function createCompanions(store, config, request, pruneRules) {
         stream.lastEmergency = null;
       }
       const caps = capabilities(current);
-      const key = `${caps.catalogRevision}|${caps.accessRevision}`;
+      const upgrade = peerAdapterUpgrade(current);
+      const key = `${caps.catalogRevision}|${caps.accessRevision}|${upgrade?.status || ''}`;
       if (key === stream.lastCatalogKey) continue;
       stream.lastCatalogKey = key;
       writeEvent(stream, 'catalog', {
@@ -375,6 +403,7 @@ export function createCompanions(store, config, request, pruneRules) {
         accessRevision: caps.accessRevision,
         permissions: caps.permissions,
         changes: caps.changes,
+        ...(upgrade ? { adapterUpgrade: upgrade } : {}),
       });
     }
   }
@@ -580,6 +609,8 @@ export function createCompanions(store, config, request, pruneRules) {
     }
     const result = {
       ...(delivery ? {assistantRequest:requests.next(device)} : {}),
+      serverVersion: VIGIL_VERSION,
+      catalogRevision: CATALOG_REVISION,
       goalPlaybook: currentGoalPlaybook(),
       offlineGoalQueueCount: requests.offlineQueueCount(device),
       bridgeKey, ...(joinUntil > Date.now() ? { joinUntil } : {}), prompt, active, localUrl, remote, expires: invitation?.expires,
@@ -619,7 +650,7 @@ export function createCompanions(store, config, request, pruneRules) {
     return peers.some(p => p !== exceptPeer && (p.hash === hash || p.recoveryHash === hash));
   }
 
-  function pair(input, token, route) {
+  function pair(input, token, route, reqHeaders) {
     prune();
     const hash = digest(token);
     if (input?.action === 'probe') {
@@ -651,8 +682,17 @@ export function createCompanions(store, config, request, pruneRules) {
         }
       }
       const actor = activePeer || { id: 'companion', name: '旧配置凭证（本机）', legacy: true };
-      record(actor, route, true, input.adapterVersion);
-      return { status: 'paired', name: actor.name, ...(remote ? { serve: remote } : {}) };
+      const report = extractAdapterReport(reqHeaders, input);
+      record(actor, route, true, report);
+      const upgrade = peerAdapterUpgrade(actor);
+      return {
+        status: 'paired',
+        name: actor.name,
+        serverVersion: VIGIL_VERSION,
+        catalogRevision: CATALOG_REVISION,
+        ...(remote ? { serve: remote } : {}),
+        ...(upgrade ? { adapterUpgrade: upgrade } : {}),
+      };
     }
     const recoveryHash = input?.recoveryKey === undefined ? undefined : digest((() => {
       requireValid(validKey(input.recoveryKey), 400, '无效的恢复密钥');
@@ -716,7 +756,7 @@ export function createCompanions(store, config, request, pruneRules) {
     notifyOverview();
   }
 
-  async function mcp(input, token, res) {
+  async function mcp(input, token, res, reqHeaders) {
     prune();
     requireValid(input?.jsonrpc === '2.0' && typeof input.method === 'string');
     const notification = input.id === undefined;
@@ -735,9 +775,16 @@ export function createCompanions(store, config, request, pruneRules) {
     const pending = [...sessions.values()].find(s => s.direct && s.hash === hash);
     const peer = findPeer(hash);
     requireValid(pending || peer, 401, '请重新配对');
+    const report = extractAdapterReport(reqHeaders, undefined, input?.params?._meta, input?.params?.clientInfo);
+    const hasReport = report.adapterVersion !== undefined || report.catalogRevision !== undefined;
     const toolAction = input?.method === 'tools/call' ? input?.params?.arguments?.action : undefined;
-    if (peer && input.method === 'tools/call') record(peer, undefined, toolAction !== 'discipline_heartbeat' && input.params?.name !== 'vigil_discipline_heartbeat');
+    if (peer && input.method === 'tools/call') {
+      record(peer, reqHeaders?.['x-vigil-route'], toolAction !== 'discipline_heartbeat' && input.params?.name !== 'vigil_discipline_heartbeat', report);
+    } else if (peer && hasReport) {
+      record(peer, reqHeaders?.['x-vigil-route'], false, report);
+    }
     if (notification) return null;
+    const upgrade = peerAdapterUpgrade(peer);
     const tools = capabilities(peer).tools;
     const allowedMcpActions = tools.find(t => t.name === 'vigil_request')?.inputSchema.properties.action.enum ?? [];
     const visibleTools = new Set(tools.map(t => t.name));
@@ -748,17 +795,33 @@ export function createCompanions(store, config, request, pruneRules) {
         throw Object.assign(new Error('不支持的动作'), { statusCode: 400 });
       }
       if (args.action === 'pair') return pending
-        ? { status: 'pending', code: pending.code } : { status: 'paired', name: peer.name };
+        ? { status: 'pending', code: pending.code }
+        : { status: 'paired', name: peer.name, serverVersion: VIGIL_VERSION, catalogRevision: CATALOG_REVISION, ...(upgrade ? { adapterUpgrade: upgrade } : {}) };
       if (!peer) throw new Error('等待本机确认，请调用 pair 核对数字');
       // mcp() already recorded this authenticated request; avoid a duplicate pulse.
       return withToday(args, token, false, undefined, false, false);
     };
     const reply = await dispatchLine(JSON.stringify(input), execute, tools, instructions,
       false, peer ? id => subscribeTools(peer,res,id) : undefined);
-    if (input.method === 'initialize' && reply?.result) {
-      const version = input.params?.protocolVersion;
-      reply.result.protocolVersion = ['2025-03-26', '2025-06-18', '2025-11-25'].includes(version) ? version : '2025-03-26';
-      if (pending) reply.result.instructions += ' 本机核对码 ' + pending.code;
+    if ((input.method === 'initialize' || input.method === 'server/discover') && reply?.result) {
+      if (reply.result.serverInfo && typeof reply.result.serverInfo === 'object') {
+        reply.result.serverInfo = { ...reply.result.serverInfo, catalogRevision: CATALOG_REVISION };
+      }
+      if (reply.result._meta?.['io.modelcontextprotocol/serverInfo']) {
+        reply.result._meta['io.modelcontextprotocol/serverInfo'] = {
+          ...reply.result._meta['io.modelcontextprotocol/serverInfo'],
+          catalogRevision: CATALOG_REVISION,
+        };
+      }
+      if (input.method === 'initialize') {
+        const version = input.params?.protocolVersion;
+        reply.result.protocolVersion = ['2025-03-26', '2025-06-18', '2025-11-25'].includes(version) ? version : '2025-03-26';
+        if (pending) reply.result.instructions += ' 本机核对码 ' + pending.code;
+      }
+      if (upgrade) {
+        reply.result.instructions = `${reply.result.instructions || ''} ${upgrade.message}`.trim();
+        reply.result._meta = { ...(reply.result._meta || {}), 'vigil/adapterUpgrade': upgrade };
+      }
     }
     return reply;
   }
@@ -771,7 +834,10 @@ export function createCompanions(store, config, request, pruneRules) {
     if (input.action === 'emergency_ack') return result;
     const authorized = () => peer && findPeer(digest(token)) === peer &&
       revision === peer.goalRevision && goalScope(store,peer) === 'all';
-    const attach = todayGoals => ({...result,todayGoals});
+    const attach = todayGoals => {
+      const upgrade = peerAdapterUpgrade(peer);
+      return { ...result, todayGoals, ...(upgrade ? { adapterUpgrade: upgrade } : {}) };
+    };
     if (!authorized()) {
       requireValid(!ASSISTANT_ACTIONS.includes(input.action),403,'目标授权已失效');
       return attach({status:'denied'});
@@ -820,23 +886,28 @@ export function createCompanions(store, config, request, pruneRules) {
     return attach(context);
   }
 
-  function dispatch(input, token, allowLegacy = false, route, contact = true, allowEmergencyAck = true) {
+  function dispatch(input, token, allowLegacy = false, route, contact = true, allowEmergencyAck = true, versionReport) {
     const hash = digest(token || '');
     const legacy = allowLegacy && legacyHash === hash && !revoked.includes(hash);
     const peer = findPeer(hash);
     requireValid(peer || legacy, 401, 'Companion 凭证无效');
     const actor = peer || (legacy ? { id: 'companion', name: '旧配置凭证（本机）', legacy: true } : null);
-    if (input?.action === 'discover') return capabilities(actor);
+    const hasReport = Boolean(versionReport && (versionReport.adapterVersion !== undefined || versionReport.catalogRevision !== undefined));
+    if (input?.action === 'discover') {
+      if (actor && hasReport) record(actor, route, false, versionReport);
+      return capabilities(actor);
+    }
     if (aliases.some(t => t.name === input?.action)) {
       const {action,...args} = input;
-      return dispatchOperation((_,mapped) => dispatch(mapped,token,allowLegacy,route,contact,allowEmergencyAck),
+      return dispatchOperation((_,mapped) => dispatch(mapped,token,allowLegacy,route,contact,allowEmergencyAck,versionReport),
         capabilities(actor).tools,action,args);
     }
     if (ASSISTANT_ACTIONS.includes(input?.action)) {
       requireValid(goalScope(store,peer)==='all',403,'未授权管理全部目标');
       requireValid(!legacyExpectedAppGroupIdRequested(input),400,'预期应用组已停用，请改用 expectedApps 或 expectedDomains');
       validateAction(input);
-      if (actor && contact) record(actor, route, true);
+      if (actor && contact) record(actor, route, true, versionReport);
+      else if (actor && hasReport) record(actor, route, false, versionReport);
       if (input.action==='vigil_create_goal' && input.batch && input.dryRun === true) return previewCreation(input.batch,{cleanExpectedApps,cleanExpectedDomains});
       const {dryRun, ...request} = input;
       const receipt = requests.enqueue(peer,dryRun ? input : request);
@@ -850,7 +921,8 @@ export function createCompanions(store, config, request, pruneRules) {
       return receipt;
     }
     rejectRemovedGoalAction(input?.action);
-    if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat');
+    if (actor && contact) record(actor, route, input?.action !== 'discipline_heartbeat', versionReport);
+    else if (actor && hasReport) record(actor, route, false, versionReport);
     const active = () => peer ? peers.includes(peer) : !revoked.includes(hash);
     if (input?.action === 'status') {
       const caps = capabilities(actor);
@@ -859,6 +931,7 @@ export function createCompanions(store, config, request, pruneRules) {
           server: {
             version: VIGIL_VERSION,
             protocolVersion: VIGIL_PROTOCOL_VERSION,
+            catalogRevision: CATALOG_REVISION,
             desktopOnline: Boolean(caps.permissions.desktop),
             disciplineMode: Boolean(store.state.guardianEnabled),
           },
@@ -965,7 +1038,7 @@ export function createCompanions(store, config, request, pruneRules) {
           requireValid(peer, 401, '配对已失效');
           const peerStreams = [...eventStreams].filter(stream => stream.peerId === peer.id).length;
           requireValid(peerStreams < 2 && eventStreams.size + subscriptions.size < COMPANION_EVENT_MAX_STREAMS, 429, '事件连接过多');
-          record(peer, req.headers['x-vigil-route']);
+          record(peer, req.headers['x-vigil-route'], true, extractAdapterReport(req.headers));
           res.writeHead(200, {
             'Content-Type': 'text/event-stream; charset=utf-8',
             'Cache-Control': 'no-store',
@@ -1055,17 +1128,23 @@ export function createCompanions(store, config, request, pruneRules) {
       }
       if (current) {
         const caps = capabilities(current);
-        res.setHeader('X-Vigil-Catalog-Revision',caps.catalogRevision);
-        res.setHeader('X-Vigil-Access-Revision',caps.accessRevision);
+        res.setHeader(ADAPTER_VERSION_HEADER, VIGIL_VERSION);
+        res.setHeader(CATALOG_REVISION_HEADER, caps.catalogRevision);
+        res.setHeader('X-Vigil-Access-Revision', caps.accessRevision);
       }
       if (req.url === '/mcp') {
-        const result = await mcp(input, token, res);
+        const result = await mcp(input, token, res, req.headers);
         if (res.headersSent) return;
+        const upgrade = peerAdapterUpgrade(current);
+        if (upgrade) res.setHeader(ADAPTER_UPGRADE_HEADER, upgrade.status);
         return result ? reply(200, result) : reply(202);
       }
       const route = req.headers['x-vigil-route'];
-      const data = req.url === '/api/companion/pair' ? pair(input, token, route)
-        : { result: await withToday(input, token, false, route) };
+      const data = req.url === '/api/companion/pair'
+        ? pair(input, token, route, req.headers)
+        : { result: await withToday(input, token, false, route, true, true, extractAdapterReport(req.headers, input)) };
+      const upgrade = peerAdapterUpgrade(current);
+      if (upgrade) res.setHeader(ADAPTER_UPGRADE_HEADER, upgrade.status);
       reply(200, { ok: true, ...data });
     } catch (err) {
       reply(err.statusCode || 400, { ok: false, error: err.statusCode ? err.message : '请求失败', ...(err.details ? {details:err.details} : {}) });
