@@ -1,6 +1,7 @@
 import {
   GOAL_COLLAB_NOTE_MAX_LENGTH,
   GOAL_COLLAB_NOTES_MAX_PER_TASK,
+  GOAL_CONFLICT_SNAPSHOT_MAX_BYTES,
   GOAL_RECEIPT_LIMIT,
   GOAL_MAX_DEPTH,
   GOAL_MAX_ITEMS,
@@ -137,6 +138,93 @@ function parsePatch(input:Fields,old?:FocusTask,series=false){
   return p;
 }
 
+const snapshotEncoder = new TextEncoder();
+function formatLocalTime(value: unknown) {
+  if (typeof value !== 'number') return undefined;
+  const d = new Date(value);
+  return localDay(value) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+function snapshotNotes(t: FocusTask) {
+  const list: Array<{ id?: string; at: number; actor: string; actorId?: string; text: string }> = [];
+  if (t.note?.trim()) list.push({ at: t.createdAt, actor: '我', text: t.note.trim() });
+  for (const entry of t.collabNotes ?? []) {
+    list.push({
+      id: entry.id,
+      at: entry.at,
+      actor: entry.actor,
+      ...(entry.actorId ? { actorId: entry.actorId } : {}),
+      text: entry.text,
+    });
+  }
+  return list;
+}
+function buildTaskSnapshot(t: FocusTask, includeDetails = false): Fields {
+  const notes = includeDetails ? snapshotNotes(t) : [];
+  return {
+    goalId: t.id,
+    ...(t.parentId ? { parentId: t.parentId } : {}),
+    name: t.name,
+    done: t.done,
+    ...(t.plannedDay ? { plannedDay: t.plannedDay } : {}),
+    ...(typeof t.plan === 'number' ? { start: formatLocalTime(t.plan) } : {}),
+    ...(typeof t.planEnd === 'number' ? { end: formatLocalTime(t.planEnd) } : {}),
+    ...(includeDetails && t.ordered !== undefined ? { ordered: t.ordered } : {}),
+    ...(includeDetails && t.repeat && t.repeat !== 'none' ? { repeat: t.repeat } : {}),
+    ...(includeDetails && (Array.isArray(t.remind) ? t.remind.length > 0 : t.remind != null) ? { remind: t.remind } : {}),
+    ...(includeDetails && t.expectedApps?.length ? { expectedApps: t.expectedApps } : {}),
+    ...(includeDetails && t.expectedDomains?.length ? { expectedDomains: t.expectedDomains } : {}),
+    ...(includeDetails && notes.length ? { notes: notes.slice(-8) } : {}),
+  };
+}
+function buildConflictSnapshot(g: Goal, targetGoalId?: string): Fields {
+  const rev = g.revision ?? g.versions.length;
+  const items = latest(g).items;
+  if (!items.length) {
+    return { rootId: g.id, revision: rev, deleted: true };
+  }
+  const root = items[0];
+  const rootNotes = snapshotNotes(root);
+  const targetTask = targetGoalId && targetGoalId !== g.id
+    ? items.find(t => t.id === targetGoalId)
+    : undefined;
+  const base: Fields = {
+    rootId: g.id,
+    revision: rev,
+    ...(isArchivedGoal(g) ? { archived: true } : {}),
+    name: root.name,
+    done: root.done,
+    ...(root.plannedDay ? { plannedDay: root.plannedDay } : {}),
+    ...(typeof root.plan === 'number' ? { start: formatLocalTime(root.plan) } : {}),
+    ...(typeof root.planEnd === 'number' ? { end: formatLocalTime(root.planEnd) } : {}),
+    ...(root.ordered !== undefined ? { ordered: root.ordered } : {}),
+    ...(root.repeat && root.repeat !== 'none' ? { repeat: root.repeat } : {}),
+    ...((Array.isArray(root.remind) ? root.remind.length > 0 : root.remind != null) ? { remind: root.remind } : {}),
+    ...(root.expectedApps?.length ? { expectedApps: root.expectedApps } : {}),
+    ...(root.expectedDomains?.length ? { expectedDomains: root.expectedDomains } : {}),
+    ...(rootNotes.length ? { notes: rootNotes.slice(-8) } : {}),
+    childCount: Math.max(0, items.length - 1),
+    ...(targetTask ? { target: buildTaskSnapshot(targetTask, true) } : {}),
+  };
+  const compactItems: Fields[] = [];
+  let truncated = false;
+  let usedBytes = snapshotEncoder.encode(JSON.stringify({ ...base, items: [], truncated: true })).length;
+  for (const t of items) {
+    const entry = buildTaskSnapshot(t, false);
+    const entryBytes = snapshotEncoder.encode(JSON.stringify(entry)).length + 1;
+    if (usedBytes + entryBytes > GOAL_CONFLICT_SNAPSHOT_MAX_BYTES) {
+      truncated = true;
+      break;
+    }
+    usedBytes += entryBytes;
+    compactItems.push(entry);
+  }
+  return {
+    ...base,
+    items: compactItems,
+    ...(truncated ? { truncated: true } : {}),
+  };
+}
+
 function receipt(goalIds:string[], notes?: (string|null)[]){
   return notes ? {goalIds:[...goalIds],notes:[...notes],...(goalIds.length===1 && {note:notes[0]})}
     : {goalIds:[...goalIds],notesOmitted:true};
@@ -171,11 +259,16 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
   const createdSteps = new Set<string>();
   let rootsAdded = 0;
   let created=0;
-  function checked(g:Goal|undefined,revision:unknown,revisionField='baseRevision'){
+  function checked(g:Goal|undefined,revision:unknown,revisionField='baseRevision',targetGoalId?:string){
     requireField(g,'NOT_FOUND');
     const currentRevision=before.get(g.id);
     if(typeof revision!=='number'||currentRevision!==revision)
-      throw Object.assign(Error('REVISION_CONFLICT'),{currentRevision,revisionField,rootId:g.id});
+      throw Object.assign(Error('REVISION_CONFLICT'),{
+        currentRevision,
+        revisionField,
+        rootId:g.id,
+        latestSnapshot:buildConflictSnapshot(g,targetGoalId),
+      });
     return g;
   }
   function create(row:Fields,parent?:FocusTask,depth=1):FocusTask[]{
@@ -219,7 +312,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       if(action==='vigil_create_goal'){
         const {parentId,baseRevision,...content}=row;
         requireField(parentId===undefined||typeof parentId==='string'&&parentId.length);
-        const g=parentId?checked(containingGoal(s,parentId),baseRevision):undefined;
+        const g=parentId?checked(containingGoal(s,parentId),baseRevision,'baseRevision',parentId):undefined;
         const existing=g?latest(g).items:[];
         const added=create(content,existing.find(t=>t.id===parentId));
         checkCapacity(s,added.length);
@@ -242,7 +335,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         keys(rest,[]);
         const removed=s.trash.find(r=>r.task.id===goalId);
         requireField(removed,'NOT_FOUND');
-        checked(s.goals.find(g=>g.id===removed.root),baseRevision);
+        checked(s.goals.find(g=>g.id===removed.root),baseRevision,'baseRevision',goalId);
         updateGoals(s,{type:'restore',id:goalId},now);
         attachCollabNoteToGoal(goalId, collabText);
         continue;
@@ -255,7 +348,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         attachCollabNoteToGoal(goalId, collabText);
         continue;
       }
-      const g=checked(containingGoal(s,goalId),baseRevision);
+      const g=checked(containingGoal(s,goalId),baseRevision,'baseRevision',goalId);
       if(action==='vigil_delete_goal'){
         keys(rest,[]);
         if (collabText) attachCollabNoteToGoal(goalId, collabText);
@@ -267,7 +360,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         requireField(targetId===undefined||typeof targetId==='string');
         if(targetId!==undefined){
           const dest=containingGoal(s,targetId);
-          if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision,'targetRevision');
+          if(g!==dest||targetRevision!==undefined)checked(dest,targetRevision,'targetRevision',targetId);
         }
         updateGoals(s,{type:'tree',op:'move',id:goalId,target:targetId,place},now);
         attachCollabNoteToGoal(goalId, collabText);
@@ -296,7 +389,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
     }
   } catch (err) {
     if (offlineQueued && !dryRun && err instanceof Error && err.message === 'REVISION_CONFLICT') {
-      const conflictErr = err as Error & { currentRevision?: number; revisionField?: string; rootId?: string };
+      const conflictErr = err as Error & { currentRevision?: number; revisionField?: string; rootId?: string; latestSnapshot?: Fields };
       const fresh = structuredClone(state);
       updateGoals(fresh, { type: 'expire' }, now);
       let notePreserved = false;
@@ -342,12 +435,17 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
       }
       fresh.offlineConflicts = [...conflictEntries, ...(fresh.offlineConflicts ?? [])].slice(0, 100);
       Object.assign(state, fresh);
+      const conflictRoot = conflictErr.rootId ? fresh.goals.find(item => item.id === conflictErr.rootId) : undefined;
+      const latestSnapshot = conflictRoot
+        ? buildConflictSnapshot(conflictRoot, conflictEntries[0]?.goalId)
+        : conflictErr.latestSnapshot;
       return {
         conflict: true,
         error: 'REVISION_CONFLICT',
         rootId: conflictErr.rootId,
-        currentRevision: conflictErr.currentRevision,
+        currentRevision: conflictRoot ? (conflictRoot.revision ?? conflictRoot.versions.length) : conflictErr.currentRevision,
         revisionField: conflictErr.revisionField,
+        ...(latestSnapshot ? { latestSnapshot } : {}),
         notePreserved,
         goalIds: [],
       };

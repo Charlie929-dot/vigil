@@ -3,6 +3,8 @@ import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { signText, verifyText } from './crypto.mjs';
 import {
   ASSISTANT_WAIT_MAX_MS,
+  GOAL_CONFLICT_SNAPSHOT_MAX_BYTES,
+  GOAL_LIST_FIELDS,
   GOAL_MAX_DEPTH,
   GOAL_MAX_ITEMS_BYTES,
   GOAL_VERSIONS_MAX_BYTES,
@@ -25,7 +27,7 @@ const goalHints = new Map([
   ['INVALID_TIME_RANGE','新增时段请同时传 start 和 end，结束须晚于开始且在同一天。'],
   ['TIME_REQUIRED','设置重复或提醒前请提供 start 和 end。'],
   ['SERIES_REQUIRED','修改重复目标的排期会影响整个系列，确认后传 series=true。'],
-  ['REVISION_CONFLICT','先用 vigil_list_goals 重读目标，核对变更后使用最新根目标版本。'],
+  ['REVISION_CONFLICT','目标版本已变化，请核对回带的 latestSnapshot 与 currentRevision（切勿盲覆盖），确认后使用最新根目标版本重试；如需完整子树请按 rootId 调 vigil_list_goals。'],
 ]);
 
 function check(ok, statusCode = 403, message = '目标授权已失效', code, extra) {
@@ -158,6 +160,15 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       ...(snapshot.truncated ? { truncated: true } : {}),
     });
   }
+  const allowedFields = new Set(GOAL_LIST_FIELDS);
+  function projectSnapshotRow(row, fields) {
+    if (!fields) return row;
+    const out = {};
+    for (const key of fields) {
+      if (Object.prototype.hasOwnProperty.call(row, key) && row[key] !== undefined) out[key] = row[key];
+    }
+    return out;
+  }
   function readSnapshot(peer, query = {}) {
     prune();
     if (goalScope(store, peer) !== 'all') return null;
@@ -168,25 +179,131 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     const from = typeof query.from === 'string' ? query.from : undefined;
     const to = typeof query.to === 'string' ? query.to : undefined;
     const goalId = typeof query.goalId === 'string' ? query.goalId : undefined;
+    const rootId = typeof query.rootId === 'string' ? query.rootId : undefined;
     const parentId = typeof query.parentId === 'string' ? query.parentId : undefined;
     const keyword = typeof query.keyword === 'string' ? query.keyword.toLowerCase() : undefined;
+    const summary = query.summary === true;
+    const fields = Array.isArray(query.fields) && query.fields.length
+      ? [...new Set(query.fields.filter(f => typeof f === 'string' && allowedFields.has(f)))]
+      : undefined;
     const limit = typeof query.limit === 'number' && Number.isSafeInteger(query.limit) ? Math.min(100, Math.max(1, query.limit)) : 100;
     const items = [];
+    if (summary) {
+      const byRoot = new Map();
+      for (const raw of snap.items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const rid = raw.rootId || raw.goalId;
+        if (!rid) continue;
+        if (!byRoot.has(rid)) byRoot.set(rid, []);
+        byRoot.get(rid).push(raw);
+      }
+      const counts = { roots: 0, total: 0, today: 0, future: 0, backlog: 0 };
+      const rootOnly = !parentId && !goalId;
+      for (const [rid, tree] of byRoot) {
+        if (rootId && rid !== rootId) continue;
+        if (rootOnly) {
+          const root = tree.find(t => t.goalId === rid || !t.parentId) || tree[0];
+          if (!root) continue;
+          const statusOk = status === 'all'
+            || (status === 'active' ? root.status !== 'archived' && root.status !== 'trash' : root.status === status);
+          if (!statusOk) continue;
+          const itemDay = root.plannedDay || (typeof root.start === 'string' ? root.start.slice(0, 10) : snap.date);
+          if (from && itemDay < from) continue;
+          if (to && itemDay > to) continue;
+          if (keyword && !tree.some(t => String(t.name || '').toLowerCase().includes(keyword))) continue;
+          const descendants = tree.filter(t => t.goalId !== root.goalId);
+          counts.roots += 1;
+          counts.total += tree.length;
+          if (root.status === 'today') counts.today += 1;
+          else if (root.status === 'future') counts.future += 1;
+          else if (root.status === 'backlog') counts.backlog += 1;
+          if (items.length < limit) {
+            const row = {
+              goalId: root.goalId,
+              rootId: rid,
+              revision: root.revision,
+              status: root.status,
+              name: root.name,
+              done: Boolean(root.done),
+              ...(root.plannedDay ? { plannedDay: root.plannedDay } : {}),
+              ...(root.start ? { start: root.start } : {}),
+              ...(root.end ? { end: root.end } : {}),
+              childCount: descendants.length,
+              doneChildCount: descendants.filter(t => t.done).length,
+              noteCount: Array.isArray(root.notes) ? root.notes.length : 0,
+              ...(allowAttachments && Array.isArray(root.attachments) && root.attachments.length ? { attachmentCount: root.attachments.length } : {}),
+            };
+            items.push(projectSnapshotRow(row, fields));
+          }
+          continue;
+        }
+        for (const raw of tree) {
+          const statusOk = status === 'all'
+            || (status === 'active' ? raw.status !== 'archived' && raw.status !== 'trash' : raw.status === status);
+          if (!statusOk) continue;
+          if (goalId && raw.goalId !== goalId && raw.rootId !== goalId) continue;
+          if (parentId && raw.parentId !== parentId) continue;
+          if (keyword && !String(raw.name || '').toLowerCase().includes(keyword)) continue;
+          const itemDay = raw.plannedDay || (typeof raw.start === 'string' ? raw.start.slice(0, 10) : snap.date);
+          if (from && itemDay < from) continue;
+          if (to && itemDay > to) continue;
+          const directChildren = tree.filter(t => t.parentId === raw.goalId);
+          if (raw.goalId === rid) counts.roots += 1;
+          counts.total += 1;
+          if (raw.status === 'today') counts.today += 1;
+          else if (raw.status === 'future') counts.future += 1;
+          else if (raw.status === 'backlog') counts.backlog += 1;
+          if (items.length < limit) {
+            const row = {
+              goalId: raw.goalId,
+              ...(raw.parentId ? { parentId: raw.parentId } : {}),
+              rootId: rid,
+              revision: raw.revision,
+              status: raw.status,
+              name: raw.name,
+              done: Boolean(raw.done),
+              ...(raw.plannedDay ? { plannedDay: raw.plannedDay } : {}),
+              ...(raw.start ? { start: raw.start } : {}),
+              ...(raw.end ? { end: raw.end } : {}),
+              childCount: directChildren.length,
+              doneChildCount: directChildren.filter(t => t.done).length,
+              noteCount: Array.isArray(raw.notes) ? raw.notes.length : 0,
+              ...(allowAttachments && raw.goalId === rid && Array.isArray(raw.attachments) && raw.attachments.length ? { attachmentCount: raw.attachments.length } : {}),
+            };
+            items.push(projectSnapshotRow(row, fields));
+          }
+        }
+      }
+      return {
+        items,
+        summary: true,
+        counts,
+        date: from ?? to ?? snap.date,
+        ...(from ? { from } : {}),
+        ...(to ? { to } : {}),
+        dataRevision: snap.dataRevision,
+        stale: true,
+        offline: true,
+        syncedAt: snap.syncedAt,
+        ...(snap.truncated ? { truncated: true } : {}),
+      };
+    }
     for (const raw of snap.items) {
       if (!raw || typeof raw !== 'object') continue;
       const statusOk = status === 'all'
         || (status === 'active' ? raw.status !== 'archived' && raw.status !== 'trash' : raw.status === status);
       if (!statusOk) continue;
+      if (rootId && raw.rootId !== rootId) continue;
       if (goalId && raw.goalId !== goalId && raw.rootId !== goalId) continue;
       if (parentId && raw.parentId !== parentId) continue;
       if (keyword && !String(raw.name || '').toLowerCase().includes(keyword)) continue;
       const itemDay = raw.plannedDay || (typeof raw.start === 'string' ? raw.start.slice(0, 10) : snap.date);
       if (from && itemDay < from) continue;
       if (to && itemDay > to) continue;
-      if (allowAttachments) items.push(raw);
+      if (allowAttachments) items.push(projectSnapshotRow(raw, fields));
       else {
         const { attachments: _stripped, ...rest } = raw;
-        items.push(rest);
+        items.push(projectSnapshotRow(rest, fields));
       }
       if (items.length >= limit) break;
     }
@@ -298,7 +415,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
           429,
           '离线待同步目标队列已满，请等桌面上线同步后再试',
           'OFFLINE_QUEUE_FULL',
-          { retryable: true },
+          { retryable: true, retryAfterMs: 30_000 },
         );
         const now = Date.now();
         const item = {
@@ -314,7 +431,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
           tracksAllowance,
         };
         const nextBytes = Buffer.byteLength(JSON.stringify([...queue, item]));
-        check(nextBytes <= GOAL_OFFLINE_QUEUE_MAX_BYTES, 429, '离线待同步队列体积已满', 'OFFLINE_QUEUE_FULL', { retryable: true });
+        check(nextBytes <= GOAL_OFFLINE_QUEUE_MAX_BYTES, 429, '离线待同步队列体积已满', 'OFFLINE_QUEUE_FULL', { retryable: true, retryAfterMs: 30_000 });
         queue.push(item);
         try {
           saveOfflineState();
@@ -346,9 +463,9 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       if (row.claimed && !candidate) candidate = row;
     }
     if (automatic) {
-      check(!mine && total<8,429,'今日目标查询繁忙');
+      check(!mine && total<8,429,'今日目标查询繁忙','RATE_LIMITED',{retryable:true,retryAfterMs:3000});
     } else if (mine>=perPeerLimit || total>=globalLimit) {
-      check(candidate,429,'待处理请求过多，请先查询回执','QUEUE_FULL',{retryable:true});
+      check(candidate,429,'待处理请求过多，请先查询回执','QUEUE_FULL',{retryable:true,retryAfterMs:5000});
       entries.delete(key(candidate.request));
     }
     const expires = Date.now()+ttl;
@@ -383,7 +500,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     }
     if (!waitMs) return { id, status: 'pending' };
     const set = waiters.get(k) || new Set();
-    check(set.size < 4, 429, '该请求已有等待中的查询');
+    check(set.size < 4, 429, '该请求已有等待中的查询', 'RATE_LIMITED', { retryable: true, retryAfterMs: 2000 });
     waiters.set(k, set);
     await new Promise((resolve) => {
       const timer = setTimeout(done, waitMs);
@@ -413,7 +530,7 @@ export function createAssistantRequests(store, onPresence = () => {}) {
     has(peer,id) { return entries.has(key({peerId:peer.id,id})); },
     async today(peer, notify) {
       const id = randomUUID();
-      enqueue(peer,{action:'vigil_list_goals',id,status:'active'},true);
+      enqueue(peer,{action:'vigil_list_goals',id,status:'active',summary:true},true);
       const k = key({peerId:peer.id,id});
       try {
         notify();
@@ -477,12 +594,18 @@ export function createAssistantRequests(store, onPresence = () => {}) {
       const {id,error,result} = input;
       check(error || (result && typeof result==='object'),400,'缺少桌面结果');
       check(Buffer.byteLength(JSON.stringify(result ?? null))<=GOAL_VERSIONS_MAX_BYTES/2,413,'结果过大');
+      const hasValidConflictSnapshot = error === 'REVISION_CONFLICT'
+        && input.latestSnapshot
+        && typeof input.latestSnapshot === 'object'
+        && !Array.isArray(input.latestSnapshot)
+        && Buffer.byteLength(JSON.stringify(input.latestSnapshot)) <= GOAL_CONFLICT_SNAPSHOT_MAX_BYTES * 2;
       const isOfflineConflict = !error && result?.conflict === true;
       row.receipt = error ? {id,status:'failed',error:String(error).slice(0,200),
         retryable:['LEASE_TIMEOUT','TRANSACTION_ABORTED','SNAPSHOT_CHANGED'].includes(error),
         ...(error==='REVISION_CONFLICT' && typeof input.rootId==='string' && input.rootId.length<=200 && {rootId:input.rootId}),
         ...(error==='REVISION_CONFLICT' && Number.isSafeInteger(input.currentRevision) &&
           {currentRevision:input.currentRevision,revisionField:input.revisionField==='targetRevision'?'targetRevision':'baseRevision'}),
+        ...(hasValidConflictSnapshot && {latestSnapshot:input.latestSnapshot}),
         ...(error==='PLANNED_DAY_CONFLICT' && {message:'plannedDay 必须与 start 同日。改为仅日期请同时清空 start 和 end。'})}
         : isOfflineConflict
           ? { id, status: 'conflict', error: 'REVISION_CONFLICT', result }

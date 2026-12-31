@@ -1,4 +1,5 @@
 import { listenHttp } from './http-helpers.mjs';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { ADAPTER_FILES } from './companion-upgrade.mjs';
 import { peerRuleScope } from './guardian-rules.mjs';
 import { grantScope, goalScope, createAssistantRequests } from './assistant-requests.mjs';
@@ -101,8 +102,21 @@ function bootstrapPrompt(base, token, name) {
   ].join('\n');
 }
 
-function requireValid(ok, statusCode = 400, message = '无效或已过期的配对请求') {
-  if (!ok) throw Object.assign(new Error(message), { statusCode });
+const GOAL_WRITE_ACTIONS = new Set([
+  'vigil_create_goal',
+  'vigil_update_goal',
+  'vigil_move_goal',
+  'vigil_delete_goal',
+  'vigil_restore_goal',
+]);
+
+function requireValid(ok, statusCode = 400, message = '无效或已过期的配对请求', code, extra) {
+  if (!ok) {
+    if (statusCode === 429 || code || extra) {
+      throw assistantError(statusCode, code || defaultErrorCode(statusCode), message, extra);
+    }
+    throw Object.assign(new Error(message), { statusCode });
+  }
 }
 
 // This listener deliberately has no dispatch path into the main HTTP router.
@@ -776,13 +790,18 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(!ASSISTANT_ACTIONS.includes(input.action),403,'目标授权已失效');
       return attach({status:'denied'});
     }
+    if (GOAL_WRITE_ACTIONS.has(input.action)) {
+      return result;
+    }
     const playbook = currentGoalPlaybook();
     if (!requests.online(peer)) {
-      const snap = requests.readSnapshot(peer, { status: 'active' });
+      const snap = requests.readSnapshot(peer, { status: 'active', summary: true });
       if (snap) {
         return attach({
           status: 'stale',
           offline: true,
+          summary: true,
+          ...(snap.counts ? { counts: snap.counts } : {}),
           syncedAt: snap.syncedAt,
           date: snap.date,
           dataRevision: snap.dataRevision,
@@ -794,7 +813,7 @@ export function createCompanions(store, config, request, pruneRules) {
       return attach({ status: 'offline', playbook });
     }
     const same = freshList && result.status === 'synced' &&
-      Object.keys(input).every(k=>['action','id','waitMs'].includes(k));
+      Object.keys(input).every(k=>['action','id','waitMs','summary'].includes(k));
     let receipt;
     try {
       receipt = same ? result : await requests.today(peer,touch);
@@ -809,7 +828,10 @@ export function createCompanions(store, config, request, pruneRules) {
         ...(receipt.error==='ITEM_TOO_LARGE'?{error:'ITEM_TOO_LARGE'}:{}), playbook});
     }
     const context = {
-      status:page.cursor?'partial':'complete',date:page.date,dataRevision:page.dataRevision,
+      status:page.cursor?'partial':'complete',
+      ...(same && input.summary !== true ? {} : { summary: true }),
+      ...(page.counts ? { counts: page.counts } : {}),
+      date:page.date,dataRevision:page.dataRevision,
       ...(same ? {itemsFrom:'result.items'} : {items:page.items}),
       nextCursor:page.cursor,
       ...(['accepted','pending'].includes(result.status)?{pending:true}:{}),
@@ -1068,6 +1090,9 @@ export function createCompanions(store, config, request, pruneRules) {
         : { result: await withToday(input, token, false, route) };
       reply(200, { ok: true, ...data });
     } catch (err) {
+      if (err.statusCode === 429 && typeof err.details?.retryAfterMs === 'number' && err.details.retryAfterMs > 0) {
+        res.setHeader('Retry-After', String(Math.max(1, Math.ceil(err.details.retryAfterMs / 1000))));
+      }
       reply(err.statusCode || 400, { ok: false, error: err.statusCode ? err.message : '请求失败', ...(err.details ? {details:err.details} : {}) });
     }
   });

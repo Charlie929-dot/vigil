@@ -41,7 +41,7 @@ node server/service-control.mjs stop "$dir"
 
 ## 让助手写入今日小目标
 
-普通配对默认开启全部目标读写，反向申请默认关闭。原受限授权需在「偏好设置 → 外部助手」重新开启。每次业务工具调用随附 `todayGoals`，含今日目标、子项、完整备注、排期和进度。若 todayGoals.itemsFrom 为 result.items，请从 result.items 读取列表。仅 `complete` 且列表为空表示今日无目标。离线、无权限或超时均不可判空。超过 100 项或 128 KiB 时按 `partial` 的 `nextCursor` 传入 `vigil_list_goals` 的 `cursor` 续查。其他日期传 `from` 和 `to`。请更新客户端，旧动作与 `details` 参数已移除。
+普通配对默认开启全部目标读写，反向申请默认关闭。原受限授权需在「偏好设置 → 外部助手」重新开启。读/状态类业务工具调用默认随附精简版 `todayGoals`（`summary: true`，仅返回根目标摘要、子项/备注/附件计数与总计数 `counts`，避免全量展开）；写操作（`vigil_create_goal` / `vigil_update_goal` / `vigil_move_goal` / `vigil_delete_goal` / `vigil_restore_goal`）与 `batch` 回执只返回改动结果，不再附带全量 `todayGoals`。查树或子步骤时务必按 `rootId` / `parentId` 调用 `vigil_list_goals`（支持 `summary` 与 `fields` 服务端过滤），不要按名字猜。若 `todayGoals.itemsFrom` 为 `result.items`，请从 `result.items` 读取列表。仅 `complete` 且列表为空表示今日无目标。离线、无权限或超时均不可判空。超过 100 项或 128 KiB 时按 `partial` 的 `nextCursor` 传入 `vigil_list_goals` 的 `cursor` 续查。其他日期传 `from` 和 `to`。请更新客户端，旧动作与 `details` 参数已移除。
 
 ### 发现可用工具
 
@@ -53,10 +53,10 @@ MCP 客户端通过 `tools/list` 获取当前工具和参数。HTTP 客户端用
 
 此范围包括手写和其他助手创建的目标、备注、进度、回收站及关联轮次的时长和备注。只交付到配对的本机桌面。关闭或移除助手后，已经分享的内容无法收回。
 
-1. 每次工具调用已自动随附活跃目标 `todayGoals`（含今日、未来排期与待办、完整时间线备注 `notes` 及已授权的根目标附件清单 `attachments`），`vigil_status` 还会同时内联 `targets` 与 `rules`，优先直接复用已有信息减少工具调用。需要按条件筛选、查归档/回收站或指定日期时再用 `vigil_list_goals`。桌面离线时返回只读快照（`stale:true`）。按返回的游标翻页，数据变化后重新查询。
+1. 读/状态类工具调用默认随附精简根目标摘要 `todayGoals`（`summary: true`，含根目标、子项/备注/附件计数与总计数 `counts`），`vigil_status` 还会同时内联 `targets` 与 `rules`，优先直接复用已有信息减少工具调用；写操作与 `batch` 回执仅返回改动结果，不附带全量 `todayGoals`。需要展开目标树、按条件筛选、查归档/回收站或指定日期时，按 `rootId` / `parentId` 调用 `vigil_list_goals`（不要按名字猜），并可传 `summary: true` 或 `fields` 按需裁剪返回字段。桌面离线时返回只读快照（`stale:true`）。按返回的游标翻页，数据变化后重新查询。
 2. 仅指定日期传 `plannedDay`。指定时段传本机同日的 `start` 和 `end`，可同时传相同日期的 `plannedDay`。改回仅日期时同时传 `start:null`、`end:null` 和目标日期。用 `vigil_create_goal` 创建目标，传 `parentId` 和 `baseRevision` 可向现有目标追加步骤。用 `vigil_update_goal` 的 `patch` 修改指定字段，其他字段保持原样；备注与协作统一为时间线 `notes`/`note`（按时间线追加，不覆盖已有内容），仅追加备注时直接调 `vigil_update_goal` 传 `goalId` 与 `note`（无需 `baseRevision` 与 `patch`，支持离线无冲突合并），也可在写操作上附带 `note` 一次完成。例如用 `{"id":"edit_001","goalId":"原目标编号","baseRevision":5,"patch":{"start":"2027-01-01T19:00","end":"2027-01-01T20:30"}}` 调整时间，替换实际编号、版本和本机日期。跨树 `vigil_move_goal` 要同时提供目标根版本 `targetRevision`。
 3. `vigil_delete_goal` 将子树移入回收站，`vigil_restore_goal` 在保留期内恢复。永久删除仅用户在本机操作。复盘使用 `vigil_focus_history`，旧轮次缺少分项数据时按未知处理。
-4. 每次新请求使用新 `id`，原样重试沿用原编号。收到 `failed` 且 `retryable: true` 时，原样重发操作会重新入队，可调整 `waitMs`。查询回执不会触发重试。修改请求内容须使用新编号。桌面在线时目标与资料读写默认自动等待同步返回 `synced` 或 `failed`（也可显式传 `waitMs` `0–10000` 毫秒控制，传 `0` 立即返回 `accepted`）；仅在仍返回 `accepted` 或 `pending` 时再用原编号调用 `vigil_goal_receipt`。收到 `synced` 才能确认桌面已处理。发生版本冲突时先重读。离线、超时或权限变化不代表目标为空或已写入。
+4. 每次新请求使用新 `id`，原样重试沿用原编号。收到 `failed` 且 `retryable: true` 时，原样重发操作会重新入队，可调整 `waitMs`；触发限流或队列满（HTTP 429）时错误 `details` 会附带建议等待毫秒数 `retryAfterMs`。查询回执不会触发重试。修改请求内容须使用新编号。桌面在线时目标与资料读写默认自动等待同步返回 `synced` 或 `failed`（也可显式传 `waitMs` `0–10000` 毫秒控制，传 `0` 立即返回 `accepted`）；仅在仍返回 `accepted` 或 `pending` 时再用原编号调用 `vigil_goal_receipt`。收到 `synced` 才能确认桌面已处理。发生版本冲突（`REVISION_CONFLICT`）时会回带目标最新快照 `latestSnapshot` 与 `currentRevision`，核对后再用新版本和新 `id` 重试，切勿盲覆盖。离线、超时或权限变化不代表目标为空或已写入。
 5. 目标预期用 `vigil_create_goal` / `vigil_update_goal` 的 `expectedApps`（应用进程名，最多 16 个）与 `expectedDomains`（网站域名，最多 16 个、每个最长 253 个字符）设置；数组整体替换，清空传 `null`，省略保持不变。旧的 `expectedAppGroupId` 已停用，携带时整批返回 400 迁移提示。专注本轮时，授权助手写入的预期由服务端签发、桌面在本机验签后，同时作为允许范围与全局规则之上的额外放行（不突破宵禁，受保护进程与浏览器本体锁定等既有例外不变；全局规则允许或预期放行的项继续计时，被全局规则拦截且不在预期内的项约 15 秒后自动暂停）。替换或清空预期、撤权/解绑或 `revoke all` 会更新或撤销目标凭据并随最新快照立即生效；撤销助手后不再签发或使用其目标凭据。设置或替换非空预期的目标写入会在入队前预检：若当前没有服务端签名权限，返回 503 并整批拒绝，不向桌面派发；若按目标合并后凭据条数超过 `GOAL_ALLOWANCE_MAX_GRANTS`（256 个）或凭据目标总数超过 `GOAL_ALLOWANCE_MAX_TARGETS`（2048 项），返回 429 并整批拒绝，同样不派发，不会出现目标字段已写入却没有凭据的正常路径；仅清空预期不签发新凭据，不需要签名权限。
 
 桌面用已固定的守护公钥验证目标授权集合及其独立版本。旧快照、签名不符或尚未确认的撤销均停用额外放行。撤销记录超出保留窗口时，桌面通过带随机值的心跳核对最新签名集合。等待期间收到新的撤销会使本次核对失效。 `synced` 表示桌面已处理请求，`result.dryRun` 为真时未写入，也不会签发或撤销放行凭据。若 `result.goalAllowance` 为 `failed`，本次预期未获放行。核对权限后用新请求编号重新提交完整的应用和网站列表。首次写入后回执丢失时，原样重试可凭本机保存的原始投递编号补办放行。服务端只保留最近 2000 次待确认投递的摘要，授权版本或权限变化后拒绝补办。

@@ -324,18 +324,46 @@ it('returns the desktop note with unrelated tool calls and rejects details', asy
     return pending;
   }
   const http = await answer(call(a.token,{action:'status'}),result);
-  expect(http.result.todayGoals).toEqual({...result,status:'complete',playbook:{style:'balanced',custom:''}});
+  expect(http.result.todayGoals).toEqual({...result,status:'complete',summary:true,playbook:{style:'balanced',custom:''}});
   expect(http.result.targets).toBeTruthy();
   expect(http.result.rules).toMatchObject({baseDigest:expect.any(String),schema:expect.any(Object)});
   const rpc = await answer(restricted('/mcp',a.token,{jsonrpc:'2.0',id:1,method:'tools/call',
     params:{name:'vigil_status',arguments:{}}}),{...result,cursor:'next'});
-  expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',nextCursor:'next',playbook:{style:'balanced',custom:''}});
+  expect(JSON.parse(rpc.result.content[0].text).todayGoals).toEqual({...result,status:'partial',summary:true,nextCursor:'next',playbook:{style:'balanced',custom:''}});
   const empty = await answer(call(a.token,{action:'vigil_list_goals',id:'empty-list'}),
     {...result,items:[]});
   expect(empty.result.status).toBe('synced');
   expect(empty.result.todayGoals).toMatchObject({status:'complete',itemsFrom:'result.items'});
   expect(empty.result.result.items).toEqual([]);
   expect((await call(a.token,{action:'vigil_list_goals',id:'read1',details:true})).statusCode).toBe(400);
+
+  // Write and batch receipts return only mutation results without attaching todayGoals
+  async function answerWrite(pending, expectedAction, writeResult) {
+    let r;
+    for(let i=0;i<50 && !r;i++) {
+      await new Promise(resolve=>setTimeout(resolve,10));
+      r=(await poll()).assistantRequest;
+    }
+    expect(r.action).toBe(expectedAction);
+    await local('assistant_finish',r.id,false,{peerId:r.peerId,lease:r.lease,result:writeResult});
+    return pending;
+  }
+  const created = await answerWrite(
+    call(a.token, { action: 'vigil_create_goal', id: 'create-slim-1', batch: [{ name: 'A' }, { name: 'B' }] }),
+    'vigil_create_goal',
+    { goalIds: ['g-a', 'g-b'] },
+  );
+  expect(created.result).toEqual({ id: 'create-slim-1', status: 'synced', result: { goalIds: ['g-a', 'g-b'] } });
+  expect(created.result).not.toHaveProperty('todayGoals');
+  const updatedRpc = await answerWrite(
+    restricted('/mcp', a.token, { jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'vigil_update_goal', arguments: { id: 'upd-slim-1', goalId: 'g-a', note: '推进中' } } }),
+    'vigil_update_goal',
+    { goalIds: ['g-a'], notes: ['推进中'], note: '推进中' },
+  );
+  const updatedPayload = JSON.parse(updatedRpc.result.content[0].text);
+  expect(updatedPayload).toEqual({ id: 'upd-slim-1', status: 'synced', result: { goalIds: ['g-a'], notes: ['推进中'], note: '推进中' } });
+  expect(updatedPayload).not.toHaveProperty('todayGoals');
 });
 
 it('binds the reviewed change to its signer, signed revision and current usage', async () => {

@@ -237,4 +237,51 @@ it('supports unified timeline notes, edit/delete note ops, real actor attributio
   expect(snap.items).toHaveLength(1);
   expect(snap.items[0]).toMatchObject({goalId,attachments:[{id:'att1',name:'thesis.pdf',kind:'file',revision:'r1'}]});
   expect((snap.items[0].notes as unknown[]).length).toBe(3);
+
+  // Offline conflict receipt includes latestSnapshot reflecting preserved note without overwriting title
+  expect(conflictRes).toMatchObject({
+    latestSnapshot: expect.objectContaining({
+      rootId: goalId,
+      name: '写论文',
+      done: false,
+    }),
+  });
+});
+
+it('attaches bounded latestSnapshot on REVISION_CONFLICT without overwriting the goal', () => {
+  const s = migrateGoals([], 1);
+  const created = applyGoalBatch(s, cmd, 10);
+  const [rootId, childId] = ('createdIds' in created && created.createdIds) ? created.createdIds : [];
+  expect(childId).toBeTruthy();
+  applyGoalBatch(s, {
+    peerId: 'p', action: 'vigil_update_goal', id: 'upd-ok', fingerprint: 'fp-ok',
+    goalId: childId, baseRevision: 1, patch: { name: '精听练习', done: true },
+  }, 11);
+
+  let thrown: (Error & { currentRevision?: number; rootId?: string; latestSnapshot?: Record<string, unknown> }) | undefined;
+  try {
+    applyGoalBatch(s, {
+      peerId: 'p', action: 'vigil_update_goal', id: 'upd-stale', fingerprint: 'fp-stale',
+      goalId: childId, baseRevision: 1, patch: { name: '盲覆盖标题' },
+    }, 12);
+  } catch (err) {
+    thrown = err as typeof thrown;
+  }
+  expect(thrown?.message).toBe('REVISION_CONFLICT');
+  expect(thrown?.currentRevision).toBe(3);
+  expect(thrown?.rootId).toBe(rootId);
+  expect(thrown?.latestSnapshot).toMatchObject({
+    rootId,
+    revision: 3,
+    name: '学习',
+    childCount: 1,
+    target: expect.objectContaining({
+      goalId: childId,
+      parentId: rootId,
+      name: '精听练习',
+      done: true,
+    }),
+  });
+  // Verify the goal was NOT overwritten
+  expect(activeTasks(s).find(t => t.id === childId)?.name).toBe('精听练习');
 });

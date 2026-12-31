@@ -26,9 +26,14 @@ describe('assistant structured errors', () => {
     });
   });
 
-  it('defaults retryable to true for 429/503 and false otherwise', () => {
-    expect(assistantError(429, 'RATE_LIMITED', '请求过多').details.retryable).toBe(true);
+  it('defaults retryable to true for 429/503 and false otherwise, and attaches retryAfterMs on 429', () => {
+    const rateLimited = assistantError(429, 'RATE_LIMITED', '请求过多');
+    expect(rateLimited.details.retryable).toBe(true);
+    expect(rateLimited.details.retryAfterMs).toBe(5000);
+    const customRetry = assistantError(429, 'QUEUE_FULL', '队列已满', { retryAfterMs: 12000 });
+    expect(customRetry.details.retryAfterMs).toBe(12000);
     expect(assistantError(503, 'DESKTOP_OFFLINE', '桌面离线').details.retryable).toBe(true);
+    expect(assistantError(503, 'DESKTOP_OFFLINE', '桌面离线').details.retryAfterMs).toBeUndefined();
     expect(assistantError(403, 'FORBIDDEN', '无权限').details.retryable).toBe(false);
   });
 

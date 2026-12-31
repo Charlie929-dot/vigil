@@ -361,5 +361,21 @@ describe('companion prompt and schema contract', () => {
       const source = readFileSync(new URL(relPath, import.meta.url), 'utf8');
       expect(source, `${relPath} must not import node: built-ins`).not.toMatch(/from\s+['"]node:|import\s*\(\s*['"]node:/);
     }
+
+    // 5. Verify all prompt surfaces explicitly instruct rootId/parentId tree lookup (never guess by name),
+    //    slimmed todayGoals, lean write/batch receipts, and REVISION_CONFLICT latestSnapshot.
+    for (const target of allPrompts) {
+      expect(target.text, `${target.name} must mention rootId`).toContain('rootId');
+      expect(target.text, `${target.name} must mention parentId`).toContain('parentId');
+      expect(target.text, `${target.name} must warn against guessing by name`).toMatch(/不要?按名字猜/);
+      expect(target.text, `${target.name} must mention latestSnapshot`).toContain('latestSnapshot');
+    }
+    const listTool = operationCatalog.find((t) => t.name === 'vigil_list_goals');
+    expect(listTool.inputSchema.properties).toHaveProperty('rootId');
+    expect(listTool.inputSchema.properties).toHaveProperty('summary');
+    expect(listTool.inputSchema.properties).toHaveProperty('fields');
+    expect(listTool.description).toContain('rootId');
+    expect(listTool.description).toContain('parentId');
+    expect(listTool.description).toContain('不要按名字猜');
   });
 });

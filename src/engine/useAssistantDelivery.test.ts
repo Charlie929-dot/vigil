@@ -72,11 +72,12 @@ it.each(['revoked','timeout','error','allowed'])('rechecks the lease after prepa
 
 it('forwards only the revision conflict fields to the server',async()=>{
   const manage=vi.fn(async (_input:unknown)=>({confirmed:true} as unknown as CompanionStatus));
+  const latestSnapshot = { rootId: 'root', revision: 7, name: '最新标题', done: false, childCount: 1 };
   await deliverAssistantRequest({...request,expires:Date.now()+10000},manage,async()=>{
-    throw Object.assign(Error('REVISION_CONFLICT'),{currentRevision:7,revisionField:'baseRevision',rootId:'root',note:'private'});
+    throw Object.assign(Error('REVISION_CONFLICT'),{currentRevision:7,revisionField:'baseRevision',rootId:'root',latestSnapshot,note:'private'});
   },()=>true);
   expect(manage.mock.calls.at(-1)?.[0]).toEqual({
     action:'assistant_finish',id:request.id,peerId:request.peerId,lease:request.lease,
-    error:'REVISION_CONFLICT',currentRevision:7,revisionField:'baseRevision',rootId:'root',
+    error:'REVISION_CONFLICT',currentRevision:7,revisionField:'baseRevision',rootId:'root',latestSnapshot,
   });
 });

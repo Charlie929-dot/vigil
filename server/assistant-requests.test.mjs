@@ -344,3 +344,75 @@ it('persists offline goal writes, drains on reconnect, serves offline snapshots 
     vi.useRealTimers();
   }
 });
+
+it('defaults today() to summary:true, filters offline snapshots by rootId/summary/fields, preserves latestSnapshot on REVISION_CONFLICT, and attaches retryAfterMs on 429', async () => {
+  const { requests: q, peer, store } = setup();
+  try {
+    // 1. today() enqueues summary:true
+    const todayPromise = q.today(peer, () => {
+      const req = q.next('local');
+      expect(req).toMatchObject({ action: 'vigil_list_goals', status: 'active', summary: true });
+      q.finish('local', { ...req, result: { date: '2026-12-29', dataRevision: 1, summary: true, counts: { roots: 1, total: 2, today: 1, future: 0, backlog: 0 }, items: [{ goalId: 'r1', rootId: 'r1', name: '根目标', childCount: 1 }] } });
+    });
+    const todayRes = await todayPromise;
+    expect(todayRes).toMatchObject({ status: 'synced', result: { summary: true } });
+
+    // 2. REVISION_CONFLICT preserves bounded latestSnapshot and ignores malformed/oversized snapshots
+    const latestSnapshot = { rootId: 'r1', revision: 4, name: '最新标题', done: false, childCount: 1 };
+    q.enqueue(peer, { action: 'vigil_update_goal', id: 'conf-1', goalId: 'r1', baseRevision: 2, patch: { name: '旧' } });
+    const confReq = q.next('local');
+    q.finish('local', { ...confReq, error: 'REVISION_CONFLICT', rootId: 'r1', currentRevision: 4, revisionField: 'baseRevision', latestSnapshot });
+    const confReceipt = q.enqueue(peer, { action: 'vigil_goal_receipt', id: 'conf-1' });
+    expect(confReceipt).toMatchObject({
+      status: 'failed',
+      error: 'REVISION_CONFLICT',
+      rootId: 'r1',
+      currentRevision: 4,
+      latestSnapshot,
+      hint: expect.stringContaining('latestSnapshot'),
+    });
+
+    q.enqueue(peer, { action: 'vigil_update_goal', id: 'conf-big', goalId: 'r1', baseRevision: 2, patch: { name: '旧2' } });
+    const bigReq = q.next('local');
+    q.finish('local', { ...bigReq, error: 'REVISION_CONFLICT', rootId: 'r1', currentRevision: 4, latestSnapshot: { junk: 'x'.repeat(40_000) } });
+    expect(q.enqueue(peer, { action: 'vigil_goal_receipt', id: 'conf-big' }).latestSnapshot).toBeUndefined();
+
+    // 3. Offline readSnapshot supports rootId, summary, and fields
+    grantScope(store, peer, 'all', 'local', true);
+    q.updateSnapshot('local', {
+      date: '2026-12-29',
+      syncedAt: Date.now(),
+      dataRevision: 5,
+      items: [
+        { goalId: 'r1', rootId: 'r1', revision: 4, status: 'today', name: '根1', done: false, notes: [{ text: 'n1' }], attachments: [{ id: 'a1', name: 'f.pdf' }] },
+        { goalId: 'c1', parentId: 'r1', rootId: 'r1', revision: 4, status: 'today', name: '子1', done: true },
+        { goalId: 'r2', rootId: 'r2', revision: 1, status: 'future', name: '根2', done: false },
+      ],
+    });
+    const sumSnap = q.readSnapshot(peer, { status: 'active', summary: true });
+    expect(sumSnap).toMatchObject({ summary: true, counts: { roots: 2, total: 3, today: 1, future: 1, backlog: 0 } });
+    expect(sumSnap.items).toHaveLength(2);
+    expect(sumSnap.items[0]).toMatchObject({ goalId: 'r1', childCount: 1, doneChildCount: 1, noteCount: 1, attachmentCount: 1 });
+    expect(sumSnap.items[0]).not.toHaveProperty('notes');
+
+    const filteredSnap = q.readSnapshot(peer, { status: 'active', rootId: 'r1', fields: ['goalId', 'rootId', 'name'] });
+    expect(filteredSnap.items).toEqual([
+      { goalId: 'r1', rootId: 'r1', name: '根1' },
+      { goalId: 'c1', rootId: 'r1', name: '子1' },
+    ]);
+
+    // 4. 429 QUEUE_FULL carries retryAfterMs
+    const { requests: q2, peer: peer2 } = setup();
+    try {
+      for (let i = 0; i < 32; i++) q2.enqueue(peer2, { action: 'vigil_list_goals', id: 'full-' + i });
+      let queueErr;
+      try { q2.enqueue(peer2, { action: 'vigil_list_goals', id: 'full-32' }); } catch (e) { queueErr = e; }
+      expect(queueErr?.statusCode).toBe(429);
+      expect(queueErr?.details).toMatchObject({ code: 'QUEUE_FULL', retryable: true, retryAfterMs: 5000 });
+    } finally {
+      q2.stop();
+    }
+  } finally {
+    q.stop();
+  }
+});

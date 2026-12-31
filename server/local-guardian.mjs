@@ -178,7 +178,7 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
   }
   function waitForDecision(row, ms) {
     const listeners = waiters.get(row) || new Set();
-    check(listeners.size < 4, '该申请已有查询等待中', 429);
+    check(listeners.size < 4, '该申请已有查询等待中', 429, 'RATE_LIMITED', { retryAfterMs: 2000 });
     waiters.set(row, listeners);
     return new Promise(resolve => {
       const timer = setTimeout(done, ms);
@@ -584,11 +584,11 @@ export function localGuardian(store, dataDir, host, todayIsoDate, issue, issueQu
       }
       const active = r => r.decision === 'pending' ||
         (r.decision === 'need_info' && Math.max(r.expires, r.confirmExpiresAt || 0) > now);
-      check(ledger.filter(active).length < 4, '待处理申请已达上限，请稍后重试', 429);
+      check(ledger.filter(active).length < 4, '待处理申请已达上限，请稍后重试', 429, 'QUEUE_FULL', { retryAfterMs: 10_000 });
       // Keep today's grants for quota accounting, including expired grants.
       while (ledger.length >= 200) {
         const index = ledger.findIndex(r => !active(r) && !(r.day === todayIsoDate(now) && r.minutes > 0));
-        check(index >= 0, '申请记录已满', 429);
+        check(index >= 0, '申请记录已满', 429, 'QUEUE_FULL', { retryAfterMs: 30_000 });
         ledger.splice(index, 1);
       }
       row = { owner, id, key: randomUUID(), createdAt: now, app: target, ...(kind === 'domain' ? { kind: 'domain' } : {}), day,
