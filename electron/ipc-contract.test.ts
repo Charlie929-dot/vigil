@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFocusStudyPolicy, serializeAgentLockConfig } from '../server/policy.js';
 import { serializeMcpConfigPayload } from '../src/engine/policy';
+import { createIpcRegistrar } from './ipcContract';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readRepo = (rel: string) => fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
@@ -115,19 +116,19 @@ describe('closed-world Electron IPC, Preload, DevSim and Policy contracts', () =
     const preloadSrc = PRELOAD_FILES.map(readRepo).join('\n');
     const mainSrc = MAIN_IPC_FILES.map(readRepo).join('\n');
 
-    const invoked = extractChannels(preloadSrc, /(?:ipcRenderer\.invoke|guardianInvoke)\(\s*['"]([^'"]+)['"]/g);
-    const handled = extractChannels(mainSrc, /(?:ipcMain\.handle|handleAuthorized)\(\s*['"]([^'"]+)['"]/g);
+    const invoked = extractChannels(preloadSrc, /(?:ipcRenderer\.invoke|guardianInvoke|invokeClean)\(\s*['"]([^'"]+)['"]/g);
+    const handled = extractChannels(mainSrc, /(?:ipcMain\.handle|handleAuthorized|ipc\.handle)\(\s*['"]([^'"]+)['"]/g);
     expect(invoked.filter((c) => !handled.includes(c)), 'Preload invokes unhandled IPC channel(s)').toEqual([]);
     expect(handled.filter((c) => !invoked.includes(c)), 'Main handles unused IPC channel(s)').toEqual([]);
 
-    const sent = extractChannels(preloadSrc, /ipcRenderer\.send\(\s*['"]([^'"]+)['"]/g);
-    const listenedMain = extractChannels(mainSrc, /(?:ipcMain\.on|onAuthorized)\(\s*['"]([^'"]+)['"]/g);
+    const sent = extractChannels(preloadSrc, /(?:ipcRenderer\.send|sendTyped)\(\s*['"]([^'"]+)['"]/g);
+    const listenedMain = extractChannels(mainSrc, /(?:ipcMain\.on|onAuthorized|ipc\.on)\(\s*['"]([^'"]+)['"]/g);
     expect(sent.filter((c) => !listenedMain.includes(c)), 'Preload sends unhandled one-way IPC channel(s)').toEqual([]);
     expect(listenedMain.filter((c) => !sent.includes(c)), 'Main listens to unused one-way IPC channel(s)').toEqual([]);
 
     const listenedRenderer = extractChannels(
       preloadSrc,
-      /(?:ipcRenderer\.(?:on|once)|subscribe(?:<[^>]+>)?|bufferedOverlay(?:<[^>]+>)?)\(\s*['"]([^'"]+)['"]/g,
+      /(?:ipcRenderer\.(?:on|once)|subscribe(?:<[^>]+>)?|bufferedOverlay(?:<[^>]+>)?|bufferedChannel(?:<[^>]+>)?)\(\s*['"]([^'"]+)['"]/g,
     );
     const emittedMain = extractChannels(mainSrc, /\.webContents\.send\(\s*['"]([^'"]+)['"]/g);
     expect(
@@ -214,5 +215,58 @@ describe('closed-world Electron IPC, Preload, DevSim and Policy contracts', () =
       serializeMcpConfigPayload({ ...createFocusStudyPolicy('Personal Agent'), blockedApps: undefined }),
     );
     expect(withoutBlockedApps.blocked_apps).toEqual([]);
+  });
+
+  it('enforces scope, mainFrame identity, and allowed URLs uniformly in createIpcRegistrar', () => {
+    const handles = new Map<string, (event: any, ...args: any[]) => any>();
+    const listeners = new Map<string, (event: any, ...args: any[]) => void>();
+    const fakeIpcMain = {
+      handle: (ch: string, fn: any) => { handles.set(ch, fn); },
+      removeHandler: (ch: string) => { handles.delete(ch); },
+      on: (ch: string, fn: any) => { listeners.set(ch, fn); },
+      off: (ch: string) => { listeners.delete(ch); },
+    };
+    const registrar = createIpcRegistrar({
+      ipcMain: fakeIpcMain,
+      isAllowedUrl: (url) => url.startsWith('file:///app/'),
+      isScopeSender: (scope, id) =>
+        (scope === 'main' && id === 1) ||
+        (scope === 'warning' && id === 2) ||
+        (scope === 'toast' && id === 3),
+    });
+
+    const invokeFn = vi.fn(() => true);
+    const sendFn = vi.fn();
+    const disposeHandle = registrar.handle('vigil:get-privacy-mode', invokeFn, 'main');
+    const disposeOn = registrar.on('warning:resize', sendFn, 'warning');
+
+    const mainFrame = { url: 'file:///app/index.html' };
+    const subFrame = { url: 'file:///app/index.html' };
+    const evilFrame = { url: 'https://evil.example/' };
+
+    // Valid main invoke succeeds
+    expect(handles.get('vigil:get-privacy-mode')!({ sender: { id: 1, mainFrame }, senderFrame: mainFrame })).toBe(true);
+    // Wrong scope / iframe / disallowed URL all throw
+    expect(() => handles.get('vigil:get-privacy-mode')!({ sender: { id: 2, mainFrame }, senderFrame: mainFrame }))
+      .toThrow('Unauthorized IPC sender');
+    expect(() => handles.get('vigil:get-privacy-mode')!({ sender: { id: 1, mainFrame }, senderFrame: subFrame }))
+      .toThrow('Unauthorized IPC frame');
+    expect(() => handles.get('vigil:get-privacy-mode')!({ sender: { id: 1, mainFrame: evilFrame }, senderFrame: evilFrame }))
+      .toThrow('Unauthorized IPC origin');
+
+    // One-way IPC drops wrong scope, iframe, and bad URL silently (fail-closed)
+    listeners.get('warning:resize')!({ sender: { id: 1, mainFrame }, senderFrame: mainFrame }, { width: 100, height: 40 });
+    listeners.get('warning:resize')!({ sender: { id: 2, mainFrame }, senderFrame: subFrame }, { width: 100, height: 40 });
+    listeners.get('warning:resize')!({ sender: { id: 2, mainFrame: evilFrame }, senderFrame: evilFrame }, { width: 100, height: 40 });
+    expect(sendFn).not.toHaveBeenCalled();
+
+    // Valid warning sender + mainFrame + allowed URL passes through
+    listeners.get('warning:resize')!({ sender: { id: 2, mainFrame }, senderFrame: mainFrame }, { width: 100, height: 40 });
+    expect(sendFn).toHaveBeenCalledTimes(1);
+
+    disposeHandle();
+    disposeOn();
+    expect(handles.size).toBe(0);
+    expect(listeners.size).toBe(0);
   });
 });

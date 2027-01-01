@@ -7,13 +7,13 @@ import { createHash } from 'node:crypto';
 import { guardianStatus } from '../server/status';
 import path from 'node:path';
 import { GoalAttachments } from './goalAttachments';
-import type { AttachmentRequest } from '../src/goalAttachments';
 import { globalShortcut, net, powerMonitor, app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { isAllowedAppUrl as isAllowedAppUrlFor, resolveSafeDevUrl } from './securityHelpers';
+import { createIpcRegistrar, type IpcScope } from './ipcContract';
 import { AppChangeMonitor, summarizeMatchedRules } from './appChangeMonitor';
 import { AppChangeToastWindow } from './appChangeToastWindow';
 import { BrowserBridgeServer } from './browserBridge';
-import { DesktopEnforcer, getTrayAssistantStatus, getTrayQuitPolicy, type WarningResizeRequest } from './enforcer';
+import { DesktopEnforcer, getTrayAssistantStatus, getTrayQuitPolicy } from './enforcer';
 import { FocusMonitor } from './focusMonitor';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
@@ -29,8 +29,8 @@ import {
   RECOGNIZED_BROWSERS,
 } from './policyEval';
 import type { DesktopNavigation } from '../src/types';
-import type { AppUpdateState, DesktopRuntimeStatus, LocalGuardianConfig, RuntimeHealthStatus } from './sharedTypes';
-import { type SendChatOptions, SyncEngine } from './sync';
+import type { AppUpdateState, DesktopRuntimeStatus, RuntimeHealthStatus } from './sharedTypes';
+import { SyncEngine } from './sync';
 import { AppUpdater } from './updater';
 import { ThemePackManager } from './themePack';
 import {
@@ -475,39 +475,20 @@ function isAllowedAppUrl(rawUrl: string): boolean {
   });
 }
 
-function assertIpcSender(
-  event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
-  allowOverlay = false,
-): void {
-  const senderId = event.sender?.id;
-  const fromMain = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === senderId);
-  const fromOverlay = Boolean(
-    allowOverlay && (enforcer?.isOverlaySender(senderId) || appChangeToastWindow?.isSender(senderId)),
-  );
-  if (!fromMain && !fromOverlay) {
-    throw new Error('Unauthorized IPC sender');
-  }
-  const senderFrame = event.senderFrame;
-  const mainFrame = event.sender?.mainFrame;
-  if (!senderFrame || !mainFrame || senderFrame !== mainFrame) {
-    throw new Error('Unauthorized IPC frame');
-  }
-  const frameUrl = senderFrame.url;
-  if (!frameUrl || !isAllowedAppUrl(frameUrl)) {
-    throw new Error('Unauthorized IPC origin');
-  }
-}
+let activeQuitPromptSenderId: number | null = null;
 
-function handleAuthorized<T extends any[], R>(
-  channel: string,
-  handler: (event: Electron.IpcMainInvokeEvent, ...args: T) => R,
-  opts?: { allowOverlay?: boolean },
-): void {
-  ipcMain.handle(channel, (event, ...args) => {
-    assertIpcSender(event, Boolean(opts?.allowOverlay));
-    return handler(event, ...(args as T));
-  });
-}
+const ipc = createIpcRegistrar({
+  ipcMain,
+  isAllowedUrl: isAllowedAppUrl,
+  isScopeSender: (scope: IpcScope, senderId: number) => {
+    if (scope === 'main') return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === senderId);
+    if (scope === 'overlay') return Boolean(enforcer?.isOverlaySender(senderId));
+    if (scope === 'warning') return Boolean(enforcer?.isWarningSender(senderId));
+    if (scope === 'toast') return Boolean(appChangeToastWindow?.isSender(senderId));
+    if (scope === 'quit') return activeQuitPromptSenderId !== null && activeQuitPromptSenderId === senderId;
+    return false;
+  },
+});
 
 function getAssetPath(...parts: string[]): string {
   if (app.isPackaged) {
@@ -1108,9 +1089,9 @@ function showQuitPrompt(options: QuitPromptOptions): Promise<{ response: number;
       failed = true;
       prompt.destroy();
     };
-    ipcMain.handle('quit:info', event => {
-      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
-      return {
+    activeQuitPromptSenderId = prompt.webContents.id;
+    const quitDisposers: Array<() => void> = [
+      ipc.handle('quit:info', () => ({
         title: options.title,
         message: options.message,
         detail: options.detail,
@@ -1119,50 +1100,44 @@ function showQuitPrompt(options: QuitPromptOptions): Promise<{ response: number;
         canDirectQuitRequest: Boolean(options.canDirectQuitRequest),
         contextLabel: options.contextLabel || '',
         tokenPlaceholder: options.tokenPlaceholder || '',
-      };
-    });
-    ipcMain.handle('quit:verify-token', (event, rawToken: string) => {
-      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
-      if (!options.onVerifyToken) return { ok: false, error: '当前不支持签名验证' };
-      const res = options.onVerifyToken(String(rawToken || ''));
-      if (res.ok) {
-        verifiedQuit = true;
-        response = -1;
-        setTimeout(() => {
-          if (!prompt.isDestroyed()) prompt.close();
-        }, 60);
-      }
-      return res;
-    });
-    ipcMain.handle('quit:request', async (event, rawReason: string) => {
-      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
-      if (!options.onRequestQuit) return { ok: false, error: '当前模式请通过对话向数字家长申请退出令' };
-      const res = await options.onRequestQuit(String(rawReason || ''));
-      if (res.ok) {
-        verifiedQuit = true;
-        response = -1;
-        setTimeout(() => {
-          if (!prompt.isDestroyed()) prompt.close();
-        }, 120);
-      }
-      return res;
-    });
-    ipcMain.handle('quit:copy-text', (event, rawText: string) => {
-      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
-      clipboard.writeText(String(rawText || ''));
-    });
-    ipcMain.handle('quit:read-clipboard', (event) => {
-      if (event.sender !== prompt.webContents) throw new Error('Unauthorized prompt');
-      const text = clipboard.readText().trim();
-      return text.startsWith('quit1:') ? text : '';
-    });
-    function choose(event: Electron.IpcMainEvent, index: number) {
-      if (event.sender !== prompt.webContents || !Number.isInteger(index) ||
-          index < 0 || index >= (options.buttons?.length ?? 0)) return;
-      response = index;
-      prompt.close();
-    }
-    ipcMain.on('quit:choose', choose);
+      }), 'quit'),
+      ipc.handle('quit:verify-token', (_event, rawToken) => {
+        if (!options.onVerifyToken) return { ok: false, error: '当前不支持签名验证' };
+        const res = options.onVerifyToken(String(rawToken || ''));
+        if (res.ok) {
+          verifiedQuit = true;
+          response = -1;
+          setTimeout(() => {
+            if (!prompt.isDestroyed()) prompt.close();
+          }, 60);
+        }
+        return res;
+      }, 'quit'),
+      ipc.handle('quit:request', async (_event, rawReason) => {
+        if (!options.onRequestQuit) return { ok: false, error: '当前模式请通过对话向数字家长申请退出令' };
+        const res = await options.onRequestQuit(String(rawReason || ''));
+        if (res.ok) {
+          verifiedQuit = true;
+          response = -1;
+          setTimeout(() => {
+            if (!prompt.isDestroyed()) prompt.close();
+          }, 120);
+        }
+        return res;
+      }, 'quit'),
+      ipc.handle('quit:copy-text', (_event, rawText) => {
+        clipboard.writeText(String(rawText || ''));
+      }, 'quit'),
+      ipc.handle('quit:read-clipboard', () => {
+        const text = clipboard.readText().trim();
+        return text.startsWith('quit1:') ? text : '';
+      }, 'quit'),
+      ipc.on('quit:choose', (_event, index) => {
+        if (!Number.isInteger(index) || index < 0 || index >= (options.buttons?.length ?? 0)) return;
+        response = index;
+        prompt.close();
+      }, 'quit'),
+    ];
 
     // Auto-complete quit the instant the external Digital Parent issues a signed quit pass via MCP/server,
     // so the user never has to copy a quit1:... token back into VIGIL.
@@ -1199,12 +1174,8 @@ function showQuitPrompt(options: QuitPromptOptions): Promise<{ response: number;
       if (options.requireSignature) {
         sync.off('snapshot-updated', checkAutoApproved);
       }
-      ipcMain.removeHandler('quit:info');
-      ipcMain.removeHandler('quit:verify-token');
-      ipcMain.removeHandler('quit:request');
-      ipcMain.removeHandler('quit:copy-text');
-      ipcMain.removeHandler('quit:read-clipboard');
-      ipcMain.off('quit:choose', choose);
+      activeQuitPromptSenderId = null;
+      for (const dispose of quitDisposers) dispose();
       if (failed && !app.isQuitting) {
         if (options.requireSignature) {
           resolve({ response: 0, verifiedQuit: false });
@@ -1455,38 +1426,38 @@ async function confirmGuardianChange(options: Electron.MessageBoxOptions) {
 }
 
 function registerIpc(): void {
-  handleAuthorized('vigil:window-painted', (_event, id: number) => {
+  ipc.handle('vigil:window-painted', (_event, id) => {
     if (id === foldSequence && mainWindow?.isVisible()) revealMain(mainWindow);
   });
-  handleAuthorized('vigil:window-visible', (_event, id: number) => {
+  ipc.handle('vigil:window-visible', (_event, id) => {
     if (id === foldSequence) launcher?.finishOpening();
   });
-  handleAuthorized('vigil:window-faded', (_event, id: number) => {
+  ipc.handle('vigil:window-faded', (_event, id) => {
     if (pendingFade && pendingFade.id === id) pendingFade.finish();
   });
-  handleAuthorized('vigil:confirm-launcher-look', (_e, id: number, ok: boolean | 'claim') => launcher?.confirmLook(id, ok));
-  handleAuthorized('vigil:orb-state', (_e, state) => launcher?.setState(state));
-  handleAuthorized('vigil:orb-pass', (_event, pass: boolean) => {
+  ipc.handle('vigil:confirm-launcher-look', (_e, id, ok) => launcher?.confirmLook(id, ok));
+  ipc.handle('vigil:orb-state', (_e, state) => launcher?.setState(state));
+  ipc.handle('vigil:orb-pass', (_event, pass) => {
     if (mainWindow) setMainPassThrough(mainWindow, pass === true);
   });
-  handleAuthorized('vigil:orb-minimize', (_event, reason?: unknown) => {
+  ipc.handle('vigil:orb-minimize', (_event, reason) => {
     if (mainFullscreen.isLocked()) return;
     if (reason === 'background') return launcher?.dismissBackground(() => foldMainToBall('minimize'));
     foldMainToBall('minimize');
   });
-  handleAuthorized('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
-  handleAuthorized('vigil:fullscreen-painted', () => {
+  ipc.handle('vigil:set-fullscreen', (_event, enabled) => mainFullscreen.set(enabled));
+  ipc.handle('vigil:fullscreen-painted', () => {
     if (mainWindow && !mainWindow.isDestroyed()) unmaskMainWindow(mainWindow, 'fullscreen');
   });
-  handleAuthorized('vigil:set-zen-lock', (_event, locked: unknown) => mainFullscreen.setLock(locked));
-  handleAuthorized('vigil:set-zen-memo-input', (_event, allowed: unknown) => mainFullscreen.setMemoInput(allowed));
-  handleAuthorized('vigil:set-zen-dnd', (_event, enabled: unknown, system: unknown) => setDesktopZenDnd(enabled === true, system === true));
-  handleAuthorized('vigil:set-theme', (_event, theme: unknown) => {
+  ipc.handle('vigil:set-zen-lock', (_event, locked) => mainFullscreen.setLock(locked));
+  ipc.handle('vigil:set-zen-memo-input', (_event, allowed) => mainFullscreen.setMemoInput(allowed));
+  ipc.handle('vigil:set-zen-dnd', (_event, enabled, system) => setDesktopZenDnd(enabled === true, system === true));
+  ipc.handle('vigil:set-theme', (_event, theme) => {
     browserBridge?.setTheme(theme === 'night' ? 'night' : 'day');
   });
-  handleAuthorized('vigil:get-status', () => buildRuntimeStatus());
-  handleAuthorized('vigil:get-snapshot', () => sync.getSnapshot());
-  handleAuthorized('vigil:connect-local', async () => {
+  ipc.handle('vigil:get-status', () => buildRuntimeStatus());
+  ipc.handle('vigil:get-snapshot', () => sync.getSnapshot());
+  ipc.handle('vigil:connect-local', async () => {
     const current = sync.getSettings();
     if (current.connectionMode === 'remote' || (current.connectionMode !== 'local' && current.deviceToken)) {
       const answer = await confirmGuardianChange({
@@ -1500,25 +1471,25 @@ function registerIpc(): void {
     broadcastStatus();
     return snap;
   });
-  handleAuthorized('vigil:pair-remote', async (_e, { serverUrl, pairingCode }) => {
+  ipc.handle('vigil:pair-remote', async (_e, { serverUrl, pairingCode }) => {
     stopRelay();
     const snap = await sync.pairWithServer('remote', serverUrl, pairingCode);
     broadcastStatus();
     return snap;
   });
-  handleAuthorized('vigil:setup-initial-policy', async (_e, payload) => {
+  ipc.handle('vigil:setup-initial-policy', async (_e, payload) => {
     const snap = await sync.setupInitialPolicy(payload);
     enforcer.evaluateCurrent();
     broadcastStatus();
     ensureWatchdogAutoInstalled();
     return snap;
   });
-  handleAuthorized('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail, baseDigest }) => {
+  ipc.handle('vigil:update-policy', async (_e, { policy, auditTitle, auditDetail, baseDigest }) => {
     const snap = await sync.updatePolicy(policy, auditTitle, auditDetail, baseDigest);
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:companions', (_e, input: unknown) => desktopCompanions(input));
+  ipc.handle('vigil:companions', (_e, input) => desktopCompanions(input));
   const attachments = new GoalAttachments(path.join(app.getPath('userData'), 'goal-attachments'), {
     reveal: target => shell.showItemInFolder(target),
     authorize: async attachment => (await sync.manageCompanions({
@@ -1534,9 +1505,9 @@ function registerIpc(): void {
     detail: '关联范围包括所有子目录和未来新增的文件。获得资料权限的助手也能读取这些文件。',
     buttons: ['取消', '关联文件夹'], defaultId: 0, cancelId: 0,
   })).response === 1;
-  handleAuthorized('vigil:drop-goal-attachment', (_e, goalId: string, file: string) =>
+  ipc.handle('vigil:drop-goal-attachment', (_e, goalId, file) =>
     attachments.addPath(goalId, file, confirmFolder));
-  handleAuthorized('vigil:goal-attachments', async (event, input: AttachmentRequest) => {
+  ipc.handle('vigil:goal-attachments', async (event, input) => {
     if (input.action === 'pickFile' || input.action === 'pickFolder') {
       if (input.actor !== undefined) throw Error('仅限本机选择资料');
       const win = mainWindow;
@@ -1551,7 +1522,7 @@ function registerIpc(): void {
         resume?.();
       }
       if (picked.canceled || !picked.filePaths.length) return {};
-      assertIpcSender(event, false);
+      ipc.assertSender(event, 'main');
       if (picked.filePaths.length === 1) {
         return attachments.addPath(input.goalId, picked.filePaths[0], confirmFolder);
       }
@@ -1580,14 +1551,14 @@ function registerIpc(): void {
     return attachments.request(input);
   });
   app.once('before-quit', () => attachments.clearUploads());
-  handleAuthorized('vigil:devices-list', () => sync.listPairedDevices());
-  handleAuthorized('vigil:devices-revoke', (_e, input: { deviceId?: unknown }) =>
+  ipc.handle('vigil:devices-list', () => sync.listPairedDevices());
+  ipc.handle('vigil:devices-revoke', (_e, input) =>
     sync.revokePairedDevice(String(input?.deviceId || '')));
-  handleAuthorized('vigil:devices-rotate', (_e, input: { deviceId?: unknown }) =>
+  ipc.handle('vigil:devices-rotate', (_e, input) =>
     sync.rotatePairedDeviceToken(String(input?.deviceId || '')));
-  handleAuthorized('vigil:guardian', (_e, input: unknown) => sync.guardianRequest(input));
-  handleAuthorized('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
-  handleAuthorized('vigil:save-local-guardian-config', async (_e, config: LocalGuardianConfig) => {
+  ipc.handle('vigil:guardian', (_e, input) => sync.guardianRequest(input));
+  ipc.handle('vigil:get-local-guardian-config', () => localServer.readLocalGuardianConfig());
+  ipc.handle('vigil:save-local-guardian-config', async (_e, config) => {
     const next = validateLocalGuardianConfig(config);
     const device = sync.getSettings();
     if (device.connectionMode === 'unconfigured' && !device.deviceToken) await sync.connectLocalTrial();
@@ -1601,44 +1572,44 @@ function registerIpc(): void {
     broadcastStatus();
     return saved;
   });
-  handleAuthorized('vigil:send-chat', (_e, text: string, opts?: SendChatOptions) =>
+  ipc.handle('vigil:send-chat', (_e, text, opts) =>
     sync.sendChat(text, opts),
   );
-  handleAuthorized('vigil:apply-proposal', async (_e, id: string) => {
+  ipc.handle('vigil:apply-proposal', async (_e, id) => {
     const snap = await sync.applyProposal(id);
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:dismiss-proposal', (_e, id: string) => sync.dismissProposal(id));
-  handleAuthorized('vigil:confirm-discipline', (_e, target: string) => {
+  ipc.handle('vigil:dismiss-proposal', (_e, id) => sync.dismissProposal(id));
+  ipc.handle('vigil:confirm-discipline', (_e, target) => {
     const snap = sync.confirmDiscipline(target);
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:start-emergency', async (_e, reason: string, target: string) => {
+  ipc.handle('vigil:start-emergency', async (_e, reason, target) => {
     const snap = await sync.startEmergency(reason, target);
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:cancel-emergency', async () => {
+  ipc.handle('vigil:cancel-emergency', async () => {
     const snap = await sync.cancelEmergency();
     enforcer.evaluateCurrent();
     return snap;
   });
-  handleAuthorized('vigil:complete-focus', (_e, { minutes, taskName, goalIds }) =>
+  ipc.handle('vigil:complete-focus', (_e, { minutes, taskName, goalIds }) =>
     sync.completeFocusRound(minutes, taskName, goalIds),
   );
-  handleAuthorized('vigil:recovery-action', (_e, { action, payload }) =>
+  ipc.handle('vigil:recovery-action', (_e, { action, payload }) =>
     sync.recoveryAction(action, payload),
   );
-  handleAuthorized('vigil:list-windows', () => enforcer.listVisibleWindows());
-  handleAuthorized('vigil:list-installed-apps', (_e, forceRefresh?: boolean) =>
+  ipc.handle('vigil:list-windows', () => enforcer.listVisibleWindows());
+  ipc.handle('vigil:list-installed-apps', (_e, forceRefresh) =>
     listInstalledApps({ forceRefresh: Boolean(forceRefresh) }),
   );
-  handleAuthorized('vigil:shield-request', async (event, input: { action?: string; app?: string; id?: string; minutes?: number; reason?: string }) => {
+  ipc.handle('vigil:shield-request', async (event, input) => {
     const app = enforcer.shieldApplication(event.sender.id);
     const policy = sync.getSnapshot()?.policy;
-    if (!app || event.senderFrame !== event.sender.mainFrame || !policy || !guardianEligible(policy, app) ||
+    if (!app || !policy || !guardianEligible(policy, app) ||
         sync.getSettings().connectionMode !== 'local' || input?.app !== app ||
         !['submit', 'overview'].includes(input.action || '')) throw new Error('当前窗口不可申请');
     const overview = input.action === 'overview';
@@ -1647,8 +1618,8 @@ function registerIpc(): void {
     const row = overview ? undefined : result.history.find((r: { id: string; own: boolean; app: string }) =>
       r.own && r.id === input.id && r.app === app);
     return { key: row?.key, fresh: result.fresh, remaining: result.remaining, unlimited: result.unlimited, decision: row?.decision, minutes: row?.minutes, reason: row?.reason };
-  }, { allowOverlay: true });
-  handleAuthorized(
+  }, ['main', 'overlay']);
+  ipc.handle(
     'vigil:shield-action',
     (event, { action, targetName, recordKey }) => {
       const app = enforcer.shieldApplication(event.sender.id);
@@ -1657,64 +1628,56 @@ function registerIpc(): void {
       }
       return enforcer.handleShieldAction(action, targetName);
     },
-    { allowOverlay: true },
+    ['main', 'overlay'],
   );
-  ipcMain.on('warning:resize', (event, dims: WarningResizeRequest) => {
-    try {
-      const senderId = event.sender?.id;
-      if (!enforcer?.isWarningSender(senderId)) return;
-      const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
-      if (frameUrl && !isAllowedAppUrl(frameUrl)) return;
-      enforcer.resizeWarning(dims);
-    } catch {
-      // ignore unauthorized or malformed resize requests
-    }
-  });
-  handleAuthorized('vigil:reset-local-state', async () => {
+  ipc.on('warning:resize', (_event, dims) => {
+    enforcer.resizeWarning(dims);
+  }, 'warning');
+  ipc.handle('vigil:reset-local-state', async () => {
     stopRelay();
     await sync.resetToCleanInitial();
     enforcer.hideShield();
     broadcastStatus();
     return { ok: true };
   });
-  handleAuthorized('vigil:install-watchdog', () => installWatchdog());
-  handleAuthorized('vigil:uninstall-clean', () => {
+  ipc.handle('vigil:install-watchdog', () => installWatchdog());
+  ipc.handle('vigil:uninstall-clean', () => {
     const res = launchCleanUninstall();
     if (!res.ok) throw new Error(res.error || '无法执行一键彻底卸载');
     app.isQuitting = true;
     app.quit();
     return res;
   });
-  handleAuthorized('vigil:set-launch-on-boot', (_e, enabled: boolean) => {
+  ipc.handle('vigil:set-launch-on-boot', (_e, enabled) => {
     if (!setAutoLaunch(enabled)) {
       throw new Error('守护期间关闭「开机自动守护」需先获得数字家长签署的退出令（quit1:...）');
     }
     return buildRuntimeStatus();
   });
-  handleAuthorized('vigil:open-extension-page', (_event, id: unknown, store: unknown) => {
+  ipc.handle('vigil:open-extension-page', (_event, id, store) => {
     if (typeof store !== 'boolean') return false;
     if (!store && (id === 'chrome' || id === 'edge')) {
       return browserBridge.requestExtensionManager(id === 'edge' ? 'msedge' : 'chrome');
     }
     return openExtensionPage(id, store);
   });
-  handleAuthorized('vigil:open-extension-folder', async () => {
+  ipc.handle('vigil:open-extension-folder', async () => {
     await shell.openPath(getAssetPath('extension'));
   });
-  handleAuthorized(
+  ipc.handle(
     'vigil:copy-text',
-    (_e, text: string) => {
+    (_e, text) => {
       clipboard.writeText(text);
     },
-    { allowOverlay: true },
+    ['main', 'overlay', 'toast'],
   );
 
   // P0.1: External local preset (VIGIL_PRESET_FILE / VIGIL_ASSISTANT_DOMAINS)
-  handleAuthorized('vigil:get-external-preset', () => sync.getExternalPreset());
+  ipc.handle('vigil:get-external-preset', () => sync.getExternalPreset());
 
   // P0.2: Browser Bridge handshake token
-  handleAuthorized('vigil:get-bridge-token', () => sync.getBridgeToken());
-  handleAuthorized('vigil:copy-bridge-token', () => {
+  ipc.handle('vigil:get-bridge-token', () => sync.getBridgeToken());
+  ipc.handle('vigil:copy-bridge-token', () => {
     const token = sync.getBridgeToken();
     clipboard.writeText(token);
     return {
@@ -1724,50 +1687,50 @@ function registerIpc(): void {
   });
 
   // P1.3: Privacy Protection Mode
-  handleAuthorized('vigil:set-focus-expectation', (_e, input: unknown) => {
+  ipc.handle('vigil:set-focus-expectation', (_e, input) => {
     if (!focusMonitor) throw new Error('专注检测尚未就绪');
     const snapshot = focusMonitor.setExpectation(input);
     enforcer?.evaluateCurrent();
     return snapshot;
   });
-  handleAuthorized('vigil:get-focus-state', () => {
+  ipc.handle('vigil:get-focus-state', () => {
     if (!focusMonitor) throw new Error('专注检测尚未就绪');
     return focusMonitor.getState();
   });
-  handleAuthorized('vigil:get-privacy-mode', () => sync.isPrivacyMode());
-  handleAuthorized('vigil:set-privacy-mode', (_e, enabled: boolean) => {
+  ipc.handle('vigil:get-privacy-mode', () => sync.isPrivacyMode());
+  ipc.handle('vigil:set-privacy-mode', (_e, enabled) => {
     sync.setPrivacyMode(Boolean(enabled));
     broadcastStatus();
     return buildRuntimeStatus();
   });
 
   // P2.2: Runtime self-check & watcher restart
-  handleAuthorized('vigil:get-health-status', () => buildHealthStatus());
-  handleAuthorized('vigil:restart-watcher', async () => {
+  ipc.handle('vigil:get-health-status', () => buildHealthStatus());
+  ipc.handle('vigil:restart-watcher', async () => {
     enforcer.restartWatcher();
     broadcastStatus();
     return buildHealthStatus();
   });
 
   // In-app GitHub Releases updater (SHA-256 verified, no quit token needed)
-  handleAuthorized('vigil:update-get-state', () => updater.getState());
-  handleAuthorized('vigil:update-check', (_event, channel) => updater.checkForUpdates(channel));
-  handleAuthorized('vigil:update-download', () => updater.downloadUpdate());
-  handleAuthorized('vigil:update-cancel', () => updater.cancelDownload());
-  handleAuthorized('vigil:update-open-download', async () => {
+  ipc.handle('vigil:update-get-state', () => updater.getState());
+  ipc.handle('vigil:update-check', (_event, channel) => updater.checkForUpdates(channel));
+  ipc.handle('vigil:update-download', () => updater.downloadUpdate());
+  ipc.handle('vigil:update-cancel', () => updater.cancelDownload());
+  ipc.handle('vigil:update-open-download', async () => {
     const url = updater.getBrowserDownloadUrl();
     if (!url) return false;
     await shell.openExternal(url);
     return true;
   });
-  handleAuthorized('vigil:update-install', (_event, downgradeId) => updater.installDownloadedUpdate(downgradeId));
-  handleAuthorized('vigil:update-dismiss-completed', () => updater.dismissJustUpdated());
-  handleAuthorized('vigil:theme-pack-get', () => themePack.getSnapshot());
-  handleAuthorized('vigil:theme-pack-refresh', () => themePack.refresh());
+  ipc.handle('vigil:update-install', (_event, downgradeId) => updater.installDownloadedUpdate(downgradeId));
+  ipc.handle('vigil:update-dismiss-completed', () => updater.dismissJustUpdated());
+  ipc.handle('vigil:theme-pack-get', () => themePack.getSnapshot());
+  ipc.handle('vigil:theme-pack-refresh', () => themePack.refresh());
 
   // App installation/uninstallation change detection
-  handleAuthorized('vigil:get-app-changes', () => appChangeMonitor?.getPendingEvents() ?? []);
-  handleAuthorized('vigil:dismiss-app-changes', (_e, ids?: string[]) => {
+  ipc.handle('vigil:get-app-changes', () => appChangeMonitor?.getPendingEvents() ?? []);
+  ipc.handle('vigil:dismiss-app-changes', (_e, ids) => {
     const remaining = appChangeMonitor?.dismissEvents(ids) ?? [];
     if (remaining.length === 0) appChangeToastWindow?.hide();
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1775,23 +1738,23 @@ function registerIpc(): void {
     }
     return remaining;
   });
-  handleAuthorized('vigil:scan-app-changes', async () => {
+  ipc.handle('vigil:scan-app-changes', async () => {
     const pending = (await appChangeMonitor?.scanNow()) ?? [];
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('vigil:app-changes', pending);
     }
     return pending;
   });
-  handleAuthorized('vigil:set-auto-detect-apps', (_e, enabled: boolean) => {
+  ipc.handle('vigil:set-auto-detect-apps', (_e, enabled) => {
     const next = sync.setAutoDetectAppChanges(Boolean(enabled));
     appChangeMonitor?.setEnabled(next);
     if (!next) appChangeToastWindow?.hide();
     broadcastStatus();
     return buildRuntimeStatus();
   });
-  handleAuthorized(
+  ipc.handle(
     'vigil:app-change-toast-action',
-    (_e, payload: { action?: 'edit' | 'dismiss' | 'later' }) => {
+    (_e, payload) => {
       const action = payload?.action;
       if (action === 'edit') {
         appChangeToastWindow?.hide();
@@ -1806,28 +1769,14 @@ function registerIpc(): void {
         appChangeToastWindow?.hide();
       }
     },
-    { allowOverlay: true },
+    ['main', 'overlay', 'toast'],
   );
-  ipcMain.on('app-change-toast:resize', (event, dims: { width?: number; height?: number }) => {
-    try {
-      if (!appChangeToastWindow?.isSender(event.sender?.id)) return;
-      const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
-      if (frameUrl && !isAllowedAppUrl(frameUrl)) return;
-      appChangeToastWindow.resize(Number(dims?.width), Number(dims?.height));
-    } catch {
-      // ignore malformed resize
-    }
-  });
-  ipcMain.on('app-change-toast:hover', (event, hovering: boolean) => {
-    try {
-      if (!appChangeToastWindow?.isSender(event.sender?.id)) return;
-      const frameUrl = event.senderFrame?.url || event.sender?.getURL() || '';
-      if (frameUrl && !isAllowedAppUrl(frameUrl)) return;
-      appChangeToastWindow.setHover(Boolean(hovering));
-    } catch {
-      // ignore
-    }
-  });
+  ipc.on('app-change-toast:resize', (_event, dims) => {
+    appChangeToastWindow?.resize(Number(dims?.width), Number(dims?.height));
+  }, 'toast');
+  ipc.on('app-change-toast:hover', (_event, hovering) => {
+    appChangeToastWindow?.setHover(Boolean(hovering));
+  }, 'toast');
 }
 
 if (hasLock) {

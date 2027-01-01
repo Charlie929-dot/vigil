@@ -2,21 +2,15 @@ import { DEFAULT_BROWSER_BRIDGE_PORT } from '../server/limits.js';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import {
-  activeTempApps,
-  activeTempDomains,
+  compileNavigationPolicy,
   evaluatePolicyDesktop,
   extractHostname,
-  GLOBAL_EMERGENCY_TARGET,
   isCurfewActiveAt,
-  matchesAllowedProcess,
   normalizeProcessName,
-  normalizeDomainList,
   normalizeGuardianDomain,
   guardianEligibleDomain,
-  guardianRequestableDomain,
   RECOGNIZED_BROWSERS,
   runtimePolicyInput,
-  sharedPoolBudget,
 } from './policyEval';
 import { extractRegistrableHost } from './privacy';
 import type { DesktopEnforcer } from './enforcer';
@@ -182,163 +176,22 @@ export class BrowserBridgeServer {
   }
 
   private buildCompiledNavigationPolicy(browserName: string) {
-    const normalizedBrowser = normalizeBrowserName(browserName) || 'chrome';
     const snap = this.sync.getSnapshot();
-    if (!snap || !snap.onboardingDone) {
-      return {
-        ok: true,
-        v: 1,
-        onboardingDone: false,
-        mode: 'blacklist',
-        browserFree: true,
-        assistant: [] as string[],
-        tempAllow: [] as string[],
-        allow: [] as string[],
-        deny: [] as string[],
-        frames: [] as string[],
-        access: 'open',
-        agentName: snap?.agentName || 'Personal Agent',
-        agentMessage: '',
-        graceRemaining: 3,
-        graceMinutes: 1,
-        revision: snap?.signedPolicy?.revision || 0,
-        theme: this.theme,
-      };
-    }
-
-    if (this.sync.isAssistantContactVerified?.() === false) {
-      return {
-        ok: true,
-        v: 1,
-        onboardingDone: true,
-        sharedPool: false,
-        mode: 'blacklist',
-        browserFree: true,
-        assistant: [],
-        emergencyHost: '',
-        tempAllow: [],
-        curfewAllow: [],
-        curfewBypass: [],
-        allow: [],
-        deny: [],
-        frames: [],
-        access: 'open',
-        agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName || 'Personal Agent',
-        agentMessage: '外部助手未连通，当前仅自律模式，不强制拦截网站。',
-        graceRemaining: 0,
-        graceMinutes: snap.policy.graceMinutes || 1,
-        revision: snap.signedPolicy?.revision || 0,
-        policyDigest: snap.signedPolicy?.digest || '',
-        theme: this.theme,
-      };
-    }
-
     const goalAllowance = this.getGoalExpectationAllowances?.() ?? null;
-    const context = runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive(), goalAllowance);
-    const globalEmergency = context.emergencyActive && context.emergencyTarget === GLOBAL_EMERGENCY_TARGET;
-    const emergencyHost = context.emergencyActive && context.emergencyTarget &&
-      context.emergencyTarget !== GLOBAL_EMERGENCY_TARGET && !context.emergencyTarget.endsWith('.exe')
-      ? context.emergencyTarget
-      : '';
-    const curfewHit =
-      !globalEmergency &&
-      !context.curfewPass &&
-      isCurfewActiveAt(snap.policy.curfew, context.minuteOfDay, context.dayOfWeek);
-
-    const bypassCurfewGrants = (snap.tempGrants || []).filter((g) => g.bypassCurfew);
-    const bypassCurfewDomains = activeTempDomains(bypassCurfewGrants, context.nowMs);
-    const bypassCurfewApps = activeTempApps(bypassCurfewGrants, context.nowMs);
-    const goalDomains = !curfewHit && Array.isArray(goalAllowance?.domains)
-      ? normalizeDomainList(goalAllowance.domains).filter((domain) => guardianRequestableDomain(snap.policy, domain))
-      : [];
-    const tempDomains = Array.from(new Set([
-      ...(curfewHit ? bypassCurfewDomains : activeTempDomains(snap.tempGrants, context.nowMs)),
-      ...goalDomains,
-    ]));
-    const tempApps = curfewHit ? bypassCurfewApps : activeTempApps(snap.tempGrants, context.nowMs);
-
-    const browserTempExempt = tempApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
-    const browserBlocked =
-      !browserTempExempt &&
-      Array.isArray(snap.policy.blockedApps) &&
-      snap.policy.blockedApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
-
-    const browserFree =
-      !browserBlocked &&
-      (snap.policy.allowed.some((entry) => matchesAllowedProcess(normalizedBrowser, entry)) ||
-        browserTempExempt);
-    const pool = sharedPoolBudget(snap.policy, snap.bonusGrant);
-    let access: 'normal' | 'open' | 'curfew' | 'exhausted' = 'normal';
-    if (browserTempExempt || globalEmergency) {
-      access = 'open';
-    } else if (curfewHit) {
-      access = 'curfew';
-    } else if (context.graceActive) {
-      access = 'open';
-    } else if (browserBlocked) {
-      access = 'exhausted';
-    } else if (
-      !browserFree &&
-      snap.policy.mode === 'whitelist' &&
-      pool.remainingMinutes <= 0
-    ) {
-      access = 'exhausted';
-    }
-
-    const rawAssistant = (snap.policy as { assistantDomains?: string[] }).assistantDomains || [];
-    const assistant = Array.from(
-      new Set(
-        rawAssistant
-          .map((d) => String(d || '').trim().toLowerCase().replace(/\.+$/, ''))
-          .filter(Boolean),
-      ),
-    );
-    const assistantSet = new Set(assistant);
-
-    const effectiveTempDomains = browserBlocked ? [] : tempDomains;
-    const curfewBypass = !curfewHit || browserBlocked ? [] : bypassCurfewDomains;
-    const curfewAllow =
-      !curfewHit || browserBlocked
-        ? []
-        : Array.from(new Set([...(snap.policy.allowedDomains || []), ...assistant]));
-
-    const allow = browserBlocked
-      ? assistant
-      : Array.from(new Set([...(snap.policy.allowedDomains || []), ...assistant]));
-    // Dynamic rules survive restarts. Keep allow and deny independent of temporary grants.
-    const deny = (snap.policy.blockedDomains || []).filter((d) => {
-      const norm = String(d || '').trim().toLowerCase().replace(/\.+$/, '');
-      if (!norm) return false;
-      if (assistantSet.has(norm)) return false;
-      return true;
-    });
-
-    return {
-      ok: true,
-      v: 1,
-      onboardingDone: true,
-      sharedPool: true,
-      mode: snap.policy.mode,
-      browserFree,
-      assistant,
-      emergencyHost,
-      tempAllow: effectiveTempDomains,
-      curfewAllow,
-      curfewBypass,
-      allow,
-      deny,
-      // Never grant sub_frame exceptions while the browser is locked or the shared pool is
-      // exhausted: the session DNR curtain blocks sub_frames and frame rules would override it.
-      frames: browserBlocked || access === 'exhausted' ? [] : snap.policy.allowedFrameDomains || [],
-      access,
-      agentName: snap.agentBrain?.localGuardian ? 'Guardian' : snap.agentName || snap.policy.agentName,
-      agentMessage: snap.policy.message || '',
-      graceRemaining: snap.agentBrain?.localGuardian ? 0 : Math.max(0, snap.policy.gracePerDay - snap.policy.graceUsedToday),
-      graceMinutes: snap.policy.graceMinutes || 1,
-      revision: snap.signedPolicy?.revision || 0,
-      policyDigest: snap.signedPolicy?.digest || '',
+    const context = snap && snap.onboardingDone
+      ? runtimePolicyInput(snap, this.sync.serverOnline, this.enforcer.isGraceActive(), goalAllowance)
+      : undefined;
+    return compileNavigationPolicy(snap?.policy, {
+      ...(context ?? {}),
+      browserName: normalizeBrowserName(browserName) || 'chrome',
+      onboardingDone: Boolean(snap?.onboardingDone),
+      assistantContactVerified: this.sync.isAssistantContactVerified?.() !== false,
+      localGuardian: Boolean(snap?.agentBrain?.localGuardian),
+      agentName: snap?.agentName,
+      revision: snap?.signedPolicy?.revision || 0,
+      policyDigest: snap?.signedPolicy?.digest || '',
       theme: this.theme,
-    };
+    });
   }
 
   public start(port = DEFAULT_BROWSER_BRIDGE_PORT): Promise<void> {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { assistantError } from './assistant-errors.mjs';
-import { submitGoal, syncGoalVersions } from './goal-inbox.mjs';
 import { guardianRules } from './guardian-rules.mjs';
 import { VigilStore } from './store.mjs';
 import fs from 'node:fs';
@@ -35,33 +34,6 @@ describe('assistant structured errors', () => {
     expect(assistantError(503, 'DESKTOP_OFFLINE', '桌面离线').details.retryable).toBe(true);
     expect(assistantError(503, 'DESKTOP_OFFLINE', '桌面离线').details.retryAfterMs).toBeUndefined();
     expect(assistantError(403, 'FORBIDDEN', '无权限').details.retryable).toBe(false);
-  });
-
-  it('attaches CONFLICT_REVISION and currentRevision on stale goal baseRevision', () => {
-    const store = { state: { policy: { appGroups: [] } }, save() {} };
-    const peer = { id: 'peer-1', name: '助手', goals: true, goalIds: {} };
-    const created = submitGoal(store, peer, { action: 'add_goal', id: 'req-add-1', name: '写设计' });
-    syncGoalVersions(store, [
-      { goalId: created.goalId, revision: 5, missingTime: false, owner: peer.id, name: '写设计' },
-    ]);
-    let caught;
-    try {
-      submitGoal(store, peer, {
-        action: 'rename_goal',
-        id: 'req-ren-1',
-        goalId: created.goalId,
-        baseRevision: 2,
-        name: '写详细设计',
-      });
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught?.statusCode).toBe(409);
-    expect(caught?.details).toMatchObject({
-      code: 'CONFLICT_REVISION',
-      retryable: true,
-      currentRevision: 5,
-    });
   });
 
   it('attaches CONFLICT_DIGEST with currentDigest and pinpoints invalid appGroup field in guardian-rules', () => {

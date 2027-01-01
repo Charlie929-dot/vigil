@@ -156,6 +156,68 @@ export function nextCurfewStart(curfew, now = new Date()) {
   return '';
 }
 
+/** @param {string | null | undefined} host */
+export function isIpv6Literal(host) {
+  return typeof host === 'string' && host.startsWith('[') && host.endsWith(']') && host.includes(':');
+}
+
+/** Strict wire-format host sanitizer shared with browser extension DNR rules.
+ * Accepts valid DNS hostnames, IPv4, and bracketed/bare IPv6 literals.
+ * @param {unknown} raw
+ * @returns {string | null} */
+export function sanitizeDomainHost(raw) {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().toLowerCase();
+  if (!value || /[\s/?#@\\*%]/.test(value)) return null;
+
+  const looksBracketedIpv6 = value.startsWith('[') && value.endsWith(']');
+  const colonCount = (value.match(/:/g) || []).length;
+  const looksBareIpv6 = !looksBracketedIpv6 && colonCount >= 2 && /^[0-9a-f:.]+$/i.test(value);
+
+  if (looksBracketedIpv6 || looksBareIpv6) {
+    const inner = looksBracketedIpv6 ? value.slice(1, -1) : value;
+    if (!inner || !inner.includes(':') || !/^[0-9a-f:.]+$/i.test(inner)) return null;
+    try {
+      const host = new URL(`https://[${inner}]`).hostname.toLowerCase();
+      if (isIpv6Literal(host) && host.length <= 253) {
+        return host;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  if (value.includes(':') || value.includes('[') || value.includes(']')) return null;
+  try {
+    const host = new URL(`https://${value}`).hostname.replace(/\.+$/, '');
+    if (
+      host.length > 0 &&
+      host.length <= 253 &&
+      host.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+    ) {
+      return host;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Strict wire-format domain list sanitizer (deduplicated, preserves IPv6 literals).
+ * @param {unknown} list
+ * @returns {string[]} */
+export function sanitizeDomainList(list) {
+  if (!Array.isArray(list)) return [];
+  /** @type {Set<string>} */
+  const out = new Set();
+  for (const raw of list) {
+    const host = sanitizeDomainHost(raw);
+    if (host) out.add(host);
+  }
+  return [...out];
+}
+
 /** Normalize a domain array or comma-separated string into unique valid lowercase hostnames.
  * @param {string[] | string | null | undefined} entries
  * @returns {string[]} */
@@ -171,8 +233,11 @@ export function normalizeDomainList(entries) {
     if (typeof raw !== 'string') continue;
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    const extracted = extractHostname(trimmed) || trimmed.replace(/^\.+|\.+$/g, '').toLowerCase();
-    const candidate = extracted.replace(/^www\.(?=[^.]+\.)/, '');
+    const directIpv6 = sanitizeDomainHost(trimmed);
+    const extracted = (directIpv6 && isIpv6Literal(directIpv6))
+      ? directIpv6
+      : (extractHostname(trimmed) || trimmed.replace(/^\.+|\.+$/g, '').toLowerCase());
+    const candidate = isIpv6Literal(extracted) ? extracted : extracted.replace(/^www\.(?=[^.]+\.)/, '');
     if (!isValidDomainHost(candidate)) continue;
     if (!out.includes(candidate)) out.push(candidate);
   }
@@ -187,13 +252,14 @@ export function isAssistantHost(host, assistantDomains = []) {
   if (!h) return false;
   const domains = normalizeDomainList(assistantDomains);
   if (!domains.length) return false;
-  return domains.some((d) => h === d || h.endsWith(`.${d}`));
+  return domains.some((d) => h === d || (!isIpv6Literal(d) && h.endsWith(`.${d}`)));
 }
 
 /** @param {string | null | undefined} host */
 export function isValidDomainHost(host) {
   const h = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
   if (!h || h.length > 253) return false;
+  if (isIpv6Literal(h)) return sanitizeDomainHost(h) === h;
   return h.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part));
 }
 
@@ -241,6 +307,8 @@ export function extractHostname(urlInput) {
     raw = inner;
   }
   if (/^(about:|chrome:|edge:|file:|chrome-extension:|moz-extension:|data:|blob:|javascript:)/i.test(raw)) return null;
+  const bareIpv6 = sanitizeDomainHost(raw);
+  if (bareIpv6 && isIpv6Literal(bareIpv6)) return bareIpv6;
   try {
     const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     return new URL(withScheme).hostname.toLowerCase().replace(/\.+$/, '');
@@ -254,7 +322,7 @@ export function domainMatches(host, ruleDomain) {
   const h = String(host || '').toLowerCase().replace(/\.+$/, '');
   const d = String(ruleDomain || '').trim().toLowerCase().replace(/\.+$/, '');
   if (!h || !d) return false;
-  const isSingleLabelOrIp = !d.includes('.') || /^[\d.]+$/.test(d);
+  const isSingleLabelOrIp = !d.includes('.') || /^[\d.]+$/.test(d) || isIpv6Literal(d);
   if (isSingleLabelOrIp) return h === d;
   return h === d || h.endsWith(`.${d}`);
 }
@@ -1010,6 +1078,197 @@ export function evaluatePolicy(config, input) {
     left > 0 ? `今日共享额度剩余 ${Math.ceil(left)} 分钟` : '今日共享额度已用完',
     { remainingMinutes: left, effectiveCapMinutes: pool.capMinutes,
       chargesQuota: left > 0 && !input.isSubFrame, chargeGrantId: pool.chargeGrantId });
+}
+
+/**
+ * Compile the single-source browser navigation policy consumed by BrowserBridge and the MV3 extension.
+ * Keeps priority resolution (curfew, bypassCurfew, goalDomains, tempAllow, sharedPool, 4-state access, frames)
+ * aligned with evaluatePolicy().
+ *
+ * @param {PolicyConfig | null | undefined} policy
+ * @param {{
+ *   browserName?: string;
+ *   onboardingDone?: boolean;
+ *   assistantContactVerified?: boolean;
+ *   minuteOfDay?: number;
+ *   dayOfWeek?: number;
+ *   nowMs?: number;
+ *   emergencyActive?: boolean;
+ *   emergencyTarget?: string;
+ *   curfewPass?: boolean;
+ *   graceActive?: boolean;
+ *   bonusGrant?: BonusGrant | null;
+ *   tempGrants?: TempGrant[];
+ *   goalExpectationAllowances?: { apps?: string[]; domains?: string[] } | null;
+ *   localGuardian?: boolean;
+ *   agentName?: string;
+ *   revision?: number;
+ *   policyDigest?: string;
+ *   theme?: 'day' | 'night';
+ * }} runtimeContext
+ */
+export function compileNavigationPolicy(policy, runtimeContext = {}) {
+  const theme = runtimeContext.theme === 'night' ? 'night' : 'day';
+  const revision = Number(runtimeContext.revision || 0);
+  if (!policy || !runtimeContext.onboardingDone) {
+    return {
+      ok: true,
+      v: 1,
+      onboardingDone: false,
+      mode: 'blacklist',
+      browserFree: true,
+      assistant: /** @type {string[]} */ ([]),
+      tempAllow: /** @type {string[]} */ ([]),
+      allow: /** @type {string[]} */ ([]),
+      deny: /** @type {string[]} */ ([]),
+      frames: /** @type {string[]} */ ([]),
+      access: /** @type {'normal' | 'open' | 'curfew' | 'exhausted'} */ ('open'),
+      agentName: runtimeContext.agentName || 'Personal Agent',
+      agentMessage: '',
+      graceRemaining: 3,
+      graceMinutes: 1,
+      revision,
+      theme,
+    };
+  }
+
+  const resolvedAgentName = runtimeContext.localGuardian
+    ? 'Guardian'
+    : runtimeContext.agentName || policy.agentName || 'Personal Agent';
+  const policyDigest = String(runtimeContext.policyDigest || '');
+
+  if (runtimeContext.assistantContactVerified === false) {
+    return {
+      ok: true,
+      v: 1,
+      onboardingDone: true,
+      sharedPool: false,
+      mode: 'blacklist',
+      browserFree: true,
+      assistant: /** @type {string[]} */ ([]),
+      emergencyHost: '',
+      tempAllow: /** @type {string[]} */ ([]),
+      curfewAllow: /** @type {string[]} */ ([]),
+      curfewBypass: /** @type {string[]} */ ([]),
+      allow: /** @type {string[]} */ ([]),
+      deny: /** @type {string[]} */ ([]),
+      frames: /** @type {string[]} */ ([]),
+      access: /** @type {'normal' | 'open' | 'curfew' | 'exhausted'} */ ('open'),
+      agentName: resolvedAgentName,
+      agentMessage: '外部助手未连通，当前仅自律模式，不强制拦截网站。',
+      graceRemaining: 0,
+      graceMinutes: policy.graceMinutes || 1,
+      revision,
+      policyDigest,
+      theme,
+    };
+  }
+
+  const normalizedBrowser = normalizeProcessName(runtimeContext.browserName || '') || 'chrome';
+  const nowMs = runtimeContext.nowMs ?? Date.now();
+  const minuteOfDay = runtimeContext.minuteOfDay ?? 0;
+  const dayOfWeek = runtimeContext.dayOfWeek ?? 0;
+  const globalEmergency = Boolean(
+    runtimeContext.emergencyActive && runtimeContext.emergencyTarget === GLOBAL_EMERGENCY_TARGET,
+  );
+  const emergencyHost =
+    runtimeContext.emergencyActive &&
+    runtimeContext.emergencyTarget &&
+    runtimeContext.emergencyTarget !== GLOBAL_EMERGENCY_TARGET &&
+    !runtimeContext.emergencyTarget.endsWith('.exe')
+      ? runtimeContext.emergencyTarget
+      : '';
+  const curfewHit =
+    !globalEmergency &&
+    !runtimeContext.curfewPass &&
+    isCurfewActiveAt(policy.curfew, minuteOfDay, dayOfWeek);
+
+  const tempGrants = runtimeContext.tempGrants || [];
+  const bypassCurfewGrants = tempGrants.filter((g) => g.bypassCurfew);
+  const bypassCurfewDomains = activeTempDomains(bypassCurfewGrants, nowMs);
+  const bypassCurfewApps = activeTempApps(bypassCurfewGrants, nowMs);
+  const goalAllowanceDomains = runtimeContext.goalExpectationAllowances?.domains;
+  const goalDomains = !curfewHit && Array.isArray(goalAllowanceDomains)
+    ? normalizeDomainList(goalAllowanceDomains).filter((domain) => guardianRequestableDomain(policy, domain))
+    : [];
+  const tempDomains = Array.from(new Set([
+    ...(curfewHit ? bypassCurfewDomains : activeTempDomains(tempGrants, nowMs)),
+    ...goalDomains,
+  ]));
+  const tempApps = curfewHit ? bypassCurfewApps : activeTempApps(tempGrants, nowMs);
+
+  const browserTempExempt = tempApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
+  const browserBlocked =
+    !browserTempExempt &&
+    Array.isArray(policy.blockedApps) &&
+    policy.blockedApps.some((a) => matchesAllowedProcess(normalizedBrowser, a));
+
+  const browserFree =
+    !browserBlocked &&
+    (policy.allowed.some((entry) => matchesAllowedProcess(normalizedBrowser, entry)) || browserTempExempt);
+  const pool = sharedPoolBudget(policy, runtimeContext.bonusGrant ?? null);
+
+  /** @type {'normal' | 'open' | 'curfew' | 'exhausted'} */
+  let access = 'normal';
+  if (browserTempExempt || globalEmergency) {
+    access = 'open';
+  } else if (curfewHit) {
+    access = 'curfew';
+  } else if (runtimeContext.graceActive) {
+    access = 'open';
+  } else if (browserBlocked) {
+    access = 'exhausted';
+  } else if (!browserFree && policy.mode === 'whitelist' && pool.remainingMinutes <= 0) {
+    access = 'exhausted';
+  }
+
+  const assistant = sanitizeDomainList(policy.assistantDomains);
+  const assistantSet = new Set(assistant);
+
+  const effectiveTempDomains = browserBlocked ? [] : tempDomains;
+  const curfewBypass = !curfewHit || browserBlocked ? [] : bypassCurfewDomains;
+  const curfewAllow =
+    !curfewHit || browserBlocked
+      ? []
+      : Array.from(new Set([...(policy.allowedDomains || []), ...assistant]));
+
+  const allow = browserBlocked
+    ? assistant
+    : Array.from(new Set([...(policy.allowedDomains || []), ...assistant]));
+  // Dynamic rules survive restarts. Keep allow and deny independent of temporary grants.
+  const deny = (policy.blockedDomains || []).filter((d) => {
+    const norm = sanitizeDomainHost(d) || String(d || '').trim().toLowerCase().replace(/\.+$/, '');
+    if (!norm) return false;
+    if (assistantSet.has(norm)) return false;
+    return true;
+  });
+
+  return {
+    ok: true,
+    v: 1,
+    onboardingDone: true,
+    sharedPool: true,
+    mode: policy.mode,
+    browserFree,
+    assistant,
+    emergencyHost,
+    tempAllow: effectiveTempDomains,
+    curfewAllow,
+    curfewBypass,
+    allow,
+    deny,
+    // Never grant sub_frame exceptions while the browser is locked or the shared pool is
+    // exhausted: the session DNR curtain blocks sub_frames and frame rules would override it.
+    frames: browserBlocked || access === 'exhausted' ? [] : policy.allowedFrameDomains || [],
+    access,
+    agentName: resolvedAgentName,
+    agentMessage: policy.message || '',
+    graceRemaining: runtimeContext.localGuardian ? 0 : Math.max(0, policy.gracePerDay - policy.graceUsedToday),
+    graceMinutes: policy.graceMinutes || 1,
+    revision,
+    policyDigest,
+    theme,
+  };
 }
 
 /** @param {string} b64 */

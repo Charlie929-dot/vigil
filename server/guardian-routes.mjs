@@ -1,4 +1,4 @@
-import { readCompanionBody } from './goal-inbox.mjs';
+import { readCompanionBody } from './http-body.mjs';
 import { proof } from './service-control.mjs';
 import { timingSafeMatch } from './relay.mjs';
 import { ACCESS } from './http-router.mjs';

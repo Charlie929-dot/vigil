@@ -16,7 +16,7 @@ import { previewCreation, validateAction, dispatchOperation, rejectRemovedGoalAc
 import { ASSISTANT_ACTIONS, ASSISTANT_PROMPT_FRAGMENTS, aliases } from './assistant-catalog.mjs';
 import { serveOrigin } from './serve-origin.js';
 import { legacyExpectedAppGroupIdRequested, cleanExpectedApps, cleanExpectedDomains } from './goal-expectation.js';
-import { readCompanionBody } from './goal-inbox.mjs';
+import { readCompanionBody } from './http-body.mjs';
 import { dispatchLine, instructions, toolNotice } from './mcp-rpc.mjs';
 import { VIGIL_VERSION, VIGIL_PROTOCOL_VERSION } from './version.mjs';
 import crypto from 'node:crypto';

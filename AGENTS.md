@@ -18,7 +18,7 @@
 涉及外部助手、内置 MCP、Guardian 或中继交互的 action、字段、回执、权限、连接方式或文案变更时，同一轮必须核对所有相关交互面，不能只改一个枚举、入口或测试。
 
 - **交互面清单**：
-  - 外部助手入口：`server/companion.mjs`（配对、`/api/companion`、`/mcp`、邀请提示词、管理动作）、`server/companion-mcp.mjs`（stdio 转发、字段解构、多路径与凭证）、`server/mcp-rpc.mjs`（`vigil_request` 的 enum、字段、描述和 instructions）、`server/local-guardian.mjs`（本机路由与权限）、`server/goal-inbox.mjs`（目标队列、投影、回执与去重）、`server/guardian-rules.mjs`（规则协作）。
+  - 外部助手入口：`server/companion.mjs`（配对、`/api/companion`、`/mcp`、邀请提示词、管理动作）、`server/companion-mcp.mjs`（stdio 转发、字段解构、多路径与凭证）、`server/mcp-rpc.mjs`（`vigil_request` 的 enum、字段、描述和 instructions）、`server/local-guardian.mjs`（本机路由与权限）、`server/assistant-requests.mjs`（目标队列、投影、回执与去重）、`server/guardian-rules.mjs`（规则协作）。
   - 其他助手与设备交互：`server/mcp.mjs`、`server/index.mjs`、`server/relay.mjs`、`electron/sync.ts`、`electron/relayClient.ts`、`electron/main.ts`、`electron/preload.ts`，以及桌面状态 `src/engine/goals.ts`、`src/engine/useGoals.ts`。
   - 用户可见入口与说明：`src/engine/exploration.ts`（功能目录、提示词、搜索词）、`src/components/CompanionPanel.tsx`、`src/components/DevAssistantPreview.tsx`、`README.md`、`README_EN.md`、`docs/` 下相关说明。
 - **维护检查项**：

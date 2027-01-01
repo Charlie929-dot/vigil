@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readJsonBody } from './http-helpers.mjs';
-import { readCompanionBody } from './goal-inbox.mjs';
+import { readCompanionBody } from './http-body.mjs';
 import { WsConnection } from './ws-lite.mjs';
 import { VigilRelayHub } from './relay.mjs';
 import {
