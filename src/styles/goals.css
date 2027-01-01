@@ -1,3 +1,4 @@
+@layer components {
 .goal-banner, .goal-heading, .goal-buttons {
   display: flex;
   align-items: center;
@@ -309,4 +310,5 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
 }

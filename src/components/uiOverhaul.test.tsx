@@ -45,14 +45,25 @@ describe('UI/UX 设计系统与基础控件契约', () => {
 
   it('main.tsx 在基础样式之后引入独立设计系统样式表', () => {
     const main = readProjectFile('../main.tsx');
+    const layersIdx = main.indexOf("./styles/layers.css");
     const appIdx = main.indexOf("./styles/app.css");
     const workbenchIdx = main.indexOf("./styles/workbench.css");
     const interactionsIdx = main.indexOf("./styles/interactions.css");
     const dsIdx = main.indexOf("./styles/design-system.css");
-    expect(appIdx).toBeGreaterThan(-1);
+    expect(layersIdx).toBeGreaterThan(-1);
+    expect(main.trimStart().startsWith("import './styles/layers.css';")).toBe(true);
+    expect(appIdx).toBeGreaterThan(layersIdx);
     expect(workbenchIdx).toBeGreaterThan(-1);
     expect(interactionsIdx).toBeGreaterThan(-1);
     expect(dsIdx).toBeGreaterThan(interactionsIdx);
+
+    const layers = readProjectFile('../styles/layers.css');
+    expect(layers).toContain('@layer base, components, polish, utilities;');
+    expect(readProjectFile('../styles/app.css')).toContain('@layer base {');
+    expect(readProjectFile('../styles/design-system.css')).toContain('@layer polish {');
+    expect(readProjectFile('../styles/views-polish.css')).toContain('@layer polish {');
+    expect(readProjectFile('./goalBoard.css')).toContain('@layer components {');
+    expect(readProjectFile('./goalBoard.css').match(/!important/g)?.length ?? 0).toBeLessThanOrEqual(10);
   });
 
   it('theme.css 定义统一的焦点环与浮层表面 Token', () => {

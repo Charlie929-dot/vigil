@@ -2,7 +2,8 @@ import { GoalPopover } from './GoalPopover';
 import { ScheduleTargetPicker } from './ScheduleTargetPicker';
 import { alarmLabel, completedAt, maxMinutes, maxReminders, occurrence, offsets, periods, reminderMinutes } from '../engine/planAlerts';
 import { branch, type Patch } from '../engine/goalTree';
-import { useImperativeHandle, useLayoutEffect, useEffect, useRef, useState } from 'react';
+import { useSharedClock } from '../engine/useSharedClock';
+import { useImperativeHandle, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, ChevronLeft, ChevronRight, Layers, Repeat, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type { FocusTask as Task } from '../types';
 import './goalSchedule.css';
@@ -268,7 +269,8 @@ export function GoalSchedule({
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [repeat, setRepeat] = useState(first?.repeat ?? 'none');
   const [busy, setBusy] = useState(false);
-  const [now, setNow] = useState(() => new Date());
+  const nowMs = useSharedClock(visible);
+  const now = useMemo(() => new Date(nowMs), [nowMs]);
   const [popover, setPopover] = useState<FooterPopover>();
   const [customAmount, setCustomAmount] = useState('10');
   const [customUnit, setCustomUnit] = useState(1);
@@ -369,13 +371,6 @@ export function GoalSchedule({
     const r = resizing?.id === t.id ? resizing : eventRange(t);
     return r && !selected.includes(t) ? [{ ...r, day: d, t }] : [];
   }));
-
-  useEffect(() => {
-    if (!visible) return;
-    setNow(new Date());
-    const timer = window.setInterval(() => setNow(new Date()), 30000);
-    return () => clearInterval(timer);
-  }, [visible]);
 
   const dayItems = byDate.get(dateKey(day)) ?? [];
   const visibleDay = view === 'day' ? dateKey(day) : dateKey(days[0]);

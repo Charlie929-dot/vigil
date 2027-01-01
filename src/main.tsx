@@ -1,3 +1,4 @@
+import './styles/layers.css';
 import { LauncherLookWindow } from './components/LauncherLookWindow';
 import { AppearanceProvider } from './components/Appearance';
 import { StrictMode } from 'react';

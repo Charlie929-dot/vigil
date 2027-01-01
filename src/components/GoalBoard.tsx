@@ -31,7 +31,6 @@ import {
   type TaskTimeWindow,
 } from '../engine/goalTimeline';
 import {
-  Paperclip,
   Archive,
   ArrowDown,
   ArrowUp,
@@ -54,8 +53,6 @@ import {
   Pencil,
   ListChecks,
   ListTree,
-  Minus,
-  Plus,
   X,
   Check,
   ChevronDown,
@@ -75,26 +72,25 @@ import {
 } from 'lucide-react';
 import { GoalPopover } from './GoalPopover';
 import { GoalExpectationDetails } from './GoalExpectationDetails';
-import { GoalLines, useGoalLines } from './GoalLines';
 import { copyGoalText } from '../engine/goalClipboard';
-import { inTour, preferences } from '../engine/tourFrame';
+import { preferences } from '../engine/tourFrame';
 import { formatFocusCompact, formatFocusVerbose } from '../engine/focusLedger';
 import { describeGoalExpectation } from '../engine/focusStatus';
 import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useContext, type ReactNode } from 'react';
 import { goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import {
-  COPY_FIELDS,
   type CopyField,
   subtreeItems,
-  getSubtreeSelectionState,
-  toggleSubtreeSelection,
   toggleSingleSelection,
   selectUncompletedIds,
   uniqueRootGoalIds,
-  formatSingleGoalPlain,
   formatSelectedGoalsMarkdown,
-  fetchGoalAttachmentsByRoot,
 } from '../engine/goalCopy';
+import { useSharedClock } from '../engine/useSharedClock';
+import { CopyFieldsList, GoalCopy } from './goals/GoalCopyPopover';
+import { DraftMap, SplitDraft, type SplitDraftData as Draft } from './goals/GoalSplitDraft';
+import { BatchTriage, DayMenu, RoundPicker } from './goals/GoalDayMenus';
+import { useGoalCopyAction } from './goals/useGoalCopyAction';
 import type { NotifyToast } from './VerdictToast';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import {
@@ -125,442 +121,6 @@ const goalNoteFormatter = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit',
 });
-
-// Each target has a separate key, so typing never rewrites the entire goal tree.
-class DraftMap<V> extends Map<string, V> {
-  constructor(
-    private prefix: string,
-    private warn: () => void,
-    valid: (data: any) => boolean,
-  ) {
-    super();
-    if (inTour) return;
-    try {
-      for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith(prefix)) continue;
-        const data = JSON.parse(localStorage.getItem(key) ?? 'null');
-        if (valid(data)) super.set(key.slice(prefix.length), data);
-      }
-    } catch {
-      warn();
-    }
-  }
-  override set(id: string, value: V) {
-    if (!inTour)
-      try {
-        localStorage.setItem(this.prefix + id, JSON.stringify(value));
-      } catch {
-        this.warn();
-      }
-    return super.set(id, value);
-  }
-  override delete(id: string) {
-    if (!inTour)
-      try {
-        localStorage.removeItem(this.prefix + id);
-      } catch {
-        this.warn();
-      }
-    return super.delete(id);
-  }
-}
-type Draft = { items: string[]; value: string; ordered: boolean };
-function SplitDraft({
-  parent,
-  drafts,
-  goals,
-  close,
-}: {
-  parent: Task;
-  drafts: Map<string, Draft>;
-  goals: Goals;
-  close: () => void;
-}) {
-  const [draft, set] = useState<Draft>(
-    () =>
-      drafts.get(parent.id) ?? {
-        items: [],
-        value: inTour ? '打开文档，写下三个关键词' : '',
-        ordered: !!parent.ordered,
-      },
-  );
-  const [busy, setBusy] = useState(false);
-  const [overflow, setOverflow] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const { items, value, ordered } = draft;
-  const lines = useGoalLines(value);
-  const count = items.length + (lines.multiple ? lines.rows.length : Number(!!value.trim()));
-  const update = (change: Partial<Draft>) => {
-    const next = { ...draft, ...change };
-    if (next.items.length || next.value.trim() || next.ordered !== !!parent.ordered)
-      drafts.set(parent.id, next);
-    else drafts.delete(parent.id);
-    set(next);
-  };
-  useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [items.length]);
-  function add() {
-    if (busy || lines.multiple || lines.error || !value.trim() || items.length >= 300) return;
-    update({ items: [...items, value], value: '' });
-    input.current?.focus();
-  }
-  async function save() {
-    if (busy) return;
-    setBusy(true);
-    const ok = lines.multiple ? await goals.dispatch({
-      type: 'tree', op: 'import', token: crypto.randomUUID(), parentId: parent.id, ordered, text: value, preceding: items,
-    }) : await goals.dispatch({
-      type: 'split',
-      parentId: parent.id,
-      requirePlan: false,
-      ordered,
-      names: value.trim() ? [...items, value] : items,
-    });
-    if (ok) {
-      if (drafts.get(parent.id) === draft) drafts.delete(parent.id);
-      close();
-    } else setBusy(false);
-  }
-  return (
-    <div className="gt-form gt-split-form">
-      <div className="gt-entry">
-        <textarea rows={2}
-          ref={input}
-          aria-label="子任务名称"
-          placeholder="输入子任务，回车暂存"
-          disabled={busy || items.length >= 300}
-          value={value}
-          onChange={e => {
-            const value = e.target.value;
-            setOverflow(value.length > 64000);
-            if (value.length <= 64000) update({ value });
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              if (!lines.error && count && (lines.multiple || e.ctrlKey || e.metaKey)) void save();
-              else add();
-            }
-          }} data-tool="draft"
-        />
-        <button title="暂存子任务" aria-label="暂存子任务" disabled={busy || lines.multiple || !!lines.error || !value.trim()} onClick={add} data-tool="command">
-          <Plus size={16} />
-        </button>
-      </div>
-      {overflow && <small role="alert">内容超过 64000 字，请分批输入。</small>}
-      <GoalLines lines={lines} busy={busy}/>
-      <div ref={list} className="gt-drafts">
-        {items.map((name, i) => (
-          <div key={i}>
-            <small>{ordered ? i + 1 : '•'}</small>
-            <input
-              aria-label={'暂存项 ' + (i + 1)}
-              maxLength={goalNoteLimit}
-              value={name}
-              disabled={busy}
-              onChange={(e) => update({ items: items.map((v, j) => (j === i ? e.target.value : v)) })} data-tool="settings"
-            />
-            <button
-              aria-label={'移除暂存项 ' + (i + 1)}
-              disabled={busy}
-              onClick={() => update({ items: items.filter((_, j) => i !== j) })} data-tool="command"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        ))}
-      </div>
-      <label>
-        <input
-          type="checkbox"
-          disabled={busy}
-          checked={ordered}
-          onChange={(e) => update({ ordered: e.target.checked })} data-tool="settings"
-        />
-        有序
-      </label>
-      <button
-        className="btn btn-primary btn-sm"
-        data-tour="goal-real-subsubmit"
-        disabled={busy || !!lines.error || items.some((n) => !n.trim()) || (!count && ordered === !!parent.ordered)}
-        onClick={save} data-tool="command"
-      >
-        {count ? '确认拆解 · ' + count : '保存顺序'}
-      </button>
-    </div>
-  );
-}
-
-function CopyFieldsList({
-  fields,
-  busy,
-  canAttach,
-  onChange,
-}: {
-  fields: CopyField[];
-  busy: boolean;
-  canAttach: boolean;
-  onChange: (next: CopyField[]) => void;
-}) {
-  return (
-    <>
-      <fieldset className="gt-copy-fields" disabled={busy}>
-        <legend className="sr-only">附加信息</legend>
-        {COPY_FIELDS.map((field, index) => {
-          const Icon = [Clock3, StickyNote, Paperclip, Monitor][index];
-          const unavailable = field === '附件名称和路径' && !canAttach;
-          return (
-            <label key={field} title={unavailable ? '需在桌面端复制附件路径' : undefined}>
-              <Icon size={15} />
-              {field}
-              <input
-                type="checkbox"
-                data-tool="settings"
-                checked={fields.includes(field)}
-                disabled={unavailable}
-                onChange={(e) =>
-                  onChange(e.target.checked ? [...fields, field] : fields.filter((f) => f !== field))
-                }
-              />
-              <span>
-                <Check size={12} strokeWidth={3} />
-              </span>
-            </label>
-          );
-        })}
-      </fieldset>
-      {fields.includes('附件名称和路径') && (
-        <div className="gt-copy-hint">分享前请检查路径中的个人信息</div>
-      )}
-    </>
-  );
-}
-
-function CopyFieldsDisclosure({
-  fields,
-  busy,
-  canAttach,
-  onChange,
-  className,
-}: {
-  fields: CopyField[];
-  busy: boolean;
-  canAttach: boolean;
-  onChange: (next: CopyField[]) => void;
-  className?: string;
-}) {
-  return (
-    <details className={'gt-copy-disclosure' + (className ? ' ' + className : '')}>
-      <summary data-tool="command">
-        <ChevronRight size={13} className="gt-copy-chevron" aria-hidden="true" />
-        <span>{fields.length ? `附加信息 · 已选 ${fields.length} 项` : '附加信息'}</span>
-      </summary>
-      <div className="gt-copy-disclosure-body">
-        <CopyFieldsList fields={fields} busy={busy} canAttach={canAttach} onChange={onChange} />
-      </div>
-    </details>
-  );
-}
-
-type CopyRangeMode = 'self' | 'uncompleted' | 'all' | 'custom';
-
-function GoalCopy({
-  target,
-  tasks,
-  root,
-  childrenByParent,
-}: {
-  target: Task;
-  tasks: Task[];
-  root: string;
-  childrenByParent: Map<string, Task[]>;
-}) {
-  const library = useLibrary();
-  const subtree = useMemo(
-    () => subtreeItems(tasks, target.id, childrenByParent),
-    [tasks, target.id, childrenByParent],
-  );
-  const hasChildren = subtree.length > 1;
-  const allSubtreeIds = useMemo(() => subtree.map((item) => item.task.id), [subtree]);
-  const subtreeIdSet = useMemo(() => new Set(allSubtreeIds), [allSubtreeIds]);
-  const uncompletedIds = useMemo(
-    () => selectUncompletedIds(subtree.map((item) => item.task)),
-    [subtree],
-  );
-  const [rangeMode, setRangeMode] = useState<CopyRangeMode>(() =>
-    uncompletedIds.length > 0 ? 'uncompleted' : 'all',
-  );
-  const [customSelectedIds, setCustomSelectedIds] = useState<string[]>(() =>
-    uncompletedIds.length > 0 ? uncompletedIds : allSubtreeIds,
-  );
-  const activeCustomIds = useMemo(
-    () => customSelectedIds.filter((id) => subtreeIdSet.has(id)),
-    [customSelectedIds, subtreeIdSet],
-  );
-  const effectiveSelectedIds = useMemo(() => {
-    if (!hasChildren || rangeMode === 'self') return [target.id];
-    if (rangeMode === 'uncompleted') return uncompletedIds;
-    if (rangeMode === 'all') return allSubtreeIds;
-    return activeCustomIds;
-  }, [hasChildren, rangeMode, target.id, uncompletedIds, allSubtreeIds, activeCustomIds]);
-  const activeCustomSet = useMemo(() => new Set(activeCustomIds), [activeCustomIds]);
-  const [fields, setFields] = useState<CopyField[]>([]);
-  const [result, setResult] = useState('');
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), COPY_SUCCESS_MS);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  const [busy, setBusy] = useState(false);
-  const active = useRef(false);
-  useEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
-
-  const usePlainSingle = !hasChildren || rangeMode === 'self';
-
-  async function copy() {
-    if (!usePlainSingle && !effectiveSelectedIds.length) return;
-    setBusy(true);
-    setResult('');
-    setCopied(false);
-    let error = '附件读取失败，请检查文件后重试';
-    try {
-      let attachmentsByRoot: Map<string, string[]> | undefined;
-      if (fields.includes('附件名称和路径') && library?.goalAttachments) {
-        attachmentsByRoot = await fetchGoalAttachmentsByRoot(
-          [root],
-          library.goalAttachments,
-          () => active.current,
-        );
-        if (!active.current) return;
-      }
-      const text = usePlainSingle
-        ? formatSingleGoalPlain(target, fields, attachmentsByRoot?.get(root))
-        : formatSelectedGoalsMarkdown({
-            tasks,
-            roots: [target],
-            selectedIds: new Set(effectiveSelectedIds),
-            fields,
-            attachmentsByRoot,
-            childrenByParent,
-          });
-      error = '无法访问剪贴板，请检查权限';
-      await copyGoalText(text);
-      if (active.current) setCopied(true);
-    } catch {
-      if (active.current) setResult(error);
-    } finally {
-      if (active.current) setBusy(false);
-    }
-  }
-
-  function selectRange(nextMode: CopyRangeMode) {
-    setResult('');
-    setCopied(false);
-    if (nextMode === 'custom' && rangeMode !== 'custom') {
-      setCustomSelectedIds(effectiveSelectedIds);
-    }
-    setRangeMode(nextMode);
-  }
-
-  return (
-    <div className="gt-copy-popover">
-      <div className="gt-copy-actions is-single is-top" aria-live="polite">
-        <button
-          type="button"
-          disabled={busy || (!usePlainSingle && !effectiveSelectedIds.length)}
-          data-copied={copied}
-          onClick={() => void copy()}
-          data-tool="command"
-        >
-          {copied ? (
-            <CopySuccess />
-          ) : (
-            <>
-              <Copy size={15} />
-              {usePlainSingle ? '复制文字' : `复制（${effectiveSelectedIds.length} 项）`}
-            </>
-          )}
-        </button>
-      </div>
-      {result && <div className="gt-copy-hint is-error" role="alert">{result}</div>}
-      {hasChildren && (
-        <div className="gt-copy-tree">
-          <div className="gt-copy-segment" role="group" aria-label="复制范围">
-            {([
-              ['self', '仅本条', false],
-              ['uncompleted', '未完成', uncompletedIds.length === 0],
-              ['all', '全部', false],
-              ['custom', '自选', false],
-            ] as const).map(([mode, label, disabled]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={rangeMode === mode}
-                disabled={busy || disabled}
-                title={disabled ? '无未完成项' : undefined}
-                onClick={() => selectRange(mode)}
-                data-tool="command"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {rangeMode === 'custom' && (
-            <div className="gt-copy-tree-list" role="group" aria-label="选择要复制的目标项">
-              {subtree.map(({ task: item, depth }) => {
-                const state = getSubtreeSelectionState(tasks, item.id, activeCustomSet, childrenByParent);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={state === 'checked' ? true : state === 'indeterminate' ? 'mixed' : false}
-                    className="gt-copy-tree-item"
-                    disabled={busy}
-                    style={{ paddingLeft: `${Math.min(depth, 5) * 14 + 6}px` }}
-                    onClick={() => {
-                      setResult('');
-                      setCopied(false);
-                      setCustomSelectedIds(
-                        toggleSubtreeSelection(tasks, item.id, activeCustomIds, childrenByParent),
-                      );
-                    }}
-                    data-tool="settings"
-                  >
-                    <span className="gt-cbox" data-state={state} aria-hidden="true">
-                      {state === 'checked' ? (
-                        <Check size={12} strokeWidth={3} />
-                      ) : state === 'indeterminate' ? (
-                        <Minus size={12} strokeWidth={3} />
-                      ) : null}
-                    </span>
-                    <span className={'gt-copy-tree-name' + (item.done ? ' gt-done' : '')}>{item.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-      <CopyFieldsDisclosure
-        fields={fields}
-        busy={busy}
-        canAttach={!!library?.goalAttachments}
-        onChange={(next) => {
-          setResult('');
-          setCopied(false);
-          setFields(next);
-        }}
-      />
-    </div>
-  );
-}
 
 type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachments';
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
@@ -739,19 +299,13 @@ export function GoalBoard({
   const [copyFieldsState, setCopyFieldsState] = useState<CopyField[]>([]);
   const [copyFieldsOpen, setCopyFieldsOpen] = useState(false);
   const copyFieldsRef = useRef<HTMLDivElement>(null);
-  const [copyBusy, setCopyBusy] = useState(false);
-  const [copyDone, setCopyDone] = useState(false);
-  const [copyError, setCopyError] = useState('');
-  const mountedRef = useRef(false);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-  useEffect(() => {
-    if (!copyDone) return;
-    const timer = window.setTimeout(() => setCopyDone(false), COPY_SUCCESS_MS);
-    return () => window.clearTimeout(timer);
-  }, [copyDone]);
+  const {
+    busy: copyBusy,
+    copied: copyDone,
+    error: copyError,
+    resetStatus: resetCopyStatus,
+    execute: executeBoardCopy,
+  } = useGoalCopyAction();
   useEffect(() => {
     if (!copyFieldsOpen) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -819,25 +373,11 @@ export function GoalBoard({
   }, [notePopupId, notes, goals.composer]);
   const [view, setView] = useState<GoalView>('today');
   const open = view === 'waiting';
-  const [now, setNow] = useState(() => Date.now());
+  const now = useSharedClock();
   const [slotOffscreen, setSlotOffscreen] = useState(false);
   const [flashSlotId, setFlashSlotId] = useState<string>();
   const flashTimer = useRef<number | undefined>(undefined);
   const lastLocatedRef = useRef<{ view: GoalView; id: string | undefined }>({ view: 'today', id: undefined });
-  useEffect(() => {
-    const tick = () => setNow(Date.now());
-    const timer = window.setInterval(tick, 30_000);
-    const onVis = () => {
-      if (!document.hidden) tick();
-    };
-    window.addEventListener('focus', tick);
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', tick);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   const [checked, setChecked] = useState<string[]>([]);
   const [busyDay, setBusyDay] = useState(false);
@@ -1043,8 +583,26 @@ export function GoalBoard({
     });
   }, [activeMatches, clampedMatchCursor, flashHighlight]);
 
-  const archived = s ? s.goals.filter(isArchivedGoal) : [];
-  const archivedIds = new Set(archived.map((g) => g.id));
+  const archived = useMemo(() => (s ? s.goals.filter(isArchivedGoal) : []), [s]);
+  const archivedIds = useMemo(() => new Set(archived.map((g) => g.id)), [archived]);
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const t of tasks) {
+      if (t.parentId) {
+        const children = map.get(t.parentId) ?? [];
+        children.push(t);
+        map.set(t.parentId, children);
+      }
+    }
+    for (const parent of tasks) {
+      const children = map.get(parent.id);
+      if (!parent.ordered && children?.some((t) => typeof t.plan === 'number')) {
+        map.set(parent.id, sortChronologically(children, now));
+      }
+    }
+    return map;
+  }, [tasks, now]);
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const { today, yesterday, tomorrow, days, later, overdue, eligible } = goals.calendar;
   const allRoots = s
     ? tasks.filter((t) => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id))
@@ -1096,20 +654,8 @@ export function GoalBoard({
 
   if (!s) return null;
   const close = () => setPopup((prev) => (prev === popup ? undefined : prev));
-  const target = popup ? tasks.find((t) => t.id === popup.id) : undefined;
+  const target = popup ? taskById.get(popup.id) : undefined;
 
-  const childrenByParent = new Map<string, Task[]>();
-  for (const t of tasks)
-    if (t.parentId) {
-      const children = childrenByParent.get(t.parentId) ?? [];
-      children.push(t);
-      childrenByParent.set(t.parentId, children);
-    }
-  for (const parent of tasks) {
-    const children = childrenByParent.get(parent.id);
-    if (!parent.ordered && children?.some(t => typeof t.plan === 'number'))
-      childrenByParent.set(parent.id, sortChronologically(children, now));
-  }
   const chosen = new Set(roundMembers.map((t) => t.id)),
     waiting = tasks.filter((t) => t.backlog),
     batch = waiting.filter((t) => checked.includes(t.id));
@@ -1198,7 +744,6 @@ export function GoalBoard({
     ? roundMembers.filter(task => searchResult.directIds.has(task.id))
     : roundMembers;
   const { branches, progress } = goalBranches([...new Set([...roots, ...poolRoots])], childrenByParent);
-  const taskById = new Map(tasks.map((t) => [t.id, t]));
   const anyBranchExpanded = [...branches].some((id) => {
     if (isSearching && searchResult.expandIds.has(id)) return true;
     const override = foldOverrides.get(id);
@@ -1224,8 +769,7 @@ export function GoalBoard({
     const active = next ?? !multiSelectMode;
     setMultiSelectMode(active);
     setCopyFieldsOpen(false);
-    setCopyError('');
-    setCopyDone(false);
+    resetCopyStatus();
     if (active) {
       setBatchMode(false);
       setReview([]);
@@ -1234,49 +778,27 @@ export function GoalBoard({
     }
   }
   function toggleMultiNode(nodeId: string) {
-    setCopyError('');
-    setCopyDone(false);
+    resetCopyStatus();
     setMultiPicked(toggleSingleSelection(selectedMultiIds, nodeId));
   }
   async function copyBoardSelection() {
-    if (!selectedMultiIds.length || copyBusy) return;
-    setCopyBusy(true);
-    setCopyError('');
-    setCopyDone(false);
-    let errMsg = '附件读取失败，请检查文件后重试';
-    try {
-      let attachmentsByRoot: Map<string, string[]> | undefined;
-      if (copyFieldsState.includes('附件名称和路径') && library?.goalAttachments) {
-        const rootIds = uniqueRootGoalIds(tasks, selectedMultiIds);
-        attachmentsByRoot = await fetchGoalAttachmentsByRoot(
-          rootIds,
-          library.goalAttachments,
-          () => mountedRef.current,
-        );
-        if (!mountedRef.current) return;
-      }
-      const text = formatSelectedGoalsMarkdown({
-        tasks,
-        roots: multiVisibleRoots,
-        selectedIds: selectedMultiSet,
-        fields: copyFieldsState,
-        attachmentsByRoot,
-        childrenByParent,
-      });
-      errMsg = '无法访问剪贴板，请检查权限';
-      await copyGoalText(text);
-      if (mountedRef.current) {
-        setCopyDone(true);
-        onNotify?.('emerald', `已复制 ${selectedMultiIds.length} 项目标`);
-      }
-    } catch {
-      if (mountedRef.current) {
-        setCopyError(errMsg);
-        onNotify?.('crimson', errMsg);
-      }
-    } finally {
-      if (mountedRef.current) setCopyBusy(false);
-    }
+    if (!selectedMultiIds.length) return;
+    await executeBoardCopy({
+      fields: copyFieldsState,
+      rootIds: uniqueRootGoalIds(tasks, selectedMultiIds),
+      fetchAttachments: library?.goalAttachments,
+      buildText: (attachmentsByRoot) =>
+        formatSelectedGoalsMarkdown({
+          tasks,
+          roots: multiVisibleRoots,
+          selectedIds: selectedMultiSet,
+          fields: copyFieldsState,
+          attachmentsByRoot,
+          childrenByParent,
+        }),
+      onSuccess: () => onNotify?.('emerald', `已复制 ${selectedMultiIds.length} 项目标`),
+      onError: (errMsg) => onNotify?.('crimson', errMsg),
+    });
   }
   const canScheduleMulti = view === 'today' || view === 'later';
   const multiBar = multiSelectMode && multiVisibleRoots.length > 0 ? (
@@ -1288,8 +810,7 @@ export function GoalBoard({
             type="button"
             disabled={copyBusy || !multiUncompletedIds.length}
             onClick={() => {
-              setCopyError('');
-              setCopyDone(false);
+              resetCopyStatus();
               setMultiPicked(multiUncompletedIds);
             }}
             data-tool="command"
@@ -1300,8 +821,7 @@ export function GoalBoard({
             type="button"
             disabled={copyBusy}
             onClick={() => {
-              setCopyError('');
-              setCopyDone(false);
+              resetCopyStatus();
               setMultiPicked(multiVisibleIds);
             }}
             data-tool="command"
@@ -1312,8 +832,7 @@ export function GoalBoard({
             type="button"
             disabled={copyBusy || !selectedMultiIds.length}
             onClick={() => {
-              setCopyError('');
-              setCopyDone(false);
+              resetCopyStatus();
               setMultiPicked([]);
             }}
             data-tool="command"
@@ -1345,8 +864,7 @@ export function GoalBoard({
                 busy={copyBusy}
                 canAttach={!!library?.goalAttachments}
                 onChange={(next) => {
-                  setCopyError('');
-                  setCopyDone(false);
+                  resetCopyStatus();
                   setCopyFieldsState(next);
                 }}
               />
@@ -3290,125 +2808,4 @@ export function GoalBoard({
       </div>
     </div>
   );
-}
-
-
-function dayPresets(today: string) {
-  const base = +new Date(today + 'T12:00');
-  const monday = 8 - (new Date(base).getDay() || 7);
-  return { tomorrow: localDay(base, 1), after: localDay(base, 2), monday: localDay(base, monday) };
-}
-
-function DayMenu({ today, current, busy, apply }: {
-  today: string;
-  current?: string;
-  busy: boolean;
-  apply: (day: string, reason?: string) => void;
-}) {
-  const [mode, setMode] = useState('');
-  const [reason, setReason] = useState('');
-  const { tomorrow, after, monday } = dayPresets(today);
-  const run = (day: string, why?: string) => { if (!busy) apply(day, why); };
-  return <div className="gt-dayplan">
-    <div className="gt-day-grid" role="group" aria-label="快捷改期">
-      <button type="button" className={current === today ? 'is-current' : ''}
-        disabled={busy || current === today} onClick={() => run(today)} data-tool="command">
-        {current && current < today ? '今天继续' : '今天'}
-      </button>
-      <button type="button" disabled={busy} onClick={() => run(tomorrow)} data-tool="command">明天</button>
-      <button type="button" disabled={busy} onClick={() => run(after)} data-tool="command">后天</button>
-      <button type="button" disabled={busy} onClick={() => run(monday)} data-tool="command">下周一</button>
-    </div>
-    <label className="gt-day-custom" data-disabled={busy || undefined}>
-      <CalendarDays size={14} /><span>自定义日期</span>
-      <input type="date" aria-label="自定义日期" min={today} disabled={busy}
-        onChange={e => { if (e.target.value && e.target.validity.valid) run(e.target.value); }} data-tool="settings" />
-    </label>
-    <hr />
-    <div className="gt-day-row">
-      <button type="button" disabled={busy} onClick={() => run('waiting')} data-tool="command"><Inbox size={14} />暂存到待安排</button>
-      <button type="button" disabled={busy} onClick={() => run('complete')} data-tool="command"><Check size={14} />标记完成</button>
-      <button type="button" className="gt-danger" aria-expanded={mode === 'abandon'} disabled={busy}
-        onClick={() => setMode(mode === 'abandon' ? '' : 'abandon')} data-tool="command"><X size={14} />放弃</button>
-    </div>
-    {mode === 'abandon' && <div className="gt-abandon">
-      <input aria-label="放弃原因" placeholder="填写放弃原因" maxLength={500} value={reason} disabled={busy}
-        onChange={e => setReason(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            if (reason.trim()) run('abandon', reason);
-          }
-        }} data-tool="settings" />
-      <button type="button" disabled={busy || !reason.trim()} onClick={() => run('abandon', reason)} data-tool="command">确认放弃</button>
-    </div>}
-  </div>;
-}
-
-function BatchTriage({ today, count, allSelected, busy, onToggleAll, apply }: {
-  today: string;
-  count: number;
-  allSelected: boolean;
-  busy: boolean;
-  onToggleAll: () => void;
-  apply: (day: string, reason?: string) => void;
-}) {
-  const [abandon, setAbandon] = useState(false);
-  const [reason, setReason] = useState('');
-  const { tomorrow, after, monday } = dayPresets(today);
-  const run = (day: string, why?: string) => { if (!busy && count) apply(day, why); };
-  const empty = !count || busy;
-  return <div className="gt-triage">
-    <div className="gt-triage-top">
-      <strong>{count ? `已选 ${count} 项` : '选择要整理的目标'}</strong>
-      <button type="button" onClick={onToggleAll} data-tool="command">{allSelected ? '取消全选' : '全选'}</button>
-    </div>
-    <div className="gt-day-grid" role="group" aria-label="批量改期">
-      <button type="button" disabled={empty} onClick={() => run(today)} data-tool="command">今天继续</button>
-      <button type="button" disabled={empty} onClick={() => run(tomorrow)} data-tool="command">明天</button>
-      <button type="button" disabled={empty} onClick={() => run(after)} data-tool="command">后天</button>
-      <button type="button" disabled={empty} onClick={() => run(monday)} data-tool="command">下周一</button>
-    </div>
-    <div className="gt-day-row">
-      <label className="gt-day-custom" data-disabled={empty || undefined}>
-        <CalendarDays size={13} /><span>选日期</span>
-        <input type="date" aria-label="批量自定义日期" min={tomorrow} disabled={empty}
-          onChange={e => { if (e.target.value && e.target.validity.valid) run(e.target.value); }} data-tool="settings" />
-      </label>
-      <button type="button" disabled={empty} onClick={() => run('complete')} data-tool="command"><Check size={14} />完成</button>
-      <button type="button" disabled={empty} onClick={() => run('waiting')} data-tool="command"><Inbox size={14} />暂存</button>
-      <button type="button" className="gt-danger" aria-expanded={abandon} disabled={empty}
-        onClick={() => setAbandon(v => !v)} data-tool="command"><X size={14} />放弃</button>
-    </div>
-    {abandon && <div className="gt-abandon">
-      <input aria-label="放弃原因" placeholder="填写放弃原因" maxLength={500} value={reason} disabled={empty}
-        onChange={e => setReason(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            if (reason.trim()) run('abandon', reason);
-          }
-        }} data-tool="settings" />
-      <button type="button" disabled={empty || !reason.trim()} onClick={() => run('abandon', reason)} data-tool="command">确认放弃</button>
-    </div>}
-  </div>;
-}
-
-function RoundPicker({ tasks, disabled, add }: {
-  tasks: Task[];
-  disabled: boolean;
-  add: (task: Task) => void;
-}) {
-  const [query, setQuery] = useState('');
-  const needle = query.trim().toLowerCase();
-  const matches = tasks.filter(task => task.name.toLowerCase().includes(needle));
-  return <div className="gt-round-picker">
-    <input type="search" aria-label="搜索待办" placeholder="搜索待办，加入本轮" value={query}
-      onChange={event => setQuery(event.target.value)} maxLength={500} data-tool="search"/>
-    {matches.slice(0, 12).map(task => <button key={task.id} disabled={disabled} onClick={() => add(task)} data-tool="command">
-      <span>{task.name}</span><strong><Plus size={14}/>加入本轮</strong>
-    </button>)}
-    {!matches.length && <small>没有匹配的待办</small>}
-    {matches.length > 12 && <small>还有 {matches.length - 12} 项，输入关键词缩小范围。</small>}
-  </div>;
 }

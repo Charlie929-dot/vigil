@@ -1,4 +1,5 @@
-﻿.app-usage .card-header { flex-wrap: wrap; gap: 8px; }
+@layer components {
+.app-usage .card-header { flex-wrap: wrap; gap: 8px; }
 .app-usage-seg {
   display: inline-flex;
   align-items: center;
@@ -73,3 +74,4 @@
 .app-time-bar { grid-column: 1/-1; background: color-mix(in srgb,currentColor 8%,transparent); }
 .app-time-bar, .app-time-bar i { height: 6px; border-radius: 4px; display: block; }
 .app-time-bar i { background: var(--accent); }
+}

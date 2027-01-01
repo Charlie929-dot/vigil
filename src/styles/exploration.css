@@ -1,3 +1,4 @@
+@layer components {
 .explore-launch {
   position: fixed;
   z-index: 32;
@@ -821,4 +822,5 @@
   .explore-catalog { min-height: 135px; padding: 12px; }
   .explore-results { padding-block: 5px; }
   .explore-prompt-drawer { flex: none; }
+}
 }

@@ -1,3 +1,4 @@
+@layer components {
 [data-shape=square] { --radius-sm: 5px; --radius-md: 7px; --radius-lg: 9px; }
 [data-shape=round] { --radius-sm: 16px; --radius-md: 22px; --radius-lg: 28px; }
 [data-shape=normal] { --radius-sm: 10px; --radius-md: 16px; --radius-lg: 22px; }
@@ -53,3 +54,4 @@
 }
 .theme-import button { font-size: 12px; padding: 5px 10px; margin: 6px 6px 0 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
 .theme-import p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.55; }
+}

@@ -1,3 +1,4 @@
+@layer components {
 .focus-mist, .focus-landscape, .focus-ink, .focus-pack-skin {
   position: absolute;
   inset: 0;
@@ -344,3 +345,4 @@ dialog.skin-dialog {
 .skin-library button[aria-pressed=true] { border-color: currentColor; }
 .skin-library img { width: 36px; height: 28px; object-fit: cover; border-radius: 5px; }
 .skin-library span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}

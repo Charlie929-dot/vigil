@@ -1,3 +1,4 @@
+@layer components {
 /* Dev-only Web Desktop Simulator (never bundled into Electron desktop builds) */
 .dev-desktop-stage {
   position: fixed;
@@ -313,4 +314,5 @@
 .dev-app-change-toast-layer .native-app-change-toast-root {
   position: static;
   padding: 0;
+}
 }

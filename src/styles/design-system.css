@@ -1,3 +1,4 @@
+@layer polish {
 /* ==================== VIGIL Unified Design System Layer ====================
  * Loaded after base stylesheets to unify tokens, custom accessible form controls,
  * surface hierarchy, and cross-view craft without bloating src/styles/app.css.
@@ -762,4 +763,5 @@
 .vigil-shell[data-desktop=true] .finder::backdrop {
   backdrop-filter: none;
   background-color: rgba(14, 24, 22, 0.48);
+}
 }

@@ -1,3 +1,4 @@
+@layer components {
 .copy-success {
   display: inline-flex;
   align-items: center;
@@ -13,3 +14,4 @@ button:has(> .copy-success) {
 }
 
 button .copy-success svg { color: inherit; }
+}

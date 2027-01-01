@@ -1,3 +1,4 @@
+@layer components {
 .today-left,
 .schedule-host {
   display: flex;
@@ -1202,4 +1203,5 @@
   .today-page .sanctuary-right {
     gap: 4px;
   }
+}
 }

@@ -1,3 +1,4 @@
+@layer components {
 .focus-memo, .memo-panel {
   background: var(--surface);
   color: var(--ink);
@@ -34,3 +35,4 @@
 .memo-panel button:disabled { opacity: .5; cursor: default; }
 .memo-row { position: relative; }
 .memo-row[data-child] { border-left: 1px solid var(--line); }
+}

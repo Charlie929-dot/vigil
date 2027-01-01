@@ -1,0 +1,4 @@
+/* Explicit CSS cascade layer order: base < components < polish < utilities.
+ * Declared first in src/main.tsx so component styles cleanly override base styles
+ * and design-system/polish layers win without specificity wars or !important hacks. */
+@layer base, components, polish, utilities;
