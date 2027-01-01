@@ -52,15 +52,15 @@ describe('今日小目标', () => {
     expect(ids()).toEqual(['fresh', 'b', 'mine', 'c']);
   });
 
-  it.each([true, false])('appends imported subtasks after existing siblings and preserves order on edit (ordered=%s)', ordered => {
+  it.each([true, false])('places imported subtasks by parent ordering and preserves order on edit (ordered=%s)', ordered => {
     const { state } = setup([{ ...root, ordered }, { ...step, done: false }]);
     updateGoals(state, { type: 'tree', op: 'import', parentId: root.id, text: 'A\n  B\nC' }, now);
     const names = () => activeTasks(state).slice(1).map(t => t.name);
-    expect(names()).toEqual([step.name, 'A', 'B', 'C']);
+    expect(names()).toEqual(ordered ? [step.name, 'A', 'B', 'C'] : ['A', 'B', 'C', step.name]);
     const idA = activeTasks(state).find(t => t.name === 'A')!.id;
     updateGoals(state, { type: 'tree', op: 'edit', ids: [idA], patch: { name: 'A1' } }, now, 'assistant');
-    expect(names()).toEqual([step.name, 'A1', 'B', 'C']);
-    expect(latest(state.goals[0]).items[3].parentId).toBe(latest(state.goals[0]).items[2].id);
+    expect(names()).toEqual(ordered ? [step.name, 'A1', 'B', 'C'] : ['A1', 'B', 'C', step.name]);
+    expect(activeTasks(state).find(t => t.name === 'B')?.parentId).toBe(idA);
   });
 
   it('preserves goal order on assistant rename and appends subtasks at the end', () => {

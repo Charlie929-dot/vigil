@@ -10,6 +10,8 @@ describe('按本地日历归类目标', () => {
   it('跨年自动转入今日，保留已有专注选择和树形结构', () => {
     const state = migrateGoals([], now);
     updateGoals(state, { type: 'add', id: 'a', name: '当前' }, now);
+    expect(state.selected).toBeNull();
+    updateGoals(state, { type: 'select', id: 'a' }, now);
     updateGoals(state, { type: 'add', id: 'b', name: '明天', plan: 'none', plannedDay: '2027-01-01' }, now);
     updateGoals(state, { type: 'add', id: 'c', name: '会议', plan: tomorrow, planEnd: tomorrow + 60000 }, now);
     expect(state.selected).toBe('a');
@@ -71,10 +73,10 @@ describe('跨日处理', () => {
     updateGoals(s, { type: 'add', id: 'p', name: '项目', plan: 'none', plannedDay: today }, day);
     updateGoals(s, { type: 'add', id: 'c1', parentId: 'p', name: '步骤一' }, day);
     updateGoals(s, { type: 'add', id: 'c2', parentId: 'p', name: '步骤二' }, day);
-    expect(s.selected).toBe('p');
+    expect(s.selected).toBeNull();
     updateGoals(s, { type: 'select', id: 'c2' }, day);
     updateGoals(s, { type: 'tree', op: 'pick', id: 'c1' }, day);
-    expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c1', 'c2']);
+    expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c2', 'c1']);
     updateGoals(s, { type: 'toggle', id: 'c1' }, day);
     expect(s.selected).toBe('c2');
     expect(selection(s, day).chosen.map(t => t.id)).toEqual(['c2']);
@@ -94,6 +96,7 @@ describe('跨日处理', () => {
   it('跨午夜未完成目标自动留在今日，可继续专注并保留原日期标记', () => {
     const s = migrateGoals([], day);
     updateGoals(s, { type: 'add', id: 'a', name: '今天', plan: 'none', plannedDay: today }, day);
+    updateGoals(s, { type: 'select', id: 'a' }, day);
     expect(selection(s, day).chosen.map(t => t.id)).toEqual(['a']);
     const next = +new Date(2026, 11, 25, 0, 5);
     const calendar = goalDays(activeTasks(s), next);

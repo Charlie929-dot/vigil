@@ -17,12 +17,23 @@ function fixture() {
   add('a');
   add('b');
   add('c', 'a');
-  add('d', 'c');
   add('e', 'c');
+  add('d', 'c');
   const find = (id: string) => activeTasks(s).find((t) => t.id === id)!;
   return { s, run, find };
 }
 describe('目标树', () => {
+  it('普通步骤整批置顶，新增和拆分均不改变自由专注或手动多选', () => {
+    const { s, run } = fixture();
+    expect(selection(s).chosen).toEqual([]);
+    run({ type: 'tree', op: 'pick', id: 'a' });
+    run({ type: 'tree', op: 'pick', id: 'b' });
+    run({ type: 'split', parentId: 'c', names: ['甲', '乙'], ordered: false });
+    run({ type: 'add', parentId: 'c', id: 'new', name: '新步骤' });
+    expect(activeTasks(s).filter(t => t.parentId === 'c').map(t => t.name)).toEqual(['新步骤', '甲', '乙', 'd', 'e']);
+    expect(s.selected).toBe('a');
+    expect(s.more).toEqual(['b']);
+  });
   it('批量折叠只覆盖当前树的分支，收起时仍统计深层步骤', () => {
     const { find } = fixture();
     const root = { ...find('a'), folded: true };

@@ -1,6 +1,6 @@
-import { checkDay, goalDay, goalDays, localDay } from './goalDays';
+import { checkDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
-import { captureName, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
+import { captureName, insertChildren, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion, OfflineGoalConflict } from '../types';
 
@@ -615,7 +615,7 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       );
       record(
         goal,
-        normalizeTree([...updated, ...children]),
+        insertChildren(updated, parentId, children),
         now,
         children.length ? '拆分子任务' : '调整子任务顺序',
       );
@@ -643,7 +643,7 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         if (target.backlog) Object.assign(next, { backlog: true, plan: 'pending' });
         record(
           parent,
-          normalizeTree([...items.map((t) => (t === target ? { ...t, folded: false } : t)), next]),
+          insertChildren(items.map(t => t === target ? { ...t, folded: false } : t), target.id, [next]),
           now,
           '拆分子任务',
         );
@@ -651,10 +651,6 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         const created: Goal = { id: next.id, versions: [] };
         record(created, [next], now, '新增目标');
         state.goals.unshift(created);
-      }
-      if (!state.selected && !next.backlog && (goalDay(next, now) ?? '') <= localDay(now)) {
-        state.selected = next.id;
-        state.more = [];
       }
       return;
     }

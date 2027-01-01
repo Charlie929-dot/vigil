@@ -65,6 +65,14 @@ export function branch(items: Task[], id: string): Task[] {
   visit(id, 1);
   return result;
 }
+// Insert the whole batch together so pasted siblings keep their input order.
+export function insertChildren(rows: Task[], parentId: string, added: Task[]) {
+  const parent = rows.find(t => t.id === parentId)!;
+  const index = parent.ordered || typeof added[0]?.plan === 'number'
+    ? rows.length : rows.indexOf(parent) + 1;
+  return normalizeTree([...rows.slice(0, index), ...added, ...rows.slice(index)]);
+}
+
 export function normalizeTree(items: Task[]) {
   if (!items.length) return [];
   const rows = branch(items, items[0].id).map((t) => ({ ...t }));
@@ -340,8 +348,8 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         ...t, parentId: t.parentId ?? parent.id, backlog: !!parent.backlog,
         plan: parent.backlog ? 'pending' as const : 'none' as const,
       }));
-      record(goal, normalizeTree([...rows.map(t => t === parent
-        ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t), ...added]), now, '拆分子任务');
+      record(goal, insertChildren(rows.map(t => t === parent
+        ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t), parent.id, added), now, '拆分子任务');
       remember([goal]);
       return;
     }

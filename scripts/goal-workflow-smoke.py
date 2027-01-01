@@ -18,6 +18,28 @@ def start_study(page, errors):
     page.get_by_text("跳过摘要，直接开始", exact=True).click()
 
 
+def check_free_focus_capture(browser):
+    page = browser.new_page(viewport={"width": 1250, "height": 780})
+    try:
+        start_study(page, [])
+        page.get_by_text("今日专注").filter(visible=True).first.click()
+        field = page.get_by_label("新增今日小目标").first
+        board = page.locator(".gt-board")
+        for index, name in enumerate(("整理笔记", "校对第二章"), 1):
+            if index == 2:
+                page.get_by_text("开始专注", exact=True).first.click()
+                expect(page.locator(".ag-primary-btn")).to_have_text("暂停")
+            field.fill(name)
+            field.press("Control+Enter")
+            expect(board.locator(".gt-item")).to_have_count(index)
+            expect(board.locator(".gt-views button[aria-pressed=true]")).to_contain_text("今日")
+            expect(page.locator(".ag-task-btn").first).to_contain_text("自由专注")
+            expect(board.locator(".gt-selected")).to_have_count(0)
+        expect(page.locator(".ag-primary-btn")).to_have_text("暂停")
+    finally:
+        page.close()
+
+
 def check_attachment_history(browser):
     p = browser.new_page(viewport={"width": 1250, "height": 780})
     errors = []
@@ -1250,5 +1272,6 @@ with sync_playwright() as playwright:
     memo.get_by_role("button", name="全部展开", exact=True).click()
     expect(memo.get_by_label("标记完成 买书", exact=True)).to_be_visible()
     memo.close()
+    check_free_focus_capture(browser)
     check_attachment_history(browser)
     browser.close()

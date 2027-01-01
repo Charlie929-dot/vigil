@@ -2278,7 +2278,7 @@ export function GoalBoard({
       )}
       <GoalComposer
         laterView={view === 'later'}
-        waitingView={view === 'waiting' || (locked && view === 'today')}
+        waitingView={view === 'waiting'}
         onAddTask={onAddTask}
         goals={goals}
         onSaved={showSaved}
