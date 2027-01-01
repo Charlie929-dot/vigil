@@ -976,6 +976,8 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 min={0}
                                 max={1440}
                                 step={5}
+                                aria-label={`${group.label} 每日额度`}
+                                style={{ '--range-fill': `${((sliderPreview?.groupId === group.id ? sliderPreview.minutes : group.minutes) / 1440) * 100}%` } as React.CSSProperties}
                                 value={sliderPreview?.groupId === group.id ? sliderPreview.minutes : group.minutes}
                                 onPointerDown={() => {
                                   sliderDraggingRef.current = group.id;

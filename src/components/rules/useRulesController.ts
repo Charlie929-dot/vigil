@@ -29,6 +29,7 @@ import {
   parseDropZoneElement,
   QUICK_PICK_EXCLUDED_PROCS,
 } from './rulesModel';
+import { dropLift, liftChip, markLiftInvalid, moveLift, type DragLift } from './dragLift';
 import type {
   ActiveDragState,
   AppContextMenuState,
@@ -171,7 +172,7 @@ const nowDate = new Date(nowMs ?? Date.now());
   );
   const isRemoteRef = useRef(isRemoteManaged);
   isRemoteRef.current = isRemoteManaged;
-  const ghostRef = useRef<HTMLDivElement>(null);
+  const liftRef = useRef<DragLift | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const lastSelectedRef = useRef<string | null>(null);
@@ -198,6 +199,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     startX: number;
     startY: number;
     active: boolean;
+    sourceEl: HTMLElement | null;
     apps: string[];
     primaryApp: string;
     label: string;
@@ -612,12 +614,14 @@ const nowDate = new Date(nowMs ?? Date.now());
     lastSelectedRef.current = clean;
   }, []);
 
-  // Global pointer listeners for 60fps custom drag ghost, marquee lasso select, & hit testing
+  // Global pointer listeners for lifting the chip itself, marquee lasso select, & hit testing
   const finishDrag = useCallback(
     (cancelled: boolean) => {
       const p = pendingDragRef.current;
       pendingDragRef.current = null;
       document.body.classList.remove('rule-is-dragging');
+      const lift = liftRef.current;
+      liftRef.current = null;
       if (p) {
         if (p.active) {
           if (!cancelled && p.target) {
@@ -625,6 +629,14 @@ const nowDate = new Date(nowMs ?? Date.now());
           }
         } else if (!cancelled && p.origin.kind === 'detected') {
           toggleChipSelection(p.primaryApp, p.shiftKey);
+        }
+      }
+      if (lift) {
+        const accepted = Boolean(!cancelled && p?.target && !isTargetInvalidForApp(p.allProtected, p.target));
+        if (accepted) {
+          window.requestAnimationFrame(() => dropLift(lift));
+        } else {
+          dropLift(lift);
         }
       }
       setDragState(null);
@@ -650,18 +662,12 @@ const nowDate = new Date(nowMs ?? Date.now());
   );
 
   useEffect(() => {
-    const updateGhostPosition = (x: number, y: number) => {
-      if (ghostRef.current) {
-        ghostRef.current.style.transform = `translate3d(${Math.round(x + 12)}px, ${Math.round(y - 18)}px, 0) scale(1.06) rotate(-1.5deg)`;
-      }
-    };
-
     const hitTest = (x: number, y: number): DropTarget | null => {
       const stack = document.elementsFromPoint(x, y);
 
       for (const el of stack) {
         if (
-          el.classList?.contains('rule-drag-ghost') ||
+          el.closest?.('.rule-drag-lift') ||
           el.classList?.contains('rule-drop-banner') ||
           el.closest?.('.rule-context-menu')
         ) {
@@ -779,10 +785,15 @@ const nowDate = new Date(nowMs ?? Date.now());
           protectionReason: p.protectionReason,
           target: null,
         });
-        window.requestAnimationFrame(() => updateGhostPosition(e.clientX, e.clientY));
-      } else {
-        updateGhostPosition(e.clientX, e.clientY);
+        if (liftRef.current) dropLift(liftRef.current);
+        const companions = p.apps.length > 1 && gridRef.current
+          ? Array.from(gridRef.current.querySelectorAll<HTMLElement>('[data-app-chip]')).filter(
+              (el) => el !== p.sourceEl && p.apps.includes(el.getAttribute('data-app-chip') ?? ''),
+            )
+          : [];
+        liftRef.current = p.sourceEl?.isConnected ? liftChip(p.sourceEl, companions, p.apps.length) : null;
       }
+      if (liftRef.current) moveLift(liftRef.current, dx, dy);
 
       // Gentle edge auto-scroll when dragging near top/bottom of viewport
       const edge = 96;
@@ -795,6 +806,7 @@ const nowDate = new Date(nowMs ?? Date.now());
       const nextTarget = hitTest(e.clientX, e.clientY);
       if (!isSameTarget(p.target, nextTarget)) {
         p.target = nextTarget;
+        if (liftRef.current) markLiftInvalid(liftRef.current, isTargetInvalidForApp(p.allProtected, nextTarget));
         setDragState((prev) => (prev ? { ...prev, target: nextTarget } : null));
       }
     };
@@ -825,30 +837,32 @@ const nowDate = new Date(nowMs ?? Date.now());
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('dialog[open], [aria-modal=true]')) return;
-      if (e.key === 'Escape') {
-        if (pendingBrushRef.current) {
-          finishBrush(true);
-        } else if (pendingDragRef.current) {
-          finishDrag(true);
-        } else if (contextMenuRef.current) {
-          setContextMenu(null);
-        } else if (selectedAppsRef.current.size > 0) {
-          setSelectedApps(new Set());
-        }
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], [aria-modal=true]')) return;
+      if (pendingBrushRef.current) {
+        e.preventDefault();
+        finishBrush(true);
+      } else if (pendingDragRef.current) {
+        e.preventDefault();
+        finishDrag(true);
+      } else if (contextMenuRef.current) {
+        setContextMenu(null);
+      } else if (selectedAppsRef.current.size > 0) {
+        setSelectedApps(new Set());
       }
     };
 
     window.addEventListener('pointermove', onPointerMove, true);
     window.addEventListener('pointerup', onPointerUp, true);
     window.addEventListener('pointercancel', onPointerCancel, true);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('pointermove', onPointerMove, true);
       window.removeEventListener('pointerup', onPointerUp, true);
       window.removeEventListener('pointercancel', onPointerCancel, true);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       document.body.classList.remove('rule-is-dragging');
+      if (liftRef.current) dropLift(liftRef.current);
+      liftRef.current = null;
     };
   }, [finishDrag, finishBrush]);
 
@@ -977,6 +991,7 @@ const nowDate = new Date(nowMs ?? Date.now());
       startX: e.clientX,
       startY: e.clientY,
       active: false,
+      sourceEl: e.currentTarget as HTMLElement,
       apps,
       primaryApp: clean,
       label,
@@ -1519,7 +1534,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     brushMode, setBrushMode, brushingActive, setBrushingActive,
     contextMenu, setContextMenu, reject, stale,
     config, changes, dirtyCategories, canSign, configRef,
-    isRemoteRef, ghostRef, gridRef, contextMenuRef,
+    isRemoteRef, gridRef, contextMenuRef,
     lastSelectedRef, selectedAppsRef, brushModeRef, filteredAppsRef,
     pendingBrushRef, pendingDragRef, resetDraft, stage,
     stageRef, restoreConfig, refreshDetectedApps, lastCategoryReqRef,

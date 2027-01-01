@@ -1,6 +1,6 @@
 import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { GoalPopover } from './GoalPopover';
-import { Check, Pencil, X } from 'lucide-react';
+import { Check, ChevronRight, Pencil, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { preferences, copyBrowserText } from '../engine/tourFrame';
 import { ruleCollabPrompt } from '../engine/exploration';
@@ -33,12 +33,16 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
     .filter(Boolean)
     .join('\n');
   return (
-    <details className="gt-pool" open={!config.appGroups.length}>
-      <summary data-tool="command">{config.appGroups.length ? '请助手优化现有规则' : '让助手帮你配置应用管控'}</summary>
-      <div className="gt-fields">
-        <label>
-          规则风格{' '}
+    <details className="rule-disclosure" open={!config.appGroups.length}>
+      <summary data-tool="command">
+        <ChevronRight size={14} className="rule-disclosure-chevron" aria-hidden="true" />
+        {config.appGroups.length ? '请助手优化现有规则' : '让助手帮你配置应用管控'}
+      </summary>
+      <div className="rule-disclosure-body">
+        <label className="rule-disclosure-field">
+          规则风格
           <select
+            className="text-input"
             value={style}
             onChange={(e) => {
               choose(e.target.value);
@@ -55,6 +59,7 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
         </label>
         <textarea
           className="text-input"
+          aria-label="补充需求"
           value={extra}
           maxLength={1500}
           placeholder="可选：想限制哪些，不想限制哪些？"
@@ -67,18 +72,21 @@ export function RuleGuide({ config }: { config: PolicyConfig }) {
           只切换提示词模板。助手需连接并获得规则权限才可读取规则与字段 schema，未授权时提供手动指导。助手可调整 schema
           列出的字段（含拦截页标题与提示文案）：在「助手自主调整」下校验通过即生效，在「需我确认」下仍需你在 VIGIL 核对提案。
         </small>
-        <button
-          className="btn btn-sm"
-          onClick={() =>
-            copyBrowserText(prompt).then(
-              () => show('已复制'),
-              () => show('复制失败，请检查剪贴板权限'),
-            )
-          } data-tool="command"
-        >
-          {status === '已复制' ? <CopySuccess /> : '复制助手配置提示词'}
-        </button>
-        {status && status !== '已复制' && <small role="alert">{status}</small>}
+        <div className="rule-disclosure-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              copyBrowserText(prompt).then(
+                () => show('已复制'),
+                () => show('复制失败，请检查剪贴板权限'),
+              )
+            } data-tool="command"
+          >
+            {status === '已复制' ? <CopySuccess /> : '复制助手配置提示词'}
+          </button>
+          {status && status !== '已复制' && <small role="alert">{status}</small>}
+        </div>
       </div>
     </details>
   );
