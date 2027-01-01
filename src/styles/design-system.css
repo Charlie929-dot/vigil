@@ -74,7 +74,7 @@
 .app-shell .text-input:focus,
 .native-shield-root .text-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--focus-ring);
+  box-shadow: none;
   background: var(--surface-elevated);
 }
 
@@ -762,4 +762,29 @@
 .vigil-shell[data-desktop=true] .finder::backdrop {
   backdrop-filter: none;
   background-color: rgba(14, 24, 22, 0.48);
+}
+
+/* Keep the focus indicator on the painted edge, including borderless fields. */
+:is(.app-shell, .native-shield-root, .quit-shell) :is(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"]),
+  textarea, select
+):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+/* These controls already paint focus on the container around the icon and text. */
+.app-shell :is(.finder-head, .record-search, .explore-search, .chat-composer-input-wrap,
+  .sc-target-search, .gt-search, .drag-field-input) :is(input, textarea):focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .app-shell :is(.finder-head, .record-search, .explore-search, .chat-composer-input-wrap,
+    .sc-target-search, .gt-search, .drag-field-input):focus-within {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }

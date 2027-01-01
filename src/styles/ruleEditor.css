@@ -250,7 +250,7 @@
 }
 .rule-pages .text-input::placeholder { color: var(--ink-tertiary); opacity: 1 }
 .rule-pages .rule-body .text-input:focus-visible {
-  outline: 2px solid var(--rule-focus); outline-offset: 1px;
+  border-color: var(--rule-focus);
 }
 .rule-pages .btn:hover:not(:disabled) {
   color: var(--ink); background: var(--surface-muted); border-color: var(--rule-focus);

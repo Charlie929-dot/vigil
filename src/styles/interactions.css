@@ -4,7 +4,7 @@
 }
 .app-shell :is(.record-list, .finder, .orbit-tools) button:focus-visible { outline-offset:-2px }
 .app-shell :is(.record-search,.chat-composer-input-wrap):focus-within {
-  border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
+  border-color:var(--accent);
 }
 .timer-confirm {
   display:flex; align-items:center; justify-content:center; gap:6px; height:40px; min-width:210px; margin-bottom:14px;

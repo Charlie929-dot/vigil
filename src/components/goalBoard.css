@@ -2333,8 +2333,7 @@
   outline: none;
 }
 .gt-search:has(.gt-search-input:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  border-color: var(--accent);
 }
 .app-shell .gt-search .gt-search-input:focus-visible {
   outline: none;
