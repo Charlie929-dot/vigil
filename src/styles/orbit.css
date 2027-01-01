@@ -1,3 +1,4 @@
+@layer components {
 html:has(.orbit, .launcher-surface), html:has(.orbit, .launcher-surface) body { background: transparent }
 html:has(.orbit[data-desktop=false]) body {
   background: var(--bg);
@@ -247,4 +248,5 @@ html:has(.quit-shell),html:has(.quit-shell) body { background:transparent }
 @keyframes star-twinkle {
   0%, 100% { opacity: .45 }
   50% { opacity: 1 }
+}
 }

@@ -18,7 +18,7 @@ import { FocusMonitor } from './focusMonitor';
 import { listInstalledApps } from './installedApps';
 import { LocalServerManager, validateLocalGuardianConfig } from './localServer';
 import { createLauncher } from './launcher';
-import { computeBallVector, finishFold, hideToLauncher, minimizeWithFallback } from './launcherLayout';
+import { MainWindowController } from './mainWindowController';
 import { createOverlay } from './overlayWindow';
 import { ExtensionDisconnectMonitor, probeInternetConnectivity } from './outageGuard';
 import { guardianEligible } from '../server/policy';
@@ -41,7 +41,6 @@ import {
   type WatchdogTaskQueryStatus,
 } from './watchdogTask';
 import { createWindowFullscreen, shouldBlockLockedInput } from './windowFullscreen';
-import { focusMainWindow } from './windowActivation';
 
 // GPU composition can expose a Windows backing bitmap behind transparent
 // pixels during activation changes. Select layered windows before app ready.
@@ -63,102 +62,18 @@ if (!hasLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let passingMouse = false;
-
-// On a software-composited Windows window even a redundant reset can remove
-// WS_EX_LAYERED until the next paint. Never change it in the show path.
-function setMainPassThrough(win: BrowserWindow, pass: boolean) {
-  if (passingMouse === pass || win.isDestroyed() || (pass && !win.isVisible())) return;
-  win.setIgnoreMouseEvents(pass, { forward: true });
-  passingMouse = pass;
-}
-// An occluded HWND or a layered fullscreen resize can retain a stale desktop bitmap
-// from the previous bounds/opacity. Keep it out of view until a fresh frame lands.
-type WindowMaskReason = 'fold' | 'fullscreen';
-let maskedWindow: BrowserWindow | undefined;
-const activeMaskReasons = new Set<WindowMaskReason>();
-let revealTimer: NodeJS.Timeout | undefined;
-let fullscreenRevealTimer: NodeJS.Timeout | undefined;
-let fullscreenMaskSeq = 0;
-
-function applyWindowMaskShape(win: BrowserWindow) {
-  if (!win.isDestroyed()) win.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
-}
-
-function maskMainWindow(win: BrowserWindow, reason: WindowMaskReason) {
-  if (maskedWindow && maskedWindow !== win) {
-    activeMaskReasons.clear();
-    clearTimeout(revealTimer);
-    clearTimeout(fullscreenRevealTimer);
-  }
-  if (reason === 'fold') clearTimeout(revealTimer);
-  else clearTimeout(fullscreenRevealTimer);
-  maskedWindow = win;
-  activeMaskReasons.add(reason);
-  applyWindowMaskShape(win);
-}
-
-function unmaskMainWindow(win: BrowserWindow, reason: WindowMaskReason) {
-  if (maskedWindow !== win) return;
-  if (reason === 'fold') clearTimeout(revealTimer);
-  else clearTimeout(fullscreenRevealTimer);
-  activeMaskReasons.delete(reason);
-  if (activeMaskReasons.size > 0) return;
-  maskedWindow = undefined;
-  if (!win.isDestroyed()) win.setShape([]);
-}
-
-function clearMainWindowMasks(win: BrowserWindow) {
-  if (maskedWindow !== win) return;
-  clearTimeout(revealTimer);
-  clearTimeout(fullscreenRevealTimer);
-  activeMaskReasons.clear();
-  maskedWindow = undefined;
-  if (!win.isDestroyed()) win.setShape([]);
-}
-
-function maskStaleFrame(win: BrowserWindow) {
-  maskMainWindow(win, 'fold');
-}
-
-function revealMain(win: BrowserWindow) {
-  unmaskMainWindow(win, 'fold');
-}
-
-function maskFullscreenTransition(win: BrowserWindow) {
-  if (process.platform !== 'win32' || win.isDestroyed() || !win.isVisible() || win.isMinimized()) {
-    return undefined;
-  }
-  const seq = ++fullscreenMaskSeq;
-  maskMainWindow(win, 'fullscreen');
-  fullscreenRevealTimer = setTimeout(() => {
-    if (seq === fullscreenMaskSeq) unmaskMainWindow(win, 'fullscreen');
-  }, 450);
-  return {
-    reapply: () => {
-      if (seq === fullscreenMaskSeq && maskedWindow === win && activeMaskReasons.has('fullscreen')) {
-        applyWindowMaskShape(win);
-      }
-    },
-    release: () => {
-      if (seq === fullscreenMaskSeq) unmaskMainWindow(win, 'fullscreen');
-    },
-  };
-}
-
 let launcher: ReturnType<typeof createLauncher> | undefined;
+const mainWindowController = new MainWindowController({
+  getLauncher: () => launcher,
+});
 const mainFullscreen = createWindowFullscreen(
   () => mainWindow,
   () => launcher?.suspendBlurHide(),
   globalShortcut,
   () => { void windowsDnd(false); },
-  maskFullscreenTransition,
+  (win) => mainWindowController.maskFullscreenTransition(win),
 );
 
-let foldSequence = 0;
-let pendingFade: { id: number; finish: () => void } | undefined;
-let foldTimer: NodeJS.Timeout | null = null;
-let cancelMinimize: (() => void) | undefined;
 let tray: Tray | null = null;
 let lastTrayStateKey = '';
 let pendingNavigation: DesktopNavigation | null = null;
@@ -653,114 +568,17 @@ function broadcastStatus(): void {
   }
 }
 
-function cancelPendingFold(): void {
-  pendingFade = undefined;
-  cancelMinimize?.();
-  cancelMinimize = undefined;
-  if (foldTimer) {
-    clearTimeout(foldTimer);
-    foldTimer = null;
-  }
-}
-
 function foldMainToBall(reason: 'minimize' | 'close' | 'blur'): void {
-  const win = mainWindow;
-  if (!win || win.isDestroyed()) return;
-  if (!win.isVisible() || win.isMinimized()) return;
-
-  if (foldTimer) return;
-  // Keep the final transparent frame until show, including across renderer throttling.
-  if (process.platform === 'win32' && launcher?.enabled) {
-    const id = ++foldSequence;
-    const finish = () => {
-      if (pendingFade?.id !== id) return;
-      cancelPendingFold();
-      if (win.isDestroyed() || !win.isVisible()) return;
-      // Focus can return or a native picker can take ownership during the fade.
-      if (reason === 'blur' && (win.isFocused() || !launcher?.canAutoHide())) {
-        launcher?.beginOpening();
-        win.webContents.send('vigil:window-fade', null, ++foldSequence);
-        return;
-      }
-      maskStaleFrame(win);
-      win.hide();
-      launcher?.pulse('absorb');
-    };
-    pendingFade = { id, finish };
-    foldTimer = setTimeout(finish, 450);
-    launcher.beginFolding();
-    win.webContents.send('vigil:window-fade', id);
-    return;
-  }
-  if (process.platform === 'win32' && reason !== 'minimize') {
-    if (hideToLauncher(win, reason)) launcher?.pulse('absorb');
-    return;
-  }
-  setMainPassThrough(win, false);
-
-  const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
-  if (ballBounds) {
-    const vec = computeBallVector(win.getBounds(), ballBounds);
-    try {
-      win.webContents.send('vigil:orb-transition', { phase: 'fold', ...vec });
-    } catch {
-      // ignore if webContents not ready
-    }
-    foldTimer = setTimeout(() => {
-      foldTimer = null;
-      if (win.isDestroyed()) return;
-      if (finishFold(reason, win.isFocused()) === 'emerge' || (reason === 'blur' && !launcher?.canAutoHide())) {
-        win.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
-        return;
-      }
-      win.hide();
-      launcher?.pulse('absorb');
-    }, 110);
-    return;
-  }
-
-  if (reason === 'minimize') {
-    cancelMinimize?.();
-    cancelMinimize = minimizeWithFallback(win);
-  } else {
-    win.hide();
-  }
-}
-
-function beginMainReveal(win: BrowserWindow) {
-  launcher?.beginOpening();
-  const masked = maskedWindow === win && activeMaskReasons.has('fold');
-  if (masked) {
-    clearTimeout(revealTimer);
-    revealTimer = setTimeout(() => revealMain(win), 600);
-  }
-  win.webContents.send('vigil:window-fade', null, ++foldSequence, masked);
+  mainWindowController.foldToBall(mainWindow, reason);
 }
 
 function showAndFocusMain(nav?: DesktopNavigation): void {
-  const interruptedFold = !!foldTimer;
-  cancelPendingFold();
   const created = !mainWindow || mainWindow.isDestroyed();
   if (created) {
     createMainWindow();
   }
   if (!mainWindow) return;
-  const wasHidden = created || !mainWindow.isVisible() || mainWindow.isMinimized();
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  const ballBounds = launcher?.enabled ? launcher.getBallBounds() : null;
-  if (process.platform !== 'win32' && (wasHidden || interruptedFold) && ballBounds && !mainWindow.webContents.isLoadingMainFrame()) {
-    const vec = computeBallVector(mainWindow.getBounds(), ballBounds);
-    mainWindow.webContents.send('vigil:orb-transition', { phase: 'emerge', ...vec });
-  }
-  if (process.platform === 'win32' && interruptedFold && !wasHidden) {
-    // A fast ball click can bring an occluded window forward before hide().
-    // Mask before activation, and avoid show() emitting a second fade request.
-    if (!mainWindow.isFocused()) maskStaleFrame(mainWindow);
-    beginMainReveal(mainWindow);
-  } else {
-    mainWindow.show();
-  }
-  focusMainWindow(mainWindow);
+  mainWindowController.showAndFocus(mainWindow, created);
   if (nav) {
     if (created || mainWindow.webContents.isLoadingMainFrame()) {
       pendingNavigation = nav;
@@ -804,7 +622,7 @@ function createMainWindow(): void {
   if (process.platform === 'win32') {
     const win = mainWindow;
     win.removeMenu();
-    win.on('show', () => beginMainReveal(win));
+    win.on('show', () => mainWindowController.beginReveal(win));
     win.on('page-title-updated', event => event.preventDefault());
   }
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -826,7 +644,7 @@ function createMainWindow(): void {
     focusMonitor?.clear();
     mainFullscreen.setMemoInput(false);
     mainFullscreen.setLock(false);
-    if (mainWindow && !mainWindow.isDestroyed()) unmaskMainWindow(mainWindow, 'fullscreen');
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindowController.unmaskWindow(mainWindow, 'fullscreen');
     setDesktopZenDnd(false);
   };
   const onMainFrameNavigation = (
@@ -875,15 +693,15 @@ function createMainWindow(): void {
       readyWindow.webContents.send('vigil:zen-leave');
     }
   };
-  passingMouse = false;
+  mainWindowController.resetPassThrough();
   readyWindow.on('restore', leaveZen);
   readyWindow.on('hide', () => {
     leaveZen();
-    if (mainWindow === readyWindow) setMainPassThrough(readyWindow, false);
+    if (mainWindow === readyWindow) mainWindowController.setPassThrough(readyWindow, false);
   });
   readyWindow.once('closed', () => {
-    clearMainWindowMasks(readyWindow);
-    if (mainWindow === readyWindow) cancelPendingFold();
+    mainWindowController.clearMasks(readyWindow);
+    if (mainWindow === readyWindow) mainWindowController.cancelPendingFold();
   });
   readyWindow.on('enter-full-screen', () => {
     mainFullscreen.sync(true);
@@ -1426,28 +1244,28 @@ async function confirmGuardianChange(options: Electron.MessageBoxOptions) {
 }
 
 function registerIpc(): void {
-  ipc.handle('vigil:window-painted', (_event, id) => {
-    if (id === foldSequence && mainWindow?.isVisible()) revealMain(mainWindow);
+  ipc.handle('vigil:window-painted', (_event, id: number) => {
+    mainWindowController.handleWindowPainted(mainWindow, id);
   });
-  ipc.handle('vigil:window-visible', (_event, id) => {
-    if (id === foldSequence) launcher?.finishOpening();
+  ipc.handle('vigil:window-visible', (_event, id: number) => {
+    mainWindowController.handleWindowVisible(id);
   });
-  ipc.handle('vigil:window-faded', (_event, id) => {
-    if (pendingFade && pendingFade.id === id) pendingFade.finish();
+  ipc.handle('vigil:window-faded', (_event, id: number) => {
+    mainWindowController.handleWindowFaded(id);
   });
-  ipc.handle('vigil:confirm-launcher-look', (_e, id, ok) => launcher?.confirmLook(id, ok));
+  ipc.handle('vigil:confirm-launcher-look', (_e, id: number, ok: boolean | 'claim') => launcher?.confirmLook(id, ok));
   ipc.handle('vigil:orb-state', (_e, state) => launcher?.setState(state));
-  ipc.handle('vigil:orb-pass', (_event, pass) => {
-    if (mainWindow) setMainPassThrough(mainWindow, pass === true);
+  ipc.handle('vigil:orb-pass', (_event, pass: boolean) => {
+    if (mainWindow) mainWindowController.setPassThrough(mainWindow, pass === true);
   });
   ipc.handle('vigil:orb-minimize', (_event, reason) => {
     if (mainFullscreen.isLocked()) return;
     if (reason === 'background') return launcher?.dismissBackground(() => foldMainToBall('minimize'));
     foldMainToBall('minimize');
   });
-  ipc.handle('vigil:set-fullscreen', (_event, enabled) => mainFullscreen.set(enabled));
+  ipc.handle('vigil:set-fullscreen', (_event, enabled: unknown) => mainFullscreen.set(enabled));
   ipc.handle('vigil:fullscreen-painted', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) unmaskMainWindow(mainWindow, 'fullscreen');
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindowController.unmaskWindow(mainWindow, 'fullscreen');
   });
   ipc.handle('vigil:set-zen-lock', (_event, locked) => mainFullscreen.setLock(locked));
   ipc.handle('vigil:set-zen-memo-input', (_event, allowed) => mainFullscreen.setMemoInput(allowed));

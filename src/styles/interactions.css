@@ -1,3 +1,4 @@
+@layer components {
 /* Feedback stays local so changes to a timer or a live record never animate the whole page. */
 .app-shell :is(button, input, textarea, select, summary, [tabindex]):focus-visible {
   outline:2px solid var(--accent); outline-offset:2px;
@@ -43,3 +44,4 @@
 @keyframes veil-out { to { opacity:0 } }
 @keyframes bar-in { from { opacity:0 } }
 .native-warning-marquee-viewport { overflow-x:auto; scrollbar-width:thin }
+}

@@ -36,6 +36,8 @@ def check_attachment_history(browser):
     search.press("Escape")
     expect(search).to_have_value("")
     e.fill("测试附件")
+    expect(e).to_have_css("outline-style", "none")
+    expect(e.locator("xpath=ancestor::*[contains(@class, 'iae-shell')][1]")).not_to_have_css("box-shadow", "none")
     e.press("Control+Enter")
     row = p.locator('.gt-live .gt-label').filter(has_text="测试附件").first
     def note():

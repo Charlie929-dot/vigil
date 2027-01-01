@@ -1,3 +1,4 @@
+@layer polish {
 /* ==================== VIGIL Unified Design System Layer ====================
  * Loaded after base stylesheets to unify tokens, custom accessible form controls,
  * surface hierarchy, and cross-view craft without bloating src/styles/app.css.
@@ -787,4 +788,5 @@
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
+}
 }

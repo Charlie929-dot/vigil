@@ -1,3 +1,4 @@
+@layer components {
 .iae-shell {
   position: relative;
   display: flex;
@@ -315,10 +316,14 @@
 .iae-viewer [role="alert"] { padding: 20px; }
 .iae-shell.is-disabled .iae-inline-chip { pointer-events: none; }
 
-.app-shell .iae-shell .iae-content:focus-visible { outline: none; box-shadow: none; }
 .iae-viewer { grid-template-columns: minmax(0, 1fr); }
 
 @media (max-width: 520px) {
   .iae-preview header { gap: 4px; padding-inline: 6px; }
   .iae-preview header button { width: 24px; }
+}
+}
+
+@layer polish {
+.app-shell .iae-shell .iae-content:focus-visible { outline: none; box-shadow: none; }
 }

@@ -1,3 +1,4 @@
+@layer components {
 /* Reserve the compact trigger's fixed height so reminders appearing,
    disappearing, or hiding behind overlays never shift or stretch the page.
    Expanding reveals a popover below it without shifting the page. */
@@ -514,4 +515,5 @@ body:has(
     max-height: min(42dvh, 360px);
     padding: 12px;
   }
+}
 }

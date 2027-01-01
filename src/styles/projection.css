@@ -1,3 +1,4 @@
+@layer components {
 /* Separate projected controls orbit the home ball, then settle into a compact dock. */
 .satellite,.quick-panel nav button {
   --tone:154;
@@ -179,3 +180,4 @@
 }
 .app-shell :is(.workspace,.drawer-backdrop,.modal-backdrop).is-retracting,
 .app-shell .drawer-backdrop.is-retracting .settings-drawer { animation:none }
+}

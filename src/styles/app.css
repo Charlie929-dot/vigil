@@ -1,5 +1,6 @@
-@import "../../extension/theme.css";
+@import "../../extension/theme.css" layer(base);
 
+@layer base {
 :root {
   --stage-bottom: 0px;
   --chrome-safe-x: 18px;
@@ -6269,10 +6270,6 @@ input.text-input[type="time"] {
   white-space: nowrap;
 }
 
-.gt-board .gt-popup:has(.gt-expect-details) {
-  width: min(254px, calc(100vw - 16px));
-  padding: 10px 12px;
-}
 .gt-expect-details dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -7501,4 +7498,5 @@ button.ag-zen-badge.is-dnd.is-active {
 }
 .update-completed .update-notes-body {
   max-height: 260px;
+}
 }

@@ -1,3 +1,4 @@
+@layer components {
 .di-tools, dialog.dev-toolbox, .di-note, .di-guide {
   position: fixed; z-index: 10001; color: #f0fbf8; background: #142522;
   border: 1px solid #ffffff25; box-shadow: 0 10px 36px #06141140;
@@ -71,4 +72,5 @@ html[data-injection-tool] body *:not(.di-tools, .di-tools *, .dev-toolbox, .dev-
 
 @media (max-width: 760px) {
   body:has(.di-tools:not([data-placed="true"])) .today-left > .memo-panel { margin-left: 38px; }
+}
 }

@@ -9,6 +9,7 @@ import type { TourTarget } from './engine/exploration';
 import { TOUR_FOCUS_EXPECT_GOAL_ID, tourLive, type TourLiveEffect } from './engine/tourLive';
 import { useGuardianDesk } from './engine/guardianDesk';
 import { useGoalSnapshotSync, useGoals } from './engine/useGoals';
+import { bumpSharedClock, useSharedClock } from './engine/useSharedClock';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { LauncherThoughts } from './components/LauncherThoughts';
@@ -387,7 +388,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [toasts, setToasts] = useState<VerdictToastItem[]>([]);
   const [orbMotion, setOrbMotion] = useState<OrbTransitionEvent | null>(null);
   const orbMotionTimerRef = useRef<number | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useSharedClock();
   const [timerThought, setTimerThought] = useState<TimerThoughtNotice | null>(null);
   const [thoughtEvent, setThoughtEvent] = useState<{ id: string; jump: boolean }>();
   const [thoughtVisited, setThoughtVisited] = useState(false);
@@ -453,12 +454,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     },
     [],
   );
-
-  // Periodic wall-clock tick so curfew badges, timelines, and temporary grants never go stale
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const focusSession = useFocusSession({
     client,
@@ -570,7 +565,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     const unsubs = [client.subscribe({
       onSnapshot: (nextSnap) => {
         setSnapshot(nextSnap);
-        setNowMs(Date.now());
+        bumpSharedClock();
       },
       onStatus: setRuntime,
     })];
@@ -827,7 +822,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setRecentVisitedHosts([]);
     setAppChangesVersion((v) => v + 1);
     setSnapshot(null);
-    setNowMs(Date.now());
+    bumpSharedClock();
     setOnboardingStartStep(1);
     setShowOnboarding(true);
     hostAdapter.clearAppChangesPreview();

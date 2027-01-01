@@ -1,3 +1,4 @@
+@layer components {
 [data-inspecting] { outline: 3px solid var(--accent) !important; outline-offset: -2px; cursor: crosshair !important; }
 .theme-import { padding:12px; border-radius:12px; background:var(--paper); border:1px solid var(--tone) }
 .theme-import pre { max-height:120px; overflow:auto; white-space:pre-wrap }
@@ -182,3 +183,4 @@ body:has(.theme-studio[data-sidecar]) .dev-thoughts-host { visibility:hidden }
 .photo-mask:focus-visible { outline-width:4px }
 .control-photo input[type=range] { width:100%; margin:0; accent-color:var(--accent) }
 .theme-studio .photo-actions button { padding-inline:4px }
+}
