@@ -93,7 +93,7 @@ export function GoalPopover({
         scrollHeight: el.scrollHeight,
         offsetHeight: el.offsetHeight,
         offsetWidth: el.offsetWidth,
-        alignLeft: anchor.matches('.gt-expect'),
+        alignLeft: anchor.matches('.gt-expect, [data-popover-align="left"]'),
         lockedUp: up,
       });
       up = next.up;

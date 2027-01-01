@@ -2,6 +2,7 @@ import { inThemeTools } from '../themeTools';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Globe, Layers } from 'lucide-react';
 import { ruleChanges, rulePatch } from '../../engine/ruleChanges';
+import { ruleSignPrompt } from '../RuleInbox';
 import {
   formatAppLabel,
   isCurfewActiveAt,
@@ -57,6 +58,7 @@ export function useRulesController(props: RulesViewProps) {
     onExternalDraftConsumed,
     appChangesVersion,
     onModalOpenChange,
+    onCopyText,
   } = props;
 
 const nowDate = new Date(nowMs ?? Date.now());
@@ -124,6 +126,7 @@ const nowDate = new Date(nowMs ?? Date.now());
   const waiting = ruleDesk?.data?.ruleProposals?.some(p =>
     p.status === 'pending' && p.from === 'device' && p.peerId === signer?.id);
   const [signed, setSigned] = useState(false);
+  const [autoCopiedProposal, setAutoCopiedProposal] = useState('');
   const [invalid, setInvalid] = useState<{ field: string; message: string }>();
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [dragNotice, setDragNotice] = useState('');
@@ -996,14 +999,24 @@ const nowDate = new Date(nowMs ?? Date.now());
         if (!draft || !ruleDesk?.request || !signer || ruleDesk.busy || waiting) return;
         const input = { action: 'propose_rules', baseDigest: draft.digest, peerId: signer.id,
           patch: rulePatch(draft.base, config) };
+        let proposalId = '';
         await ruleDesk.run(() => ruleDesk.request!(input), result => {
-          if (!result.ruleProposals?.some(row => row.from === 'device' && row.peerId === signer.id && row.status === 'pending')) {
+          const row = result.ruleProposals?.find(row => row.from === 'device' && row.peerId === signer.id && row.status === 'pending');
+          if (!row) {
             throw new Error('未确认提案状态，请刷新后核对。草稿已保留。');
           }
+          proposalId = row.id;
           pageRoot.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
           resetDraft();
           setEditingGroupId(null);
         });
+        if (proposalId) {
+          setAutoCopiedProposal('');
+          await onCopyText(ruleSignPrompt(proposalId)).then(
+            () => setAutoCopiedProposal(proposalId),
+            () => undefined,
+          );
+        }
       } else {
         await sign(config, '守护规则已重新签名', changes.join(' · '));
         resetDraft();
@@ -1500,7 +1513,7 @@ const nowDate = new Date(nowMs ?? Date.now());
     draft, setDraft: syncDraft, review, setReview,
     saving, setSaving, error, setError,
     pageRoot, chosenPeer, selectPeer, collaborators,
-    signer, waiting, signed, setSigned,
+    signer, waiting, signed, setSigned, autoCopiedProposal,
     invalid, setInvalid, dragState, setDragState,
     dragNotice, setDragNotice, selectedApps, setSelectedApps,
     brushMode, setBrushMode, brushingActive, setBrushingActive,

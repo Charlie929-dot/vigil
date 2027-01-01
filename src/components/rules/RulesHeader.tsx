@@ -7,6 +7,7 @@ import type { RulesController } from './useRulesController';
 export function RulesHeader({ c }: { c: RulesController }) {
   const {
     activeGrant,
+    autoCopiedProposal,
     canSign,
     changes,
     collaborators,
@@ -198,7 +199,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
         </div>
       </header>
 
-      {ruleDesk && <RuleInbox desk={ruleDesk} copy={onCopyText} hasDraft={!!draft} onSetup={onOpenCompanions} now={nowDate.getTime()} />}
+      {ruleDesk && <RuleInbox desk={ruleDesk} copy={onCopyText} hasDraft={!!draft} onSetup={onOpenCompanions} now={nowDate.getTime()} autoCopiedId={autoCopiedProposal} />}
 </>
   );
 }

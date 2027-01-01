@@ -61,6 +61,18 @@ export function findAppRuleReferences(
   return { inAllowed, inPatterns, groups, labels };
 }
 
+export function isAppChangeResolved(config: PolicyConfig | null | undefined, event: AppChangeEvent): boolean {
+  if (!config || event.kind !== 'installed') return false;
+  return findAppRuleReferences(config, event.process).labels.length > 0;
+}
+
+export function unresolvedAppChanges(
+  config: PolicyConfig | null | undefined,
+  events: AppChangeEvent[],
+): AppChangeEvent[] {
+  return events.filter((event) => !isAppChangeResolved(config, event));
+}
+
 function removeFromAll(
   allowed: string[],
   patterns: string[],

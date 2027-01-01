@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { unresolvedAppChanges } from '../src/engine/appChangeRules';
 import type { PolicyConfig } from '../src/types';
 import { listInstalledApps } from './installedApps';
 import { normalizeProcessName } from './policyEval';
@@ -154,6 +155,7 @@ export interface AppChangeMonitorOptions {
   scanner?: () => Promise<DetectedAppInfo[]>;
   watchDirs?: string[];
   onChange?: (newEvents: AppChangeEvent[], allPending: AppChangeEvent[]) => void;
+  getPolicy?: () => PolicyConfig | null | undefined;
   now?: () => number;
 }
 
@@ -164,6 +166,7 @@ export class AppChangeMonitor {
   private watchDirs: string[];
   private onChange?: (newEvents: AppChangeEvent[], allPending: AppChangeEvent[]) => void;
   private now: () => number;
+  private getPolicy?: () => PolicyConfig | null | undefined;
 
   private baseline: BaselineRecord | null = null;
   private watchers: fs.FSWatcher[] = [];
@@ -186,6 +189,7 @@ export class AppChangeMonitor {
         path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
       ].filter((d) => Boolean(d));
     this.onChange = opts.onChange;
+    this.getPolicy = opts.getPolicy;
     this.now = opts.now ?? (() => Date.now());
     this.baseline = this.loadBaseline();
   }
@@ -320,6 +324,15 @@ export class AppChangeMonitor {
     return [...nextPending];
   }
 
+  /** Drops pending events the current policy already handles; returns the remaining list only when something changed. */
+  public pruneResolved(policy: PolicyConfig | null | undefined): AppChangeEvent[] | null {
+    if (!this.baseline || !policy) return null;
+    const nextPending = unresolvedAppChanges(policy, this.baseline.pendingEvents);
+    if (nextPending.length === this.baseline.pendingEvents.length) return null;
+    this.saveBaseline({ ...this.baseline, pendingEvents: nextPending });
+    return [...nextPending];
+  }
+
   public async scanNow(opts?: { isRecheck?: boolean }): Promise<AppChangeEvent[]> {
     if (!this.enabled || this.scanning) return this.getPendingEvents();
     const generation = this.scanGeneration;
@@ -357,11 +370,15 @@ export class AppChangeMonitor {
         return this.getPendingEvents();
       }
 
-      const newEvents = [...diff.installed, ...diff.uninstalled];
+      const policy = this.getPolicy?.();
+      const rawEvents = [...diff.installed, ...diff.uninstalled];
+      const newEvents = unresolvedAppChanges(policy, rawEvents);
+      const prevPending = this.baseline.pendingEvents;
+      // Merge raw events so a covered reinstall still cancels its pending uninstall.
       const mergedPending =
-        newEvents.length > 0
-          ? mergePendingAppChanges(this.baseline.pendingEvents, newEvents)
-          : this.baseline.pendingEvents;
+        rawEvents.length > 0
+          ? unresolvedAppChanges(policy, mergePendingAppChanges(prevPending, rawEvents))
+          : prevPending;
 
       this.saveBaseline({
         version: BASELINE_VERSION,
@@ -370,7 +387,7 @@ export class AppChangeMonitor {
         pendingEvents: mergedPending,
       });
 
-      if (newEvents.length > 0) {
+      if (newEvents.length > 0 || mergedPending.length !== prevPending.length) {
         this.onChange?.(newEvents, mergedPending);
       }
       return [...mergedPending];

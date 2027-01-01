@@ -792,7 +792,7 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
           {
             title: '在弹窗中归类新装应用',
             path: '主界面 → 应用变动处理弹窗',
-            body: '你可以在这里直接把新安装的应用归入现有娱乐分组、新建分组或忽略，避免新装软件绕过守护规则。',
+            body: '你可以在这里直接把新安装的应用归入现有娱乐分组、新建分组或忽略，避免新装软件绕过守护规则。已由你或助手签署进任一规则的新应用会自动从提醒中移除。',
             target: { view: 'today' },
             selector: '[data-tour="app-change-modal"]',
           },

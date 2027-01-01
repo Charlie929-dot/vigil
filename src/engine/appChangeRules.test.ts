@@ -3,6 +3,8 @@ import {
   applyAppChangeDecisions,
   buildGuardianChangeRequestText,
   findAppRuleReferences,
+  isAppChangeResolved,
+  unresolvedAppChanges,
 } from './appChangeRules';
 import { createEmptyPolicy } from './policy';
 import type { AppChangeEvent } from '../types';
@@ -81,5 +83,18 @@ describe('appChangeRules pure policy builder', () => {
     expect(text).toContain('Steam (steam)');
     expect(text).toContain('规则组「视频」');
     expect(text).toContain('已卸载 VLC (vlc)');
+  });
+
+  it('treats installs already placed in rules as resolved but keeps uninstalls', () => {
+    const base = createEmptyPolicy('Guardian');
+    base.allowed = ['Cursor.exe'];
+    const events: AppChangeEvent[] = [
+      { id: '1', kind: 'installed', process: 'cursor', label: 'Grok Build', source: 'installed', detectedAt: 1 },
+      { id: '2', kind: 'installed', process: 'steam', label: 'Steam', source: 'installed', detectedAt: 2 },
+      { id: '3', kind: 'uninstalled', process: 'vlc', label: 'VLC', source: 'installed', detectedAt: 3 },
+    ];
+    expect(isAppChangeResolved(base, events[0])).toBe(true);
+    expect(unresolvedAppChanges(base, events).map((e) => e.id)).toEqual(['2', '3']);
+    expect(unresolvedAppChanges(null, events)).toHaveLength(3);
   });
 });

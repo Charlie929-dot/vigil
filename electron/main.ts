@@ -1913,6 +1913,13 @@ if (hasLock) {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('vigil:snapshot', snap);
       }
+      const remainingAppChanges = appChangeMonitor?.pruneResolved(snap?.policy) ?? null;
+      if (remainingAppChanges) {
+        if (remainingAppChanges.length === 0) appChangeToastWindow?.hide();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vigil:app-changes', remainingAppChanges);
+        }
+      }
       publishSyncStatus();
     });
 
@@ -1973,10 +1980,12 @@ if (hasLock) {
       appChangeMonitor = new AppChangeMonitor({
         userDataDir: app.getPath('userData'),
         enabled: sync.isAutoDetectAppChanges(),
+        getPolicy: () => sync.getSnapshot()?.policy,
         onChange: (_newEvents, allPending) => {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('vigil:app-changes', allPending);
           }
+          if (allPending.length === 0) appChangeToastWindow?.hide();
           const mainVisibleAndFocused = Boolean(
             mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused() && !mainWindow.isMinimized(),
           );

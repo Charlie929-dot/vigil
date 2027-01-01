@@ -9,12 +9,19 @@ const labels = {
   expired: '已过期', stale: '原规则已更新，提案失效',
 };
 
-export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
+export function ruleSignPrompt(id: string) {
+  return '请用 VIGIL 的 vigil_request 调用 {"action":"rules"}，核对我提交的提案 ' + id +
+    ' 与现行规则。若同意，请调用 {"action":"approve_rules","id":"' + id +
+    '"} 签署，若有疑问请先和我讨论。请告诉我处理结果。';
+}
+
+export function RuleInbox({ desk, onSetup, hasDraft, now, copy, autoCopiedId }: {
   desk: Desk;
   copy: (text: string) => Promise<void>;
   onSetup?: () => void;
   hasDraft: boolean;
   now: number;
+  autoCopiedId?: string;
 }) {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
@@ -37,9 +44,7 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
   async function copyRequest(id: string) {
     setError('');
     try {
-      await copy('请用 VIGIL 的 vigil_request 调用 {"action":"rules"}，核对我提交的提案 ' + id +
-        ' 与现行规则。若同意，请调用 {"action":"approve_rules","id":"' + id +
-        '"} 签署，若有疑问请先和我讨论。请告诉我处理结果。');
+      await copy(ruleSignPrompt(id));
       setCopied(id);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -99,11 +104,15 @@ export function RuleInbox({ desk, onSetup, hasDraft, now, copy }: {
           </div>
           {row.reason && <p className="rule-proposal-reason">{row.reason}</p>}
           <ul className="rule-proposal-changes">{row.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
-          {!incoming && <p className="rule-proposal-note">助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。</p>}
+          {!incoming && <p className="rule-proposal-note" role={autoCopiedId === row.id ? 'status' : undefined}>
+            {autoCopiedId === row.id
+              ? '签署提示词已复制，粘贴发给助手即可。服务重启后需重新提交。'
+              : '助手需主动查询提案。可复制提示词发给它，服务重启后需重新提交。'}
+          </p>}
           {incoming && hasDraft && <p className="rule-proposal-note">应用后当前草稿会失效。请先核对草稿。</p>}
           {!expired && <div className="rule-actions">
             {!incoming && <button className="btn btn-sm" onClick={() => copyRequest(row.id)} data-tool="command">
-              {copied === row.id ? <CopySuccess /> : '复制签署提示词'}
+              {copied === row.id ? <CopySuccess /> : autoCopiedId === row.id ? '再次复制' : '复制签署提示词'}
             </button>}
             <button className="btn btn-sm" disabled={desk.busy} onClick={() => decide(row, false)} data-tool="command">
               {busyAction?.id === row.id && busyAction.kind === 'dismiss'

@@ -102,6 +102,7 @@ import { NativeShieldOverlay } from './components/NativeShieldOverlay';
 import { NativeWarningPill } from './components/NativeWarningPill';
 import { NativeAppChangeToast } from './components/NativeAppChangeToast';
 import { AppChangeModal } from './components/AppChangeModal';
+import { unresolvedAppChanges } from './engine/appChangeRules';
 import { UpdateModal } from './components/UpdateModal';
 
 const AssistantTools = import.meta.env.DEV && devDesktopBridge && !inTour
@@ -386,7 +387,11 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('guardian');
   const emergencyModal = useAnimatedClose(emergencyCloseTimerRef);
   const { open: emergencyOpen, setOpen: setEmergencyOpen, closing: emergencyClosing, setClosing: setEmergencyClosing } = emergencyModal;
-  const [pendingAppChanges, setPendingAppChanges] = useState<AppChangeEvent[]>([]);
+  const [detectedAppChanges, setPendingAppChanges] = useState<AppChangeEvent[]>([]);
+  const pendingAppChanges = useMemo(
+    () => unresolvedAppChanges(snapshot?.policy, detectedAppChanges),
+    [snapshot?.policy, detectedAppChanges],
+  );
   const [appChangeModalOpen, setAppChangeModalOpen] = useState(false);
   useEffect(() => {
     if (appChangeModalOpen && pendingAppChanges.length === 0) setAppChangeModalOpen(false);

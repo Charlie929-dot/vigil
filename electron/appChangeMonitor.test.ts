@@ -162,4 +162,44 @@ describe('AppChangeMonitor & pure diff helpers', () => {
     const afterDismiss = monitor.dismissEvents([second.find((e) => e.process === 'figma')!.id]);
     expect(afterDismiss.map((e) => e.process)).toEqual(['steam']);
   });
+
+  it('drops install events once the signed policy already covers the app', async () => {
+    const dir = makeTempDir();
+    const policy = createEmptyPolicy('Test');
+    let currentApps: DetectedAppInfo[] = [{ process: 'code', label: 'VS Code', source: 'installed' }];
+    const emitted: string[] = [];
+    const monitor = new AppChangeMonitor({
+      userDataDir: dir,
+      watchDirs: [],
+      scanner: async () => currentApps,
+      getPolicy: () => policy,
+      onChange: (newEvents) => emitted.push(...newEvents.map((ev) => ev.process)),
+    });
+    await monitor.scanNow();
+    currentApps = [
+      ...currentApps,
+      { process: 'Cursor.exe', label: 'Grok Build', source: 'installed' },
+      { process: 'steam', label: 'Steam', source: 'installed' },
+    ];
+    policy.patterns = ['steam'];
+    const pending = await monitor.scanNow();
+    expect(pending.map((e) => e.process)).toEqual(['cursor']);
+    expect(emitted).toEqual(['cursor']);
+
+    expect(monitor.pruneResolved(policy)).toBeNull();
+    const signed = { ...policy, appGroups: [{ id: 'g', label: 'AGENTS', apps: ['cursor'], start: '19:00', end: '22:30', minutes: 75, usedMinutes: 0, color: '#C85A32' }] };
+    expect(monitor.pruneResolved(signed)).toEqual([]);
+    expect(new AppChangeMonitor({ userDataDir: dir, watchDirs: [] }).getPendingEvents()).toEqual([]);
+  });
+
+  it('keeps uninstall events even when the app is no longer referenced', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, 'installed-apps-baseline.json'), JSON.stringify({
+      version: 1, updatedAt: 1, apps: [],
+      pendingEvents: [{ id: 'u', kind: 'uninstalled', process: 'vlc', label: 'VLC', source: 'installed', detectedAt: 1 }],
+    }));
+    const monitor = new AppChangeMonitor({ userDataDir: dir, watchDirs: [] });
+    expect(monitor.pruneResolved(createEmptyPolicy('Test'))).toBeNull();
+    expect(monitor.getPendingEvents().map((e) => e.process)).toEqual(['vlc']);
+  });
 });

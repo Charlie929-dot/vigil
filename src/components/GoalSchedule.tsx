@@ -1,4 +1,5 @@
 import { GoalPopover } from './GoalPopover';
+import { ScheduleTargetPicker } from './ScheduleTargetPicker';
 import { alarmLabel, completedAt, maxMinutes, maxReminders, occurrence, offsets, periods, reminderMinutes } from '../engine/planAlerts';
 import { branch, type Patch } from '../engine/goalTree';
 import { useImperativeHandle, useLayoutEffect, useEffect, useRef, useState } from 'react';
@@ -320,7 +321,6 @@ export function GoalSchedule({
     return () => { activeSelection.current = null; };
   }, [selection]);
 
-  const byId = new Map(tasks.map((t) => [t.id, t]));
   const pending = tasks.filter((t) => t.plan === 'pending' || t.plan === 'unscheduled');
   const start = view === 'month' ? new Date(day.getFullYear(), day.getMonth(), 1) : day;
   const days = Array.from({ length: view === 'month' ? 42 : view === 'day' ? 1 : 7 }, (_, i) =>
@@ -743,27 +743,13 @@ export function GoalSchedule({
           {selected.length > 1 ? (
             <strong className="sc-batch-label">{name}</strong>
           ) : (
-            <select
-              aria-label="排期目标"
-              value={first?.id ?? ''}
-              onChange={(e) => {
-                const t = tasks.find((t) => t.id === e.target.value);
-                if (t && !bind(t)) select(t.id);
-              }} data-tool="settings"
-            >
-              <option value="" disabled data-tool="command">
-                选择要安排的目标（或直接拖动时间轴）
-              </option>
-              {tasks.map((t) => {
-                const parent = t.parentId ? byId.get(t.parentId) : undefined;
-                return (
-                  <option key={t.id} value={t.id} data-tool="command">
-                    {t.plan === 'unscheduled' ? '待排期 · ' : ''}
-                    {parent ? `↳ ${t.name}（${parent.name}）` : t.name}
-                  </option>
-                );
-              })}
-            </select>
+            <ScheduleTargetPicker
+              tasks={tasks}
+              value={first}
+              onPick={(t) => {
+                if (!bind(t)) select(t.id);
+              }}
+            />
           )}
           {first && (
             <div className="sc-target-actions">
