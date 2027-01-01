@@ -296,6 +296,7 @@ export function RulesScheduleSection({ c }: { c: RulesController }) {
                       value={simMinute}
                       aria-label="模拟时间推演滑块"
                       className="range-slider"
+                      style={{ '--range-fill': `${(simMinute / 1439) * 100}%` } as React.CSSProperties}
                       onChange={(e) => setSimMinute(Number(e.target.value))} data-tool="settings"
                     />
                     <button

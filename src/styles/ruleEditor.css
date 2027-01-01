@@ -44,7 +44,158 @@
 .rule-body { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0,1fr) }
 .app-shell .workspace .rule-body .rule-selector { position: relative }
 .rule-budget { font-size: 13px }
-.rule-budget input { flex: 1; accent-color: var(--accent); min-width: 90px }
+.rule-budget input { flex: 1; min-width: 90px }
+/* Rules sliders: filled track up to --range-fill with a ringed thumb instead of the native control. */
+.rule-pages input[type=range] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.rule-pages input[type=range]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--range-fill, 0%), var(--surface-muted) var(--range-fill, 0%));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.rule-pages input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--surface);
+  box-shadow: 0 1px 3px #0b1f1a33;
+  transition: box-shadow .14s ease;
+}
+.rule-pages input[type=range]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+.rule-pages input[type=range]::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.rule-pages input[type=range]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--surface);
+}
+.rule-pages input[type=range]:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent), 0 1px 3px #0b1f1a33;
+}
+.rule-pages input[type=range]:focus-visible { outline: none }
+.rule-pages input[type=range]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--focus-ring, color-mix(in srgb, var(--accent) 28%, transparent));
+}
+
+/* Collapsible helper panels (assistant prompt, background shield demo). */
+.rule-disclosure {
+  margin: 0 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.rule-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color .14s ease, color .14s ease;
+}
+.rule-disclosure > summary::-webkit-details-marker { display: none }
+.rule-disclosure > summary::marker { content: '' }
+.rule-disclosure > summary:hover { background: var(--surface-muted) }
+.rule-disclosure > summary .rule-disclosure-chevron {
+  flex-shrink: 0;
+  color: var(--ink-tertiary);
+  transition: transform .16s ease;
+}
+.rule-disclosure[open] > summary .rule-disclosure-chevron { transform: rotate(90deg) }
+.rule-disclosure > summary small {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-tertiary);
+}
+.rule-disclosure-body {
+  display: grid;
+  gap: 10px;
+  padding: 2px 12px 12px;
+  font-size: 12.5px;
+}
+.rule-disclosure-body > small,
+.rule-disclosure-body > p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+.rule-disclosure-field {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.rule-pages .rule-body .rule-disclosure-field select.text-input {
+  width: min(100%, 240px);
+  height: 34px;
+  padding: 0 34px 0 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-secondary) 50%),
+    linear-gradient(135deg, var(--ink-secondary) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.rule-disclosure-body textarea.text-input {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 11px;
+  resize: vertical;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.rule-disclosure-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rule-disclosure-actions [role=alert] { font-size: 12px; color: var(--rule-warning) }
+.shield-demo {
+  position: relative;
+  height: 84px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #253832;
+  line-height: 84px;
+  text-align: center;
+  font-size: 12.5px;
+}
+.shield-demo > div { position: absolute; inset: 0; white-space: nowrap; overflow: hidden }
+.shield-demo-back { color: #fff; text-align: right; padding-right: 18px }
+.shield-demo-front { background: #d1dfd8; color: #253832; text-align: left; padding-left: 18px; box-shadow: 2px 0 10px #0000003d }
+.shield-demo-range { display: grid; gap: 6px; font-size: 12px; color: var(--ink-secondary) }
+.shield-demo-range output { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600 }
 .rule-budget output { min-width: 76px; font-variant-numeric: tabular-nums; text-align: right }
 .rule-cursor {
   position: absolute;
@@ -174,7 +325,7 @@
 .rule-pages .group-item {
   position: relative;
   border: 1px solid var(--border);
-  transition: border-color .22s ease, box-shadow .24s ease, transform .22s cubic-bezier(.2,.85,.25,1), background .22s ease;
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
 }
 .rule-pages .group-item:hover {
   border-color: color-mix(in srgb, var(--rule-focus) 40%, var(--border));
@@ -200,7 +351,7 @@
   flex-direction: column;
   gap: 10px;
   margin-bottom: 12px;
-  transition: border-color .22s ease, box-shadow .24s ease, background .22s ease, transform .2s ease;
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
 }
 .detected-apps-head {
   display: flex;
@@ -455,7 +606,8 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #ffffff2e;
+  background: var(--accent);
+  color: var(--accent-ink);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -486,33 +638,27 @@
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
-  transition: transform .18s cubic-bezier(.2,.85,.25,1), box-shadow .18s ease, border-color .18s ease, background .18s ease, opacity .18s ease;
+  transition: box-shadow .14s ease, border-color .14s ease, background-color .14s ease, opacity .14s ease;
 }
 .rule-drag-chip:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--rule-drag-accent) 55%, var(--border));
-  box-shadow: 0 4px 12px #183d321c;
+  border-color: color-mix(in srgb, var(--rule-drag-accent) 50%, var(--border));
+  background-color: color-mix(in srgb, var(--rule-drag-accent) 5%, var(--surface));
 }
-.rule-drag-chip:active {
-  cursor: grabbing;
-  transform: scale(.96);
-}
+.rule-drag-chip:active { cursor: grabbing }
+/* The original slot stays reserved while the lifted chip itself follows the pointer. */
+.rule-drag-chip[data-lifted=true],
 .rule-drag-chip[data-dragging=true] {
-  opacity: .32;
-  transform: scale(.94);
-  border-style: dashed;
-  box-shadow: none;
+  visibility: hidden;
 }
 .rule-drag-chip[data-drop-before=true]::before {
   content: "";
   position: absolute;
   left: -5px;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  border-radius: 3px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 2px;
   background: var(--rule-drag-accent);
-  box-shadow: 0 0 8px var(--rule-drag-accent);
 }
 .rule-drag-chip .rule-grip {
   opacity: .42;
@@ -577,32 +723,45 @@
   padding: 0;
   color: var(--ink-tertiary);
   cursor: pointer;
-  transition: background .16s ease, color .16s ease, transform .16s ease;
+  transition: background .16s ease, color .16s ease;
 }
 .rule-drag-chip-code button:hover,
 .domain-pill.rule-drag-chip button:hover {
   background: var(--crimson-soft);
   color: var(--crimson);
-  transform: scale(1.1);
 }
 
 /* ==================== Drop zones ==================== */
-.rule-pages [data-drop-active=true] {
-  border-style: dashed !important;
-  border-color: color-mix(in srgb, var(--rule-drag-accent) 45%, var(--border)) !important;
+/* Drop feedback only recolours borders, fills and outer rings: zones never resize or move under the pointer. */
+.rule-pages .app-list-editor-card {
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
 }
-.rule-pages [data-drop-over=true] {
-  border-style: solid !important;
+.rule-pages [data-drop-active=true]:not(.btn) {
+  border-color: color-mix(in srgb, var(--rule-drag-accent) 30%, var(--border)) !important;
+}
+.rule-pages [data-drop-over=true]:not(.btn) {
   border-color: var(--rule-drag-accent) !important;
-  background: color-mix(in srgb, var(--rule-drag-accent) 10%, var(--surface-soft)) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rule-drag-accent) 20%, transparent), 0 8px 24px #183d3224 !important;
-  transform: translateY(-1px) scale(1.006);
+  background: color-mix(in srgb, var(--rule-drag-accent) 7%, var(--surface-soft)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rule-drag-accent) 16%, transparent) !important;
+}
+.rule-pages .detected-apps-card[data-drop-over=true] {
+  background: var(--surface-soft) !important;
+  box-shadow: none !important;
+}
+.rule-pages .btn[data-drop-active=true] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--rule-drag-accent) 16%, transparent);
+}
+.rule-pages .btn[data-drop-over=true] {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rule-drag-accent) 32%, transparent);
 }
 .rule-pages [data-drop-invalid=true] {
-  border-style: solid !important;
   border-color: var(--rule-warning) !important;
-  background: color-mix(in srgb, var(--rule-warning) 9%, var(--surface-soft)) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rule-warning) 18%, transparent) !important;
+  background: color-mix(in srgb, var(--rule-warning) 6%, var(--surface-soft)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rule-warning) 14%, transparent) !important;
+}
+.rule-pages .btn[data-drop-invalid=true] {
+  background: var(--surface) !important;
+  color: var(--rule-warning);
 }
 .rule-drop-banner,
 .rule-drag-notice {
@@ -633,29 +792,20 @@
   color: var(--rule-warning);
 }
 
-/* ==================== Floating drag ghost ==================== */
-.rule-drag-ghost {
+/* ==================== Lifted chip follows the pointer ==================== */
+.rule-drag-lift {
   position: fixed;
-  left: 0;
-  top: 0;
   z-index: 9999;
+  margin: 0;
   pointer-events: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--surface);
-  border: 1px solid var(--accent);
-  box-shadow: var(--shadow-md);
+  box-sizing: border-box;
+  cursor: grabbing;
+  box-shadow: 0 8px 20px #0b1f1a2e, 0 1px 3px #0b1f1a1a;
   will-change: transform;
 }
-.rule-drag-ghost[data-invalid=true] {
-  color: var(--crimson);
+.rule-drag-lift[data-invalid=true] {
   border-color: var(--crimson);
+  color: var(--crimson);
 }
 body.rule-is-dragging,
 body.rule-is-dragging * {

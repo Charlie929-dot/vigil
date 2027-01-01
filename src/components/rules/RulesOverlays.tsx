@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, GripVertical, Plus, X } from 'lucide-react';
+import { Check, Plus, X } from 'lucide-react';
 import { normalizeProcessName } from '../../engine/policy';
 import { GROUP_COLOR_PALETTE, isProtectedRestrictedApp, normalizeMinutesInput } from './rulesModel';
 import { ModalLayer } from '../ModalLayer';
@@ -313,34 +312,6 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
             </div>
           </form>
         </ModalLayer>
-      )}
-    </>
-  );
-}
-
-export function RulesDragGhost({ c }: { c: RulesController }) {
-  const {
-    dragInvalid,
-    dragState,
-    ghostRef,
-  } = c;
-  return (
-    <>
-      {dragState && createPortal(
-        <div
-          ref={ghostRef}
-          className="rule-drag-ghost"
-          style={{ transform: 'translate3d(-9999px, -9999px, 0)' }}
-          data-invalid={dragInvalid ? 'true' : undefined}
-          aria-hidden="true"
-        >
-          <GripVertical size={13} />
-          <span>{dragState.label}</span>
-          {dragState.apps.length > 1 && (
-            <span className="rule-ghost-count">{dragState.apps.length}</span>
-          )}
-        </div>,
-        document.body,
       )}
     </>
   );

@@ -3,7 +3,7 @@ import '../styles/ruleEditor.css';
 import { RulesAppSection } from './rules/RulesAppSection';
 import { RulesDomainSection } from './rules/RulesDomainSection';
 import { RulesHeader } from './rules/RulesHeader';
-import { RulesContextMenu, RulesDragGhost, RulesNewGroupModal } from './rules/RulesOverlays';
+import { RulesContextMenu, RulesNewGroupModal } from './rules/RulesOverlays';
 import { RulesScheduleSection } from './rules/RulesScheduleSection';
 import { useRulesController } from './rules/useRulesController';
 import type { RulesFeedbackFn, RulesViewProps } from './rules/rulesModel';
@@ -67,7 +67,6 @@ export function RulesView(props: RulesViewProps) {
       </div>
       <RulesContextMenu c={c} />
       <RulesNewGroupModal c={c} feedback={feedback} />
-      <RulesDragGhost c={c} />
     </div>
   );
 }

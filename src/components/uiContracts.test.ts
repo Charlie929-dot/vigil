@@ -126,6 +126,24 @@ describe('前端交互回归契约', () => {
     const ruleEditorCss = source('../styles/ruleEditor.css');
     expect(ruleEditorCss).toMatch(/\.domain-adopt-banner\s*\{[^}]*position:\s*fixed/s);
     expect(ruleEditorCss).toMatch(/\.detected-apps-grid\s*\{[^}]*scrollbar-gutter:\s*stable/s);
+    for (const [, selector, body] of ruleEditorCss.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      if (!/data-drop-|data-dragging|\.rule-drag-chip|\.group-item|\.detected-apps-card/.test(selector)) continue;
+      expect(body, selector.trim()).not.toMatch(/(^|[;\s])transform\s*:|transition:[^;]*transform/);
+    }
+    const rulesController = source('./rules/useRulesController.ts');
+    const rulesView = source('./RulesView.tsx');
+    const dragLift = source('./rules/dragLift.ts');
+    expect(rulesView).not.toContain('RulesDragGhost');
+    expect(ruleEditorCss).not.toContain('.rule-drag-ghost');
+    expect(ruleEditorCss).toMatch(/\.rule-drag-chip\[data-lifted=true\]/);
+    expect(rulesController).toContain('liftChip(');
+    expect(rulesController).toContain("window.addEventListener('keydown', onKeyDown, true)");
+    expect(dragLift).toContain('source.cloneNode(true)');
+    const liftTransform = dragLift.match(/lift\.el\.style\.transform = ([^;]+);/)?.[1] ?? '';
+    expect(liftTransform).toContain('translate3d');
+    expect(liftTransform).not.toMatch(/scale|rotate/);
+    const ruleGuide = source('./RuleGuide.tsx');
+    expect(ruleGuide).not.toContain('className="gt-pool"');
 
     const companion = source('./CompanionPanel.tsx');
     expect(companion).toContain('const stateLoaded = state !== undefined;');
