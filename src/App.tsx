@@ -8,7 +8,7 @@ import { FeatureGuide, useExploration } from './components/FeatureGuide';
 import type { TourTarget } from './engine/exploration';
 import { TOUR_FOCUS_EXPECT_GOAL_ID, tourLive, type TourLiveEffect } from './engine/tourLive';
 import { useGuardianDesk } from './engine/guardianDesk';
-import { useAutoDay, useGoalSnapshotSync, useGoals } from './engine/useGoals';
+import { useGoalSnapshotSync, useGoals } from './engine/useGoals';
 import { useAssistantDelivery } from './engine/useAssistantDelivery';
 import { DesktopLauncher } from './components/DesktopLauncher';
 import { LauncherThoughts } from './components/LauncherThoughts';
@@ -18,7 +18,10 @@ import { type TimerThoughtNotice } from './engine/thoughts';
 import { QuitPrompt } from './components/Orbit';
 import { guardianStatus } from '../server/status';
 import { Component, type ErrorInfo, lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { devDesktopBridge, triggerMinimizeAction } from './engine/devDesktopBridge';
+import { devDesktopBridge } from './engine/devDesktopBridge';
+import { resolveDesktopHostAdapter, useDesktopHost } from './engine/desktopHostAdapter';
+import { useDevBridgeCommands } from './engine/useDevBridgeCommands';
+import { useFocusSession } from './engine/useFocusSession';
 import {
   AlertTriangle,
   PackagePlus,
@@ -27,10 +30,8 @@ import {
 } from 'lucide-react';
 import type {
   AppChangeEvent,
-  AutoPauseReason,
+  DesktopNavigation,
   DesktopRuntimeStatus,
-  FocusPresenceEvent,
-  FocusPresenceSnapshot,
   FocusTask,
   LocalGuardianConfig,
   OrbTransitionEvent,
@@ -47,29 +48,10 @@ import { OnboardingWizard } from './components/OnboardingWizard';
 import { MemoRecorder, useFocusMemo } from './components/FocusMemo';
 import { TodayView, QuotaDialog } from './components/TodayView';
 import {
-  autoPauseTimer,
-  autoResumeTimer,
-  changeTimer,
   clockLabel,
-  freshTimer,
-  hasProgress,
-  loadTimerDurations,
-  advanceTimer,
-  deadlineTimer,
   isCountUp,
-  timerDue,
-  playSoftChime,
-  saveTimerDurations,
   timerTotalSeconds,
-  MAX_SESSION_SECONDS,
-  type Timer,
-  type TimerAction,
-  type TimerDurations,
 } from './engine/focusTimer';
-import { describeGoalAllowance } from './engine/goalExpectationAllowances';
-import { liveRoundMembers, resolveRoundExpectation, type ResolvedExpectation } from './engine/focusExpectation';
-import { buildRoundFocusView, focusStatusFromPresence, type FocusUiStatus } from './engine/focusStatus';
-
 import { PlanReminder } from './components/PlanReminder';
 import { setZenMemoInput } from './engine/fullscreen';
 import { useZenSession } from './engine/useZenSession';
@@ -78,19 +60,6 @@ import { appendToast, removeToast } from './engine/toasts';
 import { useAnimatedClose } from './engine/useAnimatedClose';
 import { useShellNavigation } from './engine/useShellNavigation';
 import { unreadGoals } from './engine/goals';
-import { leaveRound, roundSeconds } from './engine/roundChange';
-import { creditIds, selection } from './engine/goalTree';
-import {
-  computeLiveGoalTotals,
-  createFocusLedger,
-  deriveRoundGoalIds,
-  deriveRoundTaskName,
-  freezeLedgerSegment,
-  markLedgerFlushed,
-  snapshotLiveRound,
-  type ActiveFocusLedger,
-} from './engine/focusLedger';
-import { useSecondsLeft } from './components/TimerControls';
 import { GuardianRequests } from './components/GuardianRequests';
 import { GuardianChatView } from './components/GuardianChatView';
 import { RulesView } from './components/RulesView';
@@ -320,28 +289,26 @@ const KeepAlivePane = memo(
 
 function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const client = useMemo(() => demoClient ?? createVigilClient(), [demoClient]);
+  const hostAdapter = useMemo(() => resolveDesktopHostAdapter(), []);
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
 
   const [theme, setTheme] = useState<'day' | 'night'>(initialPrefs.theme);
   const goals = useGoals(initialPrefs.tasks, LOCAL_PREFS_KEY);
   const { tasks, dispatch: dispatchGoal } = goals;
   const [assistantToolsOpen, setAssistantToolsOpen] = useState(false);
-  const advancePreviewTimer = useCallback(() => {
-    const now = Date.now();
-    setTimer(prev => {
-      if (!prev.endsAt || timerDue(prev, now)) return prev;
-      const jump = isCountUp(prev) ? Math.min(25 * 60000, prev.endsAt - now)
-        : Math.max(0, prev.endsAt - now - 3000);
-      return { ...prev, endsAt: prev.endsAt - jump,
-        deadlineAt: prev.deadlineAt ? prev.deadlineAt - jump : undefined,
-        activeSince: prev.activeSince === undefined ? undefined : prev.activeSince - jump };
-    });
-  }, []);
 
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [demoExtraRounds, setDemoExtraRounds] = useState(0);
   const celebrateTimerRef = useRef<number | null>(null);
+  const triggerCelebrate = useCallback((durationMs: number) => {
+    setCelebrating(true);
+    if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
+    celebrateTimerRef.current = window.setTimeout(() => {
+      celebrateTimerRef.current = null;
+      setCelebrating(false);
+    }, durationMs);
+  }, []);
   const settingsCloseTimerRef = useRef<number | null>(null);
   const emergencyCloseTimerRef = useRef<number | null>(null);
   const shortcutsBlockedRef = useRef(false);
@@ -424,105 +391,34 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   const [timerThought, setTimerThought] = useState<TimerThoughtNotice | null>(null);
   const [thoughtEvent, setThoughtEvent] = useState<{ id: string; jump: boolean }>();
   const [thoughtVisited, setThoughtVisited] = useState(false);
+  const [goalCommand, setGoalCommand] = useState<GoalCommand>();
 
-  useEffect(() => {
-    const onEvt = (evt: OrbTransitionEvent) => {
-      if (orbMotionTimerRef.current !== null) {
-        window.clearTimeout(orbMotionTimerRef.current);
-        orbMotionTimerRef.current = null;
-      }
-      setOrbMotion(evt);
-      orbMotionTimerRef.current = window.setTimeout(
-        () => {
-          orbMotionTimerRef.current = null;
-          setOrbMotion((curr) => (curr === evt ? null : curr));
-        },
-        140,
-      );
-    };
-    const u1 = window.vigilDesktop?.onOrbTransition?.(onEvt);
-    const u2 = devDesktopBridge?.onOrbTransition(onEvt);
-    return () => {
-      u1?.();
-      u2?.();
-      if (orbMotionTimerRef.current !== null) {
-        window.clearTimeout(orbMotionTimerRef.current);
-        orbMotionTimerRef.current = null;
-      }
-    };
+  const handleOrbTransition = useCallback((evt: OrbTransitionEvent) => {
+    if (orbMotionTimerRef.current !== null) {
+      window.clearTimeout(orbMotionTimerRef.current);
+      orbMotionTimerRef.current = null;
+    }
+    setOrbMotion(evt);
+    orbMotionTimerRef.current = window.setTimeout(() => {
+      orbMotionTimerRef.current = null;
+      setOrbMotion((curr) => (curr === evt ? null : curr));
+    }, 140);
+  }, []);
+  useEffect(() => () => {
+    if (orbMotionTimerRef.current !== null) {
+      window.clearTimeout(orbMotionTimerRef.current);
+      orbMotionTimerRef.current = null;
+    }
   }, []);
 
   const orbMotionClass = orbMotion ? ` orb-motion-${orbMotion.phase}` : '';
 
-  // Lifted wall-clock Pomodoro timer state (persists across tab switches & snapshot updates)
-  const [timerDurations, setTimerDurations] = useState<Required<TimerDurations>>(() => loadTimerDurations());
-  const timerDurationsRef = useRef<Required<TimerDurations>>(timerDurations);
-  timerDurationsRef.current = timerDurations;
-  const [cycleCompleted, setCycleCompleted] = useState(0);
-  const [timer, setTimer] = useState(() => {
-    const initial = freshTimer('focus', timerDurationsRef.current);
-    const saved = preferences.getItem('vigil.timer.lastMode');
-    return saved === 'flow' || saved === 'deadline' || saved === 'short' || saved === 'long'
-      ? changeTimer(initial, saved, Date.now(), timerDurationsRef.current) : initial;
-  });
-  const timerSecondsLeft = useSecondsLeft(timer);
-  const currentTimer = useRef(timer);
-  useLayoutEffect(() => { currentTimer.current = timer; }, [timer]);
-  const flushLedgerRef = useRef<(opts?: {
-    at?: number;
-    finalize?: boolean;
-    submitServer?: boolean;
-    timerOverride?: Timer;
-    minSeconds?: number;
-    autoPauseCount?: number;
-  }) => void>(() => {});
-  const actOnTimer = useCallback((action: TimerAction) => {
-    const now = Date.now();
-    const prev = currentTimer.current;
-    if (
-      prev.mode === 'focus' &&
-      hasProgress(prev, timerDurationsRef.current) &&
-      (action === 'reset' || action === 'pomodoro' || action === 'flow' || action === 'deadline' || action === 'short' || action === 'long')
-    ) {
-      flushLedgerRef.current({ at: now, finalize: true, submitServer: true, timerOverride: prev });
-    }
-    if (['pomodoro', 'focus', 'flow', 'deadline', 'short', 'long'].includes(action))
-      preferences.setItem('vigil.timer.lastMode', action);
-    setTimer(cur => changeTimer(cur, action, now, timerDurationsRef.current));
-  }, []);
-  const handleUpdateTimerDurations = useCallback((next: TimerDurations) => {
-    const saved = saveTimerDurations(next);
-    setTimerDurations(saved);
-    timerDurationsRef.current = saved;
-    setTimer(prev => (prev.endsAt || prev.kind ? prev : freshTimer(prev.mode, saved)));
-  }, []);
-  const handleSetDeadline = useCallback((at: number) => {
-    const now = Date.now();
-    setTimer(prev => prev.kind === 'deadline' && !hasProgress(prev)
-      ? deadlineTimer(at, now, prev.returnToFlow) : prev);
-  }, []);
-  const handleSkipTimerPhase = useCallback(() => {
-    const now = Date.now();
-    if (timerDue(timer, now)) return;
-    if (timer.mode === 'focus' && hasProgress(timer, timerDurationsRef.current)) {
-      flushLedgerRef.current({ at: now, finalize: true, submitServer: true, timerOverride: timer });
-    }
-    const { next, cycle } = advanceTimer(timer, cycleCompleted, timerDurationsRef.current, now, true);
-    setCycleCompleted(cycle);
-    setTimer(next);
-  }, [timer, cycleCompleted]);
   const openSettingsAt = useCallback((nextTab: SettingsTab = 'guardian') => {
     setSettingsInitialTab(nextTab);
     settingsModal.openNow();
   }, [settingsModal.openNow]);
 
   const updates = useAppUpdate();
-  const previewUpdateRef = useRef(updates.previewUpdate);
-  previewUpdateRef.current = updates.previewUpdate;
-  const simulateUpdateRef = useRef(updates.handleSimulateUpdate);
-  simulateUpdateRef.current = updates.handleSimulateUpdate;
-  const simulateUpdateCompletedRef = useRef(updates.handleSimulateUpdateCompleted);
-  simulateUpdateCompletedRef.current = updates.handleSimulateUpdateCompleted;
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const openUpdates = useCallback(() => {
     setUpdateModalOpen(true);
@@ -536,533 +432,6 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     shownUpdateCompletedRef.current = key;
     setUpdateModalOpen(true);
   }, [updateCompleted]);
-
-  useEffect(() => {
-    const control = (action: import('./engine/launcher').LauncherControl) => {
-      if (action === 'earlier' || action === 'later') {
-        const now = Date.now();
-        setTimer(prev => {
-          if (!prev.deadlineAt || hasProgress(prev)) return prev;
-          const at = prev.deadlineAt + (action === 'later' ? 1 : -1) * 300000;
-          return at > now && at - now <= MAX_SESSION_SECONDS * 1000
-            ? deadlineTimer(at, now, prev.returnToFlow) : prev;
-        });
-        return;
-      }
-      if ((action === 'flow' || action === 'pomodoro' || action === 'deadline') && hasProgress(currentTimer.current)) return;
-      actOnTimer(action);
-    };
-    const u1 = window.vigilDesktop?.onOrbControl?.(control);
-    const u2 = devDesktopBridge?.onOrbControl(control);
-    const u3 = devDesktopBridge?.onNavigate((nav) => {
-      if (nav.openUpdates) openUpdates();
-      if (nav.simulateUpdate) {
-        simulateUpdateRef.current();
-      }
-      if (nav.simulateUpdateRestart) {
-        simulateUpdateCompletedRef.current();
-      }
-      if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
-        navigateTab(nav.tab);
-      }
-      if (typeof nav.rulesCategory === 'number') {
-        setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
-      }
-      if (nav.openAppChangesModal) {
-        setAppChangeModalOpen(true);
-      }
-      if (nav.openEmergency) emergencyModal.openNow();
-      if (nav.settingsTab) openSettingsAt(nav.settingsTab);
-      if (nav.thoughtId) setThoughtEvent({ id: nav.thoughtId, jump: !!nav.fromThought });
-      if (nav.fromThought) setThoughtVisited(true);
-    });
-    const u5 = devDesktopBridge?.onAppChanges((events) => {
-      setPendingAppChanges(events);
-      setAppChangesVersion((v) => v + 1);
-    });
-    const u4 = devDesktopBridge?.onDemoRound(() => {
-      setDemoExtraRounds((n) => (n >= 8 ? 0 : n + 1));
-      setCelebrating(true);
-      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
-      celebrateTimerRef.current = window.setTimeout(() => {
-        celebrateTimerRef.current = null;
-        setCelebrating(false);
-      }, 5000);
-    });
-    return () => {
-      u1?.();
-      u2?.();
-      u3?.();
-      u4?.();
-      u5?.();
-    };
-  }, [actOnTimer, navigateTab, openUpdates, emergencyModal.openNow, openSettingsAt]);
-  const lastCompletedRef = useRef<typeof timer | null>(null);
-  const chosenGoals = goals.state ? selection(goals.state) : null;
-  const selectedName = chosenGoals?.name ?? '自由专注';
-  const [roundTasks, setRoundTasks] = useState<typeof tasks>([]);
-  const roundTasksRef = useRef<typeof tasks>([]);
-  const roundLiveKey = useMemo(
-    () => {
-      const ids = new Set(liveRoundMembers(roundTasks, tasks).map(task => task.id));
-      return JSON.stringify(tasks.filter(task => ids.has(task.id))
-        .map(task => [task.id, task.expectedApps, task.expectedDomains]));
-    },
-    [roundTasks, tasks],
-  );
-  const authorizedRoundKey = useMemo(() => {
-    const ids = new Set(liveRoundMembers(roundTasks, tasks).map(task => task.id));
-    return JSON.stringify(tasks.filter(task => ids.has(task.id) &&
-      describeGoalAllowance(task, snapshot?.goalExpectationCredentials) === 'authorized').map(task => task.id));
-  }, [roundTasks, tasks, snapshot?.goalExpectationCredentials]);
-  const setRound = useCallback((next: typeof tasks) => {
-    roundTasksRef.current = next;
-    setRoundTasks(next);
-  }, []);
-  const [roundPrompt, setRoundPrompt] = useState(false);
-  useEffect(() => {
-    if (timer.endsAt) setRoundPrompt(false);
-  }, [timer.endsAt]);
-  const [goalCommand, setGoalCommand] = useState<GoalCommand>();
-  const wasFocusing=useRef(false);
-  const roundToken = useRef<symbol | null>(null);
-  const ledgerRef = useRef<ActiveFocusLedger | null>(null);
-  const selectedTaskNameRef = useRef(selectedName);
-  const autoPauseCountRef = useRef(0);
-  const prevAutoPausedRef = useRef<AutoPauseReason | undefined>(undefined);
-  const focusing = timer.mode === 'focus' && hasProgress(timer, timerDurations);
-  useAutoDay(goals, focusing);
-  useLayoutEffect(() => {
-    roundToken.current = focusing ? Symbol() : null;
-    return () => { roundToken.current = null; };
-  }, [focusing]);
-  const focusingRef = useRef(focusing);
-  focusingRef.current = focusing;
-  const tasksRef = useRef(tasks);
-  tasksRef.current = tasks;
-  const activeRoundGoalIds = useMemo(
-    () => (focusing ? new Set(creditIds(tasks, roundTasks)) : new Set<string>()),
-    [focusing, tasks, roundTasks],
-  );
-  const liveGoalTotals = useMemo(
-    () => computeLiveGoalTotals(
-      goals.state?.totals,
-      focusing ? ledgerRef.current : null,
-      focusing ? roundSeconds(timer, Date.now()) : 0,
-    ),
-    [goals.state?.totals, focusing, timer, timerSecondsLeft, roundTasks],
-  );
-  const [roundExpected, setRoundExpected] = useState<ResolvedExpectation | null>(null);
-  const roundExpectedRef = useRef<ResolvedExpectation | null>(null);
-  const [focusStatus, setFocusStatus] = useState<FocusUiStatus>({ state: 'inactive' });
-  // Machine token of the accepted registration; -1 while invalidated or awaiting a replacement.
-  const focusTokenRef = useRef(-1);
-  // Highest machine token observed for the current client epoch, used to reject old-token events.
-  const focusTokenFloorRef = useRef(0);
-  const focusRegistrationRef = useRef<{ key: string } | null>(null);
-  const focusPendingRef = useRef<{ key: string; attempt: number; minToken: number; since: number } | null>(null);
-  const focusAttemptRef = useRef(0);
-  const focusOrderRef = useRef(0);
-  const focusClientEpochRef = useRef(0);
-  const focusIgnoreBeforeRef = useRef(0);
-  const systemPausedRef = useRef(false);
-  const systemPausedAtRef = useRef(0);
-
-  // A remote rename or rollback must not relabel a running or paused round.
-  useLayoutEffect(() => {
-    if (!focusing||!wasFocusing.current) { selectedTaskNameRef.current = selectedName; }
-    if (focusing && !wasFocusing.current) {
-      const initialMembers = chosenGoals?.chosen ?? [];
-      const initialIds = chosenGoals?.ids ?? [];
-      ledgerRef.current = createFocusLedger(crypto.randomUUID(), Date.now(), initialIds, initialMembers);
-      autoPauseCountRef.current = 0;
-      prevAutoPausedRef.current = undefined;
-      setRound(initialMembers);
-    }
-    if (!focusing && wasFocusing.current) {
-      setRound([]);
-      setRoundPrompt(false);
-      autoPauseCountRef.current = 0;
-      prevAutoPausedRef.current = undefined;
-    }
-    wasFocusing.current=focusing;
-  }, [focusing, selectedName, goals.state]);
-
-  // Count each auto-pause episode once; reason upgrades/downgrades stay in the same episode.
-  useLayoutEffect(() => {
-    const prev = prevAutoPausedRef.current;
-    const curr = timer.autoPaused;
-    if (curr && !prev && focusing && timer.mode === 'focus') autoPauseCountRef.current += 1;
-    prevAutoPausedRef.current = curr;
-  }, [timer, focusing]);
-
-  // Fixed round snapshot: resolve only at focus start and round member changes, never on policy edits.
-  // Member changes re-resolve every member from the latest stored fields by id (snapshot fallback).
-  useLayoutEffect(() => {
-    if (!focusing) {
-      roundExpectedRef.current = null;
-      setRoundExpected(null);
-      return;
-    }
-    const next = resolveRoundExpectation(
-      liveRoundMembers(roundTasksRef.current, tasksRef.current),
-      tasksRef.current,
-    );
-    roundExpectedRef.current = next;
-    setRoundExpected(next);
-  }, [focusing, roundTasks, roundLiveKey]);
-
-  const noteMachineToken = useCallback((token: unknown) => {
-    if (typeof token === 'number' && Number.isFinite(token) && token > focusTokenFloorRef.current) {
-      focusTokenFloorRef.current = token;
-    }
-  }, []);
-
-  const applySystemSnapshot = useCallback((snap: FocusPresenceSnapshot | null | undefined) => {
-    if (!snap) return;
-    focusOrderRef.current += 1;
-    systemPausedRef.current = snap.systemPaused === true;
-    if (typeof snap.at === 'number' && Number.isFinite(snap.at)) systemPausedAtRef.current = snap.at;
-    noteMachineToken(snap.token);
-    if (snap.systemPaused === true) {
-      const at = systemPausedAtRef.current || Date.now();
-      setTimer(prev => {
-        if (prev.mode !== 'focus') return prev;
-        if (!prev.endsAt && !prev.autoPaused) return prev;
-        return autoPauseTimer(prev, 'device', at, timerDurationsRef.current);
-      });
-    }
-  }, [noteMachineToken]);
-
-  const resetFocusSession = useCallback(() => {
-    focusClientEpochRef.current += 1;
-    focusAttemptRef.current += 1;
-    focusPendingRef.current = null;
-    focusRegistrationRef.current = null;
-    focusTokenRef.current = -1;
-    focusTokenFloorRef.current = 0;
-    focusOrderRef.current += 1;
-    focusIgnoreBeforeRef.current = Date.now();
-    systemPausedRef.current = false;
-    systemPausedAtRef.current = 0;
-    roundExpectedRef.current = null;
-    setRoundExpected(null);
-    setFocusStatus({ state: 'inactive' });
-    autoPauseCountRef.current = 0;
-    prevAutoPausedRef.current = undefined;
-    ledgerRef.current = null;
-    setCycleCompleted(0);
-    setTimerThought(null);
-    setTimer(freshTimer('focus', timerDurationsRef.current));
-    try {
-      const result = client.setFocusExpectation?.(null);
-      if (result && typeof result.catch === 'function') void result.catch(() => {});
-    } catch {
-      // Reset stays local if the client cannot unregister.
-    }
-  }, [client]);
-
-  const handleFocusEvent = useCallback((ev: FocusPresenceEvent) => {
-    if (!ev || typeof ev !== 'object') return;
-    const at = typeof ev.at === 'number' && Number.isFinite(ev.at) ? ev.at : Date.now();
-    if (at < focusIgnoreBeforeRef.current) return;
-    const wasSystemPaused = systemPausedRef.current;
-    const paused = ev.systemPaused === true;
-    focusOrderRef.current += 1;
-    systemPausedRef.current = paused;
-    systemPausedAtRef.current = at;
-    if (!focusingRef.current) return;
-    const token = typeof ev.token === 'number' && Number.isFinite(ev.token) ? ev.token : -1;
-    const updateStatus = () => {
-      setFocusStatus(focusStatusFromPresence({
-        state: ev.state,
-        detail: ev.detail,
-        pendingSince: ev.pendingSince,
-        current: ev.current,
-        systemPaused: ev.systemPaused,
-      }));
-    };
-
-    if (ev.kind === 'pause' && ev.reason === 'device') {
-      const active = currentTimer.current;
-      if (active.mode === 'focus' && (active.endsAt || active.autoPaused)) {
-        setTimer(prev => {
-          if (prev.mode !== 'focus') return prev;
-          if (!prev.endsAt && !prev.autoPaused) return prev;
-          return autoPauseTimer(prev, 'device', at, timerDurationsRef.current);
-        });
-        updateStatus();
-      }
-      return;
-    }
-
-    let matched = token > 0 && focusTokenRef.current > 0 && token === focusTokenRef.current;
-    if (matched) noteMachineToken(token);
-    const pending = focusPendingRef.current;
-    if (
-      !matched && token > 0 && pending
-      && pending.attempt === focusAttemptRef.current
-      && focusTokenRef.current < 0
-      && token > pending.minToken
-      && token > focusTokenFloorRef.current
-      && at >= pending.since
-    ) {
-      // The new registration's events can arrive before its invoke response resolves.
-      focusTokenRef.current = token;
-      focusTokenFloorRef.current = token;
-      matched = true;
-    }
-
-    if (ev.kind === 'resume' && !paused) {
-      if (token === 0) {
-        // Release only a device hold; a token-0 resume never resumes an off-target hold.
-        setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'device'
-          ? autoResumeTimer(prev, at, timerDurationsRef.current)
-          : prev);
-        if (!focusRegistrationRef.current && !focusPendingRef.current) updateStatus();
-        return;
-      }
-      if (matched) {
-        setTimer(prev => prev.mode === 'focus'
-          ? autoResumeTimer(prev, at, timerDurationsRef.current)
-          : prev);
-        updateStatus();
-        return;
-      }
-      // An unmatched positive-token resume may still be an unlock racing an invalidated token;
-      // it can only release a device hold, never a mismatched off-target hold.
-      setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'device'
-        ? autoResumeTimer(prev, at, timerDurationsRef.current)
-        : prev);
-      return;
-    }
-
-    if (!matched) {
-      // Unlock-to-off-target that races an invalidated token: keep paused under an active
-      // expectation; only release the device hold when no expectation is active or pending.
-      if (!paused && wasSystemPaused && ev.kind === 'state' && ev.reason === 'offTarget') {
-        const keepPaused = Boolean(roundExpectedRef.current?.active)
-          || focusRegistrationRef.current !== null
-          || focusPendingRef.current !== null;
-        setTimer(prev => {
-          if (prev.mode !== 'focus' || prev.autoPaused !== 'device') return prev;
-          return keepPaused
-            ? autoPauseTimer(prev, 'offTarget', at, timerDurationsRef.current)
-            : autoResumeTimer(prev, at, timerDurationsRef.current);
-        });
-      }
-      return;
-    }
-
-    if (ev.kind === 'pause') {
-      if (ev.reason !== 'offTarget') return;
-      setTimer(prev => prev.mode === 'focus'
-        ? autoPauseTimer(prev, 'offTarget', at, timerDurationsRef.current)
-        : prev);
-      updateStatus();
-      return;
-    }
-    if (ev.kind === 'state') {
-      if (!paused) {
-        if (ev.reason === 'offTarget') {
-          setTimer(prev => prev.mode === 'focus'
-            ? autoPauseTimer(prev, 'offTarget', at, timerDurationsRef.current)
-            : prev);
-        } else if (ev.state === 'match' || ev.state === 'neutral' || ev.state === 'unavailable') {
-          // A fresh registration can surface a matching sample as a state instead of a resume.
-          setTimer(prev => prev.mode === 'focus' && prev.autoPaused
-            ? autoResumeTimer(prev, at, timerDurationsRef.current)
-            : prev);
-        }
-      }
-      updateStatus();
-    }
-  }, [noteMachineToken]);
-
-  // Subscribe to unified focus events and read the initial system pause state.
-  useEffect(() => {
-    const hasListener = typeof client.onFocusEvent === 'function';
-    const hasGetter = typeof client.getFocusState === 'function';
-    if (!hasListener && !hasGetter) return;
-    let active = true;
-    const clientEpoch = focusClientEpochRef.current;
-    const order = ++focusOrderRef.current;
-    const off = hasListener ? client.onFocusEvent!(handleFocusEvent) : undefined;
-    if (hasGetter) {
-      void Promise.resolve()
-        .then(() => client.getFocusState!())
-        .then(snapshot => {
-          if (!snapshot) return;
-          if (focusClientEpochRef.current !== clientEpoch) return;
-          noteMachineToken(snapshot.token);
-          if (!active || focusOrderRef.current !== order) return;
-          applySystemSnapshot(snapshot);
-          setFocusStatus(prev => prev.state === 'unavailable' ? prev : focusStatusFromPresence(snapshot));
-        })
-        .catch(() => {});
-    }
-    return () => {
-      active = false;
-      off?.();
-    };
-  }, [client, applySystemSnapshot, handleFocusEvent, noteMachineToken]);
-
-  // Register the round expectation while running or auto-paused; explicit branches keep
-  // auto-paused registrations alive across endsAt/autoPaused toggles.
-  useEffect(() => {
-    const expected = roundExpectedRef.current;
-    const active = Boolean(expected?.active && expected.key);
-    const goalIds: string[] = focusing ? JSON.parse(authorizedRoundKey) : [];
-    const key = active && expected ? JSON.stringify([expected.key, goalIds]) : '';
-    const holding = !!timer.endsAt || !!timer.autoPaused;
-    const wanted = focusing && active && holding;
-    const focusApi = client.setFocusExpectation;
-    const clientEpoch = focusClientEpochRef.current;
-
-    if (typeof focusApi !== 'function' || typeof client.onFocusEvent !== 'function') {
-      focusAttemptRef.current += 1;
-      focusPendingRef.current = null;
-      focusRegistrationRef.current = null;
-      focusTokenRef.current = -1;
-      setFocusStatus({ state: 'unavailable' });
-      return;
-    }
-
-    if (!wanted) {
-      const resumeOffTarget = focusing && !!expected && !expected.active
-        && timer.autoPaused === 'offTarget' && !systemPausedRef.current;
-      focusAttemptRef.current += 1;
-      const attempt = focusAttemptRef.current;
-      focusPendingRef.current = null;
-      focusRegistrationRef.current = null;
-      focusTokenRef.current = -1;
-      const order = ++focusOrderRef.current;
-      if (resumeOffTarget) {
-        const at = Date.now();
-        setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'offTarget'
-          ? autoResumeTimer(prev, at, timerDurationsRef.current)
-          : prev);
-      }
-      setFocusStatus(prev => prev.state === 'inactive' ? prev : { state: 'inactive' });
-      try {
-        const pendingNull = focusApi(null);
-        if (pendingNull && typeof pendingNull.then === 'function') {
-          void pendingNull.then(snapshot => {
-            if (!snapshot) return;
-            if (focusClientEpochRef.current !== clientEpoch) return;
-            noteMachineToken(snapshot.token);
-            if (focusAttemptRef.current !== attempt) return;
-            if (focusOrderRef.current !== order) return;
-            applySystemSnapshot(snapshot);
-          }).catch(() => {});
-        }
-      } catch {
-        // Unregistering is best-effort cleanup.
-      }
-      return;
-    }
-
-    if (focusRegistrationRef.current?.key === key) return;
-    const pending = focusPendingRef.current;
-    if (pending && pending.key === key && pending.attempt === focusAttemptRef.current) return;
-
-    if (timer.autoPaused === 'offTarget' && !systemPausedRef.current) {
-      const at = Date.now();
-      setTimer(prev => prev.mode === 'focus' && prev.autoPaused === 'offTarget'
-        ? autoResumeTimer(prev, at, timerDurationsRef.current)
-        : prev);
-    }
-
-    focusAttemptRef.current += 1;
-    const attempt = focusAttemptRef.current;
-    focusRegistrationRef.current = null;
-    // Invalidate the previous token immediately while the replacement is in flight.
-    focusTokenRef.current = -1;
-    const order = ++focusOrderRef.current;
-    focusPendingRef.current = { key, attempt, minToken: focusTokenFloorRef.current, since: Date.now() };
-    let request: Promise<FocusPresenceSnapshot>;
-    try {
-      request = focusApi({
-        processes: expected!.processes,
-        domains: expected!.domains,
-        goalIds,
-      });
-    } catch {
-      focusPendingRef.current = null;
-      focusTokenRef.current = -1;
-      setFocusStatus({ state: 'unavailable' });
-      return;
-    }
-    void request.then(snapshot => {
-      if (!snapshot) return;
-      if (focusClientEpochRef.current !== clientEpoch) return;
-      noteMachineToken(snapshot.token);
-      if (focusAttemptRef.current !== attempt) return;
-      focusPendingRef.current = null;
-      if (typeof snapshot.token !== 'number' || !Number.isFinite(snapshot.token) || snapshot.token <= 0) {
-        focusRegistrationRef.current = null;
-        focusTokenRef.current = -1;
-        setFocusStatus({ state: 'unavailable' });
-        return;
-      }
-      focusTokenRef.current = snapshot.token;
-      focusTokenFloorRef.current = Math.max(focusTokenFloorRef.current, snapshot.token);
-      focusRegistrationRef.current = { key };
-      // If an event arrived while this request was in flight, it already applied newer state.
-      if (focusOrderRef.current !== order) return;
-      applySystemSnapshot(snapshot);
-      setFocusStatus(focusStatusFromPresence(snapshot));
-      const present = snapshot.state === 'match' || snapshot.state === 'neutral'
-        || snapshot.state === 'unavailable' || snapshot.state === 'offTargetPending';
-      if (!snapshot.systemPaused && present) {
-        const at = (typeof snapshot.at === 'number' && Number.isFinite(snapshot.at) ? snapshot.at : Date.now()) || Date.now();
-        setTimer(prev => prev.mode === 'focus' && prev.autoPaused
-          ? autoResumeTimer(prev, at, timerDurationsRef.current)
-          : prev);
-      }
-    }).catch(() => {
-      if (focusAttemptRef.current !== attempt) return;
-      focusPendingRef.current = null;
-      focusRegistrationRef.current = null;
-      focusTokenRef.current = -1;
-      setFocusStatus({ state: 'unavailable' });
-    });
-  }, [client, focusing, roundExpected?.key, roundExpected?.active, !!timer.endsAt, !!timer.autoPaused, noteMachineToken, roundTasks, roundLiveKey, authorizedRoundKey]);
-
-  // Unmount / client-change cleanup.
-  useEffect(() => {
-    return () => {
-      focusClientEpochRef.current += 1;
-      focusAttemptRef.current += 1;
-      focusPendingRef.current = null;
-      focusRegistrationRef.current = null;
-      focusTokenRef.current = -1;
-      focusTokenFloorRef.current = 0;
-      focusOrderRef.current += 1;
-      focusIgnoreBeforeRef.current = 0;
-      try {
-        const result = client.setFocusExpectation?.(null);
-        if (result && typeof result.catch === 'function') void result.catch(() => {});
-      } catch {
-        // Ignore cleanup failures while leaving the page.
-      }
-    };
-  }, [client]);
-
-  // System lock/suspend holds a running or off-target-paused focus round at lock time.
-  useEffect(() => {
-    if (!focusing || !systemPausedRef.current) return;
-    const held = currentTimer.current;
-    if (!held.endsAt && !held.autoPaused) return;
-    if (held.autoPaused === 'device') return;
-    const at = systemPausedAtRef.current || Date.now();
-    setTimer(prev => {
-      if (prev.mode !== 'focus') return prev;
-      if (!prev.endsAt && !prev.autoPaused) return prev;
-      if (prev.autoPaused === 'device') return prev;
-      return autoPauseTimer(prev, 'device', at, timerDurationsRef.current);
-    });
-  }, [focusing, timer, focusStatus.state]);
 
   const closeEmergencyAnimated = useCallback(() => {
     emergencyModal.closeAnimated(() => setOrbAbsorbTick((n) => n + 1));
@@ -1091,145 +460,16 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     return () => window.clearInterval(id);
   }, []);
 
-  const handleCompleteFocusRound = useCallback(
-    async (mins: number, taskName: string, autoPauseCount = 0, goalIds?: string[]) => {
-      try {
-        await client.completeFocusRound(mins, taskName, goalIds);
-        setCelebrating(true);
-        if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current);
-        celebrateTimerRef.current = window.setTimeout(() => {
-          celebrateTimerRef.current = null;
-          setCelebrating(false);
-        }, 6500);
-        const detail = autoPauseCount > 0
-          ? `已计入「${taskName}」 · 本轮自动暂停 ${autoPauseCount} 次，偏离/锁屏时间未计入`
-          : `已计入「${taskName}」`;
-        pushToast('emerald', `专注完成 · +${mins} 分钟`, detail);
-      } catch (err) {
-        pushToast('crimson', '记录专注轮次失败', err instanceof Error ? err.message : undefined);
-      }
-    },
-    [client, pushToast],
-  );
-
-  const flushActiveLedger = useCallback((opts: {
-    at?: number;
-    finalize?: boolean;
-    submitServer?: boolean;
-    timerOverride?: Timer;
-    minSeconds?: number;
-    autoPauseCount?: number;
-  } = {}) => {
-    const ledger = ledgerRef.current;
-    if (!ledger) return;
-    const activeTimer = opts.timerOverride ?? currentTimer.current;
-    const at = opts.at ?? Date.now();
-    const elapsed = Math.max(opts.minSeconds ?? 0, roundSeconds(activeTimer, at));
-    const snap = snapshotLiveRound(ledger, elapsed);
-    const hasNewSeconds = snap.seconds > ledger.flushedSeconds
-      || [...snap.credits.entries()].some(([id, sec]) => sec > (ledger.flushedCredits.get(id) ?? 0));
-    if (snap.seconds > 0 && (opts.finalize || hasNewSeconds)) {
-      const taskName = deriveRoundTaskName(snap, tasksRef.current, ledger.memberNames, selectedTaskNameRef.current);
-      const goalIds = deriveRoundGoalIds(snap);
-      markLedgerFlushed(ledger, snap);
-      void dispatchGoal({
-        type: 'tree',
-        op: 'round',
-        roundId: ledger.roundId,
-        startedAt: ledger.startedAt,
-        inProgress: !opts.finalize,
-        seconds: snap.seconds,
-        ids: snap.ids,
-        credits: snap.credits,
-        name: taskName,
-      });
-      if (opts.submitServer && !ledger.serverSubmitted && snap.seconds >= 60) {
-        ledger.serverSubmitted = true;
-        void handleCompleteFocusRound(
-          Math.max(1, Math.round(snap.seconds / 60)),
-          taskName,
-          opts.autoPauseCount ?? autoPauseCountRef.current,
-          goalIds,
-        );
-      }
-    }
-    if (opts.finalize) {
-      ledgerRef.current = null;
-    }
-  }, [dispatchGoal, handleCompleteFocusRound]);
-  flushLedgerRef.current = flushActiveLedger;
-
-  // Periodic real-time checkpoint every 15s while running so crashes/aborts never lose focus time.
-  useEffect(() => {
-    if (!focusing || !timer.endsAt) return;
-    const id = window.setInterval(() => {
-      flushLedgerRef.current({ finalize: false });
-    }, 15_000);
-    return () => window.clearInterval(id);
-  }, [focusing, !!timer.endsAt]);
-
-  // Flush immediately whenever a running focus round pauses (manually or automatically).
-  const prevRunningRef = useRef(false);
-  useEffect(() => {
-    const running = focusing && !!timer.endsAt;
-    if (prevRunningRef.current && !running && focusing) {
-      flushLedgerRef.current({ finalize: false });
-    }
-    prevRunningRef.current = running;
-  }, [focusing, !!timer.endsAt]);
-
-  // Best-effort flush on window close/refresh.
-  useEffect(() => {
-    const onHide = () => {
-      if (focusingRef.current) flushLedgerRef.current({ finalize: false });
-    };
-    window.addEventListener('pagehide', onHide);
-    return () => window.removeEventListener('pagehide', onHide);
-  }, []);
-
-  // Only this window records completions, including when the countdown was started from the ball.
-  useEffect(() => {
-    const now = Date.now();
-    if (!timerDue(timer, now) || lastCompletedRef.current === timer) return;
-    lastCompletedRef.current = timer;
-    const { next, cycle, focusSeconds } = advanceTimer(timer, cycleCompleted, timerDurationsRef.current, now);
-    if (!timer.finished) {
-      playSoftChime();
-      const minutes = Math.max(1, Math.round(focusSeconds / 60));
-      const text = timer.mode === 'focus'
-        ? focusSeconds >= 60 ? `专注完成 · ${minutes} 分钟` : '本轮专注不足 1 分钟'
-        : timer.mode === 'long'
-          ? '长休结束 · 开启新一轮循环'
-          : timer.kind === 'flow'
-            ? '休息结束 · 准备进入心流'
-            : '短休结束 · 准备回到专注';
-      setTimerThought({
-        id: `timer:done:${now}`,
-        kind: 'timer',
-        text,
-        action: 'today',
-      });
-    }
-    setCycleCompleted(cycle);
-    setTimer(next);
-    if (timer.mode !== 'focus') {
-      pushToast('emerald', timer.kind === 'flow' ? '休息结束 · 准备进入心流' :
-        timer.mode === 'long' ? '长休结束 · 开启新一轮循环' : '短休结束 · 准备回到专注');
-    } else if (focusSeconds >= 60) {
-      const autoPauseCount = autoPauseCountRef.current;
-      flushLedgerRef.current({
-        at: now,
-        finalize: true,
-        submitServer: true,
-        timerOverride: timer,
-        minSeconds: focusSeconds,
-        autoPauseCount,
-      });
-    } else {
-      flushLedgerRef.current({ at: now, finalize: true, submitServer: false, timerOverride: timer });
-      pushToast('amber', '本次专注不足 1 分钟，未计入回顾');
-    }
-  }, [timer, timerSecondsLeft, cycleCompleted, handleCompleteFocusRound, pushToast]);
+  const focusSession = useFocusSession({
+    client,
+    goals,
+    goalExpectationCredentials: snapshot?.goalExpectationCredentials,
+    runtime,
+    pushToast,
+    onCelebrate: triggerCelebrate,
+    onTimerThought: setTimerThought,
+  });
+  const { timer, timerSecondsLeft, timerDurations, focusing, actOnTimer } = focusSession;
 
   const [tourEffect, setTourEffect] = useState<TourLiveEffect | null>(() => tourLive.get());
   useEffect(() => tourLive.subscribe(setTourEffect), []);
@@ -1266,14 +506,14 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   // Keep legacy tasks until their initial IndexedDB transaction commits.
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    void window.vigilDesktop?.setTheme?.(theme);
+    hostAdapter.setTheme(theme);
     try {
       const prefs = JSON.parse(preferences.getItem(LOCAL_PREFS_KEY) || '{}');
       preferences.setItem(LOCAL_PREFS_KEY, JSON.stringify({ ...prefs, theme }));
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [theme, hostAdapter]);
 
   const handleGuardianRequest = useMemo(
     () => (client.guardianRequest ? (input: unknown) => client.guardianRequest!(input) : undefined),
@@ -1303,10 +543,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     ? desk.peers : undefined, handleManageCompanions, goals.runAssistant);
   useGoalSnapshotSync(handleManageCompanions,
     !!goals.state && !!snapshot?.agentBrain?.localGuardian && !showOnboarding && runtime.connectionMode === 'local', goals.state);
-  const chooseRequest=desk.choose
-  useEffect(() => devDesktopBridge?.onNavigate(nav => {
-    if (nav.tab === 'guardian') chooseRequest(nav.targetApp, nav.recordKey);
-  }), [chooseRequest]);
+  const chooseRequest = desk.choose;
   useEffect(() => {
     if (tab !== 'guardian' && desk.selection.app) chooseRequest();
   }, [tab, desk.selection.app, chooseRequest]);
@@ -1357,27 +594,33 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     };
   }, [client, pushToast]);
 
-  // Page changes must not restart bootstrap reads or replace live data with a stale snapshot.
-  useEffect(() => {
-    return window.vigilDesktop?.onNavigate((nav) => {
-      if (nav.openUpdates) openUpdates();
-      if (nav.tab) navigateTab(nav.tab);
-      if (nav.tab === 'guardian') {
-        chooseRequest(nav.targetApp,nav.recordKey);
-      }
-      if (nav.prefillDraft) setDraft(nav.prefillDraft);
-      if (nav.openEmergency) emergencyModal.openNow();
-      if (typeof nav.rulesCategory === 'number') {
-        setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
-      }
-      if (nav.openAppChangesModal) {
-        setAppChangeModalOpen(true);
-      }
-      if (nav.settingsTab) openSettingsAt(nav.settingsTab);
-      if (nav.thoughtId) setThoughtEvent({ id: nav.thoughtId, jump: !!nav.fromThought });
-      if (nav.fromThought) setThoughtVisited(true);
-    });
+  // Single unified desktop host subscription (Electron preload & dev preview share identical fields).
+  const handleHostNavigate = useCallback((nav: DesktopNavigation) => {
+    if (nav.openUpdates) openUpdates();
+    if (nav.tab === 'today' || nav.tab === 'guardian' || nav.tab === 'rules' || nav.tab === 'review') {
+      navigateTab(nav.tab);
+    }
+    if (nav.tab === 'guardian') {
+      chooseRequest(nav.targetApp, nav.recordKey);
+    }
+    if (nav.prefillDraft) setDraft(nav.prefillDraft);
+    if (nav.openEmergency) emergencyModal.openNow();
+    if (typeof nav.rulesCategory === 'number') {
+      setRequestedRulesCategory({ id: Date.now(), category: nav.rulesCategory });
+    }
+    if (nav.openAppChangesModal) {
+      setAppChangeModalOpen(true);
+    }
+    if (nav.settingsTab) openSettingsAt(nav.settingsTab);
+    if (nav.thoughtId) setThoughtEvent({ id: nav.thoughtId, jump: !!nav.fromThought });
+    if (nav.fromThought) setThoughtVisited(true);
   }, [chooseRequest, openUpdates, navigateTab, emergencyModal.openNow, openSettingsAt]);
+
+  useDesktopHost(hostAdapter, {
+    onNavigate: handleHostNavigate,
+    onOrbControl: focusSession.handleOrbControl,
+    onOrbTransition: handleOrbTransition,
+  });
 
   const refreshAll = useCallback(async () => {
     const snap = await client.getSnapshot();
@@ -1446,12 +689,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
   );
   const handleDismissAllAppChanges = useCallback(async () => {
     setPendingAppChanges([]);
-    devDesktopBridge?.emitAppChanges([]);
+    hostAdapter.clearAppChangesPreview();
     if (client.dismissAppChanges) {
       const remaining = await client.dismissAppChanges().catch(() => []);
       setPendingAppChanges(Array.isArray(remaining) ? remaining : []);
     }
-  }, [client]);
+  }, [client, hostAdapter]);
   const connectGuardianService = useCallback(async () => {
     await client.connectLocalTrial();
     await refreshAll();
@@ -1555,20 +798,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
       }
     }
     soundscapeEngine.dispose();
-    const fresh = freshTimer('focus', timerDurationsRef.current);
-    currentTimer.current = fresh;
-    lastCompletedRef.current = null;
-    ledgerRef.current = null;
-    roundToken.current = null;
-    wasFocusing.current = false;
-    selectedTaskNameRef.current = '自由专注';
-    setRound([]);
-    setRoundPrompt(false);
-    setTimer(fresh);
+    focusSession.reset();
     setTimerThought(null);
     resetThoughts();
     setThoughtVisited(false);
-    setCycleCompleted(0);
     resetAppearance();
     setTheme('day');
     setToasts([]);
@@ -1597,9 +830,23 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     setNowMs(Date.now());
     setOnboardingStartStep(1);
     setShowOnboarding(true);
-    devDesktopBridge?.emitAppChanges([]);
+    hostAdapter.clearAppChangesPreview();
     resetGuideRef.current();
-  }, [resetThoughts, resetAppearance]);
+  }, [focusSession.reset, hostAdapter, resetThoughts, resetAppearance, setOrbAbsorbTick, setTab, setSettingsOpen, setSettingsClosing, setEmergencyOpen, setEmergencyClosing]);
+
+  const resetLocalStateFlow = useCallback(async () => {
+    try {
+      focusSession.reset();
+      await saveChoice(initialSkin);
+      await client.resetLocalState();
+      setRuntime(await client.getRuntimeStatus());
+      if (!await dispatchGoal('reset')) throw new Error('清理今日小目标失败');
+      resetAppSession();
+      pushToast('emerald', '已恢复为初始空白状态');
+    } catch (err) {
+      pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
+    }
+  }, [focusSession.reset, client, dispatchGoal, resetAppSession, pushToast]);
   const handleNavigateTour = useCallback((target: TourTarget) => {
     if (target.view !== 'settings' && settingsOpen) {
       setSettingsClosing(false);
@@ -1640,103 +887,31 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     }
   }, [settingsOpen, emergencyOpen, navigateTab, openSettingsAt, refreshDesk, chooseRequest]);
 
-  useEffect(() => {
-    const bridge = devDesktopBridge;
-    if (!bridge) return;
-    let active = true;
-    const unsubscribe = bridge.onCommand((command) => {
-      if (command.type === 'assistant-tools') {
-        setAssistantToolsOpen(true);
-        return;
-      }
-      if (command.type === 'preview-update') {
-        command.remember(previewUpdateRef.current(command.restart));
-        return;
-      }
-      if (command.type === 'preview-timer') {
-        actOnTimer(command.action);
-        return;
-      }
-      if (command.type === 'advance-timer') {
-        advancePreviewTimer();
-        return;
-      }
-      if (command.type === 'emergency-decision') {
-        void client.simulateEmergency?.(command.decision).catch(() =>
-          bridge.emitCommand({ type: 'feedback', message: '应急投递失败' }));
-        return;
-      }
-      if (command.type === 'toast') {
-        pushToast(command.tone, command.title, command.detail);
-        return;
-      }
-      if (command.type === 'theme') {
-        setTheme(command.theme);
-        return;
-      }
-      if (command.type === 'enter-app') {
-        setShowOnboarding(false);
-        setOnboardingStartStep(1);
-        return;
-      }
-      if (command.type === 'inject-due-task' && import.meta.env.DEV) {
-        void (async () => {
-          const roots = new Set<string>();
-          const restore = async () => {
-            for (const id of roots) {
-              if (!await dispatchGoal({ type: 'remove', id })) throw Error('计划已变动，请在目标列表检查');
-              roots.delete(id);
-            }
-          };
-          try {
-            const { buildDevReminderTasks } = await import('./components/DevReminderPreview');
-            if (!active) throw Error('预览已切换');
-            const now = Date.now();
-            const ids = new Map<string, string>();
-            for (const task of buildDevReminderTasks(command.multiple ? 'multi' : 'single', now)) {
-              const id = createClientMessageId();
-              ids.set(task.id, id);
-              const plan = Math.max(new Date(now).setHours(0, 0, 0, 0), typeof task.plan === 'number' ? task.plan : now);
-              const planEnd = Math.min(new Date(now).setHours(23, 59, 59, 0), task.planEnd!);
-              if (planEnd <= plan || !await dispatchGoal({
-                type: 'add', id, name: task.name, plan, planEnd,
-                parentId: task.parentId ? ids.get(task.parentId) : undefined,
-              })) throw Error('写入到点目标失败');
-              if (!task.parentId) roots.add(id);
-              if (!active) throw Error('预览已切换');
-              if (!await dispatchGoal({ type: 'tree', op: 'edit', ids: [id], patch: {
-                remind: task.remind, ...(task.note ? { note: task.note } : {}),
-              } })) throw Error('设置提醒失败');
-              if (!active) throw Error('预览已切换');
-            }
-            command.done?.(restore);
-            bridge.emitCommand({ type: 'feedback', message: '已添加到期计划' });
-          } catch (err) {
-            if (active && roots.size) await restore().catch(() => {});
-            command.fail?.(err);
-            if (active) bridge.emitCommand({ type: 'feedback', message: String(err) });
-          }
-        })();
-        return;
-      }
-      if (command.type === 'reset-fresh') {
-        void (async () => {
-          try {
-            resetFocusSession();
-            await saveChoice(initialSkin);
-            await client.resetLocalState();
-            setRuntime(await client.getRuntimeStatus());
-            if (!await dispatchGoal('reset')) throw new Error('清空今日目标失败');
-            resetAppSession();
-            pushToast('emerald', '已恢复为初始空白状态');
-          } catch (err) {
-            pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
-          }
-        })();
-      }
-    });
-    return () => { active = false; unsubscribe(); };
-  }, [client, dispatchGoal, pushToast, resetAppSession, resetFocusSession, advancePreviewTimer, actOnTimer]);
+  useDevBridgeCommands({
+    client,
+    dispatchGoal,
+    pushToast,
+    actOnTimer,
+    advancePreviewTimer: focusSession.advancePreviewTimer,
+    previewUpdate: updates.previewUpdate,
+    simulateUpdate: updates.handleSimulateUpdate,
+    simulateUpdateCompleted: updates.handleSimulateUpdateCompleted,
+    onOpenAssistantTools: () => setAssistantToolsOpen(true),
+    onTheme: setTheme,
+    onEnterApp: () => {
+      setShowOnboarding(false);
+      setOnboardingStartStep(1);
+    },
+    onAppChanges: (events) => {
+      setPendingAppChanges(events);
+      setAppChangesVersion((v) => v + 1);
+    },
+    onDemoRound: () => {
+      setDemoExtraRounds((n) => (n >= 8 ? 0 : n + 1));
+      triggerCelebrate(5000);
+    },
+    onResetFresh: resetLocalStateFlow,
+  });
 
   const focusMemo = useFocusMemo(focusing, goals);
   const memoOpen = focusMemo.mode === 'record';
@@ -1904,52 +1079,10 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
     openSettingsAt('companion');
   };
 
-  function applyRoundMembers(next: FocusTask[], active: typeof timer, at: number) {
-    const elapsed = roundSeconds(active, at);
-    const nextIds = creditIds(tasksRef.current, next);
-    if (ledgerRef.current) {
-      freezeLedgerSegment(ledgerRef.current, elapsed, nextIds, next);
-      flushActiveLedger({ at, finalize: false, timerOverride: active });
-    }
-    setRound(next);
-    setRoundPrompt(!next.length);
-    if (!next.length) {
-      // Clearing the round is an ordinary pause. Adding a goal must not restart it.
-      setTimer(prev => prev.mode === 'focus' ? changeTimer(prev, 'pause', at, timerDurationsRef.current) : prev);
-    }
-  }
-
-  function canJoinRound(id: string) {
-    return focusing && !timerDue(timer, Date.now()) && goals.calendar.eligible.has(id)
-      && roundTasksRef.current.length < 32 && !roundTasksRef.current.some(task => task.id === id);
-  }
-
-  async function addToRound(task: FocusTask) {
-    if (!canJoinRound(task.id)) return;
-    applyRoundMembers([...roundTasksRef.current, task], currentTimer.current, Date.now());
-    const previous = selectedTaskNameRef.current;
-    selectedTaskNameRef.current = previous === '自由专注' ? task.name : (previous + '、' + task.name).slice(0, 500);
-  }
-
-  function leaveCurrentRound(task: FocusTask, action: 'complete' | 'remove' | 'reminder') {
-    return leaveRound(task.id, action, () => ({
-      token: roundToken.current, members: roundTasksRef.current, timer: currentTimer.current,
-    }), dispatchGoal, applyRoundMembers);
-  }
-
   const reminderPaused = emergencyOpen || quotaOpen || settingsOpen;
   const reminderSuppressed = memoOpen || appChangeModalOpen || updateModalOpen || rulesModalOpen ||
     guide.hubOpen || (!inTour && !!guide.tour);
   const orbitModal = reminderSuppressed || reminderPaused;
-  const roundFocus = buildRoundFocusView({
-    expected: roundExpected,
-    status: focusStatus,
-    privacy: !!runtime.privacyMode,
-    watcherReady: Boolean(runtime.watcherReady && client.setFocusExpectation),
-    timerActive: focusing,
-    pausedReason: timer.autoPaused,
-    now: Date.now(),
-  });
   shortcutsBlockedRef.current = orbitModal || zenSession.zenLocked;
   const hasRulesOverlayTrigger = Boolean(pendingRulesDraft || requestedRulesCategory);
   const showTodayTree = mountedTabs.today || tab === 'today';
@@ -1998,7 +1131,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         // Only the bare home surface should dismiss the window.
         if (event.target !== event.currentTarget || event.button !== 0 || !event.isPrimary ||
             tab || inTour || orbitModal || document.querySelector('dialog[open], .health-popover')) return;
-        triggerMinimizeAction('background');
+        hostAdapter.minimizeOrb('background');
       }} data-tool="command"
     >
       {exploration}
@@ -2117,9 +1250,9 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             navigateTab('today');
             setGoalCommand((prev) => ({ id, mode: 'schedule', seq: (prev?.seq ?? 0) + 1 }));
           }}
-          canAddToRound={canJoinRound}
-          onAddToRound={addToRound}
-          onComplete={task => leaveCurrentRound(task, 'reminder')}
+          canAddToRound={focusSession.canJoinRound}
+          onAddToRound={focusSession.addToRound}
+          onComplete={task => focusSession.leaveCurrentRound(task, 'reminder')}
         />
       </div>
       <main
@@ -2147,17 +1280,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             tasks={tasks}
             goals={goals}
             goalCommand={goalCommand}
-            roundName={focusing ? roundTasks.map(t => t.name).join('、') || '自由专注' : undefined}
-            roundFocus={roundFocus}
-            roundTasks={roundTasks}
-            liveGoalTotals={liveGoalTotals}
-            activeRoundGoalIds={activeRoundGoalIds}
-            roundPrompt={roundPrompt && !timer.endsAt}
-            closeRoundPrompt={() => setRoundPrompt(false)}
-            changeRound={async (task, action) => {
-              if (action === 'add') await addToRound(task);
-              else await leaveCurrentRound(task, action);
-            }}
+            focusSession={focusSession}
             requestEarlyEnd={async () => {
               if (inTour) return '开发演示 · 已模拟提交，未发送消息';
               if (!runtime.isDesktop) throw Error('需要连接外部助手才能申请');
@@ -2166,21 +1289,12 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
               await client.sendChat('申请提前结束本轮专注，剩余 ' + clockLabel(timerSecondsLeft) + '。请在对话中回复是否同意。');
               return '申请已提交，请到守护对话查看回复。';
             }}
-            selectedName={selectedName}
             todayFocusMinutes={snapshot.stats.todayFocusMinutes}
             todayRounds={snapshot.stats.todayRounds}
             blockedAttemptsToday={snapshot.stats.blockedAttemptsToday}
             streakDays={snapshot.stats.streakDays}
-            timer={timer}
-            timerSecondsLeft={timerSecondsLeft}
-            timerDurations={timerDurations}
-            cycleCompleted={cycleCompleted}
             zenSession={zenSession}
-            onUpdateTimerDurations={handleUpdateTimerDurations}
-            onSetDeadline={handleSetDeadline}
-            onDemoAdvance={inTour ? advancePreviewTimer : undefined}
-            onSkipTimerPhase={handleSkipTimerPhase}
-            actOnTimer={actOnTimer}
+            onDemoAdvance={inTour ? focusSession.advancePreviewTimer : undefined}
             onToggleTask={id => void dispatchGoal({ type: 'toggle', id })}
             onAddTask={(name,plan,planEnd,plannedDay)=>dispatchGoal({type:'add',plan,planEnd,plannedDay,id:createClientMessageId(),name})}
             onDeleteTask={async id => {
@@ -2290,7 +1404,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
             config={config}
             sessions={snapshot.sessions}
             goalsState={goals.state}
-            liveGoalTotals={liveGoalTotals}
+            liveGoalTotals={focusSession.liveGoalTotals}
             auditLog={snapshot.auditLog}
             stats={snapshot.stats}
             nowMs={nowMs}
@@ -2336,17 +1450,7 @@ function MainAppShell({ demoClient }: { demoClient?: VigilClient }) {
         }}
         onResetLocalState={async () => {
           if (inTour) { window.location.reload(); return; }
-          try {
-            resetFocusSession();
-            await saveChoice(initialSkin);
-            await client.resetLocalState();
-            setRuntime(await client.getRuntimeStatus());
-            if (!await dispatchGoal('reset')) throw new Error('清理今日小目标失败');
-            resetAppSession();
-            pushToast('emerald', '已恢复为初始空白状态');
-          } catch (err) {
-            pushToast('crimson', '重置失败', err instanceof Error ? err.message : undefined);
-          }
+          await resetLocalStateFlow();
         }}
       />
       )}

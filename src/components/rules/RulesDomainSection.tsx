@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Globe, Plus, Undo2, X } from 'lucide-react';
-import { candidateDomains } from './rulesModel';
+import { isValidDomainHost } from '../../engine/policy';
+import { normalizeDomainInput } from '../../engine/setupGuides';
+import { candidateDomains, parseDomainBatch } from './rulesModel';
+import type { DomainTarget, RulesFeedbackFn } from './rulesModel';
 import type { RulesController } from './useRulesController';
-import type { RulesFeedbackFn } from './rulesModel';
 
-type CandidateTarget = 'allowed' | 'assistant' | 'blocked';
+type CandidateTarget = DomainTarget;
 
 const TARGET_LABELS: Record<CandidateTarget, string> = {
   allowed: '始终允许',
@@ -13,33 +15,17 @@ const TARGET_LABELS: Record<CandidateTarget, string> = {
 };
 
 export function RulesDomainSection({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
-  const {
-    adoptCandidateDomain,
-    assistantDomains,
-    config,
-    handleAddDomain,
-    handleRemoveDomain,
-    invalid,
-    isRemoteManaged,
-    newAllowDomain,
-    newAssistantDomain,
-    newBlockDomain,
-    onSubscribeVisitedHost,
-    panelAnimClass,
-    recentHostsSimulated,
-    recentVisitedHosts,
-    recordedDomains,
-    recordingDomainTarget,
-    runtime,
-    setNewAllowDomain,
-    setNewAssistantDomain,
-    setNewBlockDomain,
-    setRecordedDomains,
-    setRecordingDomainTarget,
-    setShowAdvancedDomains,
-    showAdvancedDomains,
-    toggleDomainRecording,
-  } = c;
+  const { isRemoteManaged, panelAnimClass, saving, stale, draft, domains, env } = c;
+  const { config, invalid, reject, setInvalid } = draft;
+  const { adoptCandidateDomain, applyDomainsToTarget, assistantDomains, handleRemoveDomain } = domains;
+  const { onSubscribeVisitedHost, recentHostsSimulated, recentVisitedHosts, runtime } = env;
+
+  const [showAdvancedDomains, setShowAdvancedDomains] = useState(false);
+  const [newAllowDomain, setNewAllowDomain] = useState('');
+  const [newAssistantDomain, setNewAssistantDomain] = useState('');
+  const [newBlockDomain, setNewBlockDomain] = useState('');
+  const [recordingDomainTarget, setRecordingDomainTarget] = useState<DomainTarget | null>(null);
+  const [recordedDomains, setRecordedDomains] = useState<string[]>([]);
   const [candidateTarget, setCandidateTarget] = useState<CandidateTarget>('allowed');
   const [recentAdopted, setRecentAdopted] = useState<{ domain: string; target: CandidateTarget } | null>(null);
   const adoptTimerRef = useRef<number | null>(null);
@@ -51,6 +37,60 @@ export function RulesDomainSection({ c, feedback }: { c: RulesController; feedba
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (isRemoteManaged || saving || stale) {
+      setRecordingDomainTarget(null);
+      setRecordedDomains([]);
+    }
+  }, [isRemoteManaged, saving, stale]);
+
+  useEffect(() => {
+    if (!recordingDomainTarget || !onSubscribeVisitedHost || isRemoteManaged || saving || stale) {
+      return;
+    }
+    return onSubscribeVisitedHost((rawHost) => {
+      const clean = normalizeDomainInput(rawHost);
+      if (!clean || !clean.includes('.') || !isValidDomainHost(clean)) return;
+      if (clean === 'localhost' || clean === '127.0.0.1' || clean === '::1') return;
+      const added = applyDomainsToTarget(recordingDomainTarget, [clean]);
+      if (added.length > 0) {
+        setRecordedDomains((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      }
+    });
+  }, [recordingDomainTarget, onSubscribeVisitedHost, isRemoteManaged, saving, stale, applyDomainsToTarget]);
+
+  const toggleDomainRecording = (target: DomainTarget) => {
+    setInvalid(undefined);
+    setRecordedDomains([]);
+    setRecordingDomainTarget((prev) => (prev === target ? null : target));
+  };
+
+  const handleAddDomain = (target: DomainTarget, raw: string) => {
+    const { valid, invalid: badTokens } = parseDomainBatch(raw);
+    if (!valid.length) {
+      return reject(target, '请输入有效域名，例如 example.com（多个可用空格或逗号分隔）');
+    }
+    const added = applyDomainsToTarget(target, valid);
+    const setInput =
+      target === 'allowed'
+        ? setNewAllowDomain
+        : target === 'assistant'
+          ? setNewAssistantDomain
+          : setNewBlockDomain;
+    if (!added.length) {
+      if (badTokens.length > 0) {
+        setInput(badTokens.join(', '));
+        return reject(target, `已有域名已跳过，以下格式无效：${badTokens.slice(0, 3).join('、')}`);
+      }
+      return reject(target, valid.length > 1 ? '输入的域名均已在此清单中' : '该域名已在此清单中');
+    }
+    if (badTokens.length > 0) {
+      setInput(badTokens.join(', '));
+      return reject(target, `已添加 ${added.length} 个，以下格式无效：${badTokens.slice(0, 3).join('、')}`);
+    }
+    setInput('');
+  };
 
   const handleAdoptCandidate = (target: CandidateTarget, domain: string) => {
     adoptCandidateDomain(target, domain);

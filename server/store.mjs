@@ -5,6 +5,13 @@ import { snapshotDevice, telemetryFreshness } from './telemetry.mjs';
 import { todayIsoDate, formatAuditClock } from './calendar.mjs';
 export { todayIsoDate, formatAuditClock };
 import { acceptsEmergency, decodeDiscipline, guardianRequestableApp, guardianRequestableDomain } from './policy.js';
+import {
+  applyAppRule,
+  applyDomainRule,
+  applyGroupUpdate,
+  applyMoveAppsToGroup,
+  applyTasksUpdate,
+} from './policy-mutations.mjs';
 import { writeJsonAtomic } from './atomic-file.mjs';
 import {
   EMERGENCY_DEFAULT_MINUTES, EMERGENCY_DURATION_MS,
@@ -2036,84 +2043,28 @@ export class VigilStore {
 
   manageAppRule({ action, processName, groupId }) {
     this.assertServerCanSign();
-    const proc = normalizeProcessName(processName);
-    if (!proc) return { ok: false, error: '无效进程名' };
-    const p = this.state.policy;
-    if (!Array.isArray(p.blockedApps)) p.blockedApps = [];
-
+    const res = applyAppRule(this.state.policy, { action, processName, groupId });
+    if (!res.ok) return { ok: false, error: res.error };
+    const { processName: proc, isBrowser, targetGroup } = res;
     if (action === 'allow') {
-      p.patterns = p.patterns.filter((pat) => normalizeProcessName(pat) !== proc);
-      p.blockedApps = p.blockedApps.filter((a) => normalizeProcessName(a) !== proc);
-      p.appGroups = p.appGroups.map((g) => ({
-        ...g,
-        apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
-      }));
-      if (!p.allowed.some((a) => normalizeProcessName(a) === proc)) {
-        p.allowed.push(proc);
-      }
       this.resignPolicy(`允许应用 · ${proc}`, '已由数字家长加入工作白名单');
-      return { ok: true };
-    }
-
-    if (action === 'block_app') {
-      p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
-      if (!p.blockedApps.some((a) => normalizeProcessName(a) === proc)) {
-        p.blockedApps.push(proc);
-      }
+    } else if (action === 'block_app') {
       this.resignPolicy(`禁用应用 · ${proc}`, '已加入独立禁用列表（blockedApps）');
-      return { ok: true };
-    }
-
-    if (action === 'unblock_app') {
-      p.blockedApps = p.blockedApps.filter((a) => normalizeProcessName(a) !== proc);
+    } else if (action === 'unblock_app') {
       this.resignPolicy(`解除禁用应用 · ${proc}`, '已从独立禁用列表移除');
-      return { ok: true };
-    }
-
-    if (action === 'block') {
-      p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
-      if (RECOGNIZED_BROWSERS.has(proc)) {
-        if (!p.blockedApps.some((a) => normalizeProcessName(a) === proc)) {
-          p.blockedApps.push(proc);
-        }
+    } else if (action === 'block') {
+      if (isBrowser) {
         this.resignPolicy(`禁用浏览器 · ${proc}`, '已加入独立禁用列表（blockedApps）');
-        return { ok: true };
+      } else {
+        this.resignPolicy(
+          `限制应用 · ${proc}`,
+          targetGroup ? `已归入「${targetGroup.label}」受控分组` : '已加入限制列表',
+        );
       }
-      const targetGroup = groupId
-        ? p.appGroups.find((g) => g.id === groupId)
-        : p.appGroups[0];
-      if (targetGroup) {
-        // Remove proc from all other appGroups so it cannot be silently shadowed across two groups
-        for (const g of p.appGroups) {
-          if (g.id === targetGroup.id) continue;
-          g.apps = (g.apps || []).filter((a) => normalizeProcessName(a) !== proc);
-        }
-        if (!targetGroup.apps.some((a) => normalizeProcessName(a) === proc)) {
-          targetGroup.apps.push(proc);
-        }
-      } else if (!p.patterns.some((pat) => normalizeProcessName(pat) === proc)) {
-        p.patterns.push(proc);
-      }
-      this.resignPolicy(
-        `限制应用 · ${proc}`,
-        targetGroup ? `已归入「${targetGroup.label}」受控分组` : '已加入限制列表',
-      );
-      return { ok: true };
-    }
-
-    if (action === 'remove') {
-      p.allowed = p.allowed.filter((a) => normalizeProcessName(a) !== proc);
-      p.patterns = p.patterns.filter((pat) => normalizeProcessName(pat) !== proc);
-      p.blockedApps = p.blockedApps.filter((a) => normalizeProcessName(a) !== proc);
-      p.appGroups = p.appGroups.map((g) => ({
-        ...g,
-        apps: g.apps.filter((a) => normalizeProcessName(a) !== proc),
-      }));
+    } else if (action === 'remove') {
       this.resignPolicy(`移除应用规则 · ${proc}`, '已从列表移除');
-      return { ok: true };
     }
-
-    return { ok: false, error: '未知操作类型' };
+    return { ok: true };
   }
 
   /**
@@ -2121,102 +2072,29 @@ export class VigilStore {
    */
   moveAppsToGroup({ apps, groupId }) {
     this.assertServerCanSign();
-    const rawList = Array.isArray(apps) ? apps : [];
-    const moving = new Set(rawList.map(normalizeProcessName).filter(Boolean));
-    const cleanApps = [...moving];
-    if (!cleanApps.length) return { ok: false, error: '请至少指定一个有效进程名' };
-    const badBrowser = cleanApps.find((a) => RECOGNIZED_BROWSERS.has(a));
-    if (badBrowser) return { ok: false, error: `浏览器 ${badBrowser} 由域名规则守护，不能移入应用组` };
-
-    const target = String(groupId || '').trim();
-    const toShared = target === 'legacy' || target === 'shared' || target === '';
-    const p = this.state.policy;
-    const destGroup = toShared ? null : p.appGroups.find((g) => g.id === target);
-    if (!toShared && !destGroup) {
-      return { ok: false, error: `未找到应用组 ${target}` };
-    }
-
-    const fromGroups = {};
-    let changed = false;
-    for (const g of p.appGroups) {
-      if (destGroup && g.id === destGroup.id) continue;
-      const removed = [];
-      const remaining = [];
-      for (const app of g.apps) {
-        if (moving.has(normalizeProcessName(app))) removed.push(app);
-        else remaining.push(app);
-      }
-      if (removed.length) {
-        fromGroups[g.id] = removed;
-        g.apps = remaining;
-        changed = true;
-      }
-    }
-    if (destGroup) {
-      const beforeAllowed = p.allowed.length;
-      p.allowed = p.allowed.filter((a) => !moving.has(normalizeProcessName(a)));
-      if (p.allowed.length !== beforeAllowed) changed = true;
-      const existing = new Set(destGroup.apps.map(normalizeProcessName));
-      for (const app of cleanApps) {
-        if (!existing.has(app)) {
-          destGroup.apps.push(app);
-          // Match subsequent lookups even when stripping a second .exe suffix.
-          existing.add(normalizeProcessName(app));
-          changed = true;
-        }
-      }
-    }
-    if (!changed) {
-      return { ok: false, error: `应用已在 ${toShared ? '共享池' : destGroup.label} 中，无需移动` };
-    }
+    const res = applyMoveAppsToGroup(this.state.policy, { apps, groupId });
+    if (!res.ok) return { ok: false, error: res.error };
     this.state.activeGrant = null;
     this.resignPolicy(
-      `移动应用分组 · ${cleanApps.join(', ')}`,
-      `目标：${toShared ? '共享额度池' : destGroup.label}`,
+      `移动应用分组 · ${res.moved.join(', ')}`,
+      `目标：${res.destLabel}`,
       'group_edit',
     );
-    return { ok: true, moved: cleanApps, fromGroups, toGroup: toShared ? 'shared' : destGroup.id };
+    return { ok: true, moved: res.moved, fromGroups: res.fromGroups, toGroup: res.toGroup };
   }
 
   setPolicyTasks(tasks) {
     this.assertServerCanSign();
-    const clean = normalizeTasks(tasks);
-    this.state.policy.tasks = clean;
+    const { tasks: clean } = applyTasksUpdate(this.state.policy, tasks);
     this.resignPolicy('更新今日学习计划清单', clean.length ? clean.join(' · ') : '已清空学习清单');
     return { ok: true, tasks: clean };
   }
 
   updateGroupRule(groupId, patch = {}) {
     this.assertServerCanSign();
-    const group = this.state.policy.appGroups.find((g) => g.id === groupId);
-    if (!group) return { ok: false, error: `未找到应用组 ${groupId}` };
-
-    if (patch.minutes !== undefined) {
-      const m = Number(patch.minutes);
-      if (Number.isFinite(m)) group.minutes = Math.max(0, Math.min(1440, Math.round(m)));
-    }
-    if (typeof patch.start === 'string' && parseClockMinutes(patch.start) >= 0) {
-      group.start = patch.start.trim();
-    }
-    if (typeof patch.end === 'string' && parseClockMinutes(patch.end) >= 0) {
-      group.end = patch.end.trim();
-    }
-    if (typeof patch.label === 'string' && patch.label.trim()) {
-      group.label = patch.label.trim().slice(0, 40);
-    }
-    if (Array.isArray(patch.apps)) {
-      const cleanApps = Array.from(
-        new Set(patch.apps.map((a) => normalizeProcessName(a)).filter(Boolean)),
-      );
-      group.apps = cleanApps;
-      if (cleanApps.length > 0) {
-        const claimed = new Set(cleanApps);
-        for (const other of this.state.policy.appGroups) {
-          if (other.id === groupId) continue;
-          other.apps = (other.apps || []).filter((a) => !claimed.has(normalizeProcessName(a)));
-        }
-      }
-    }
+    const res = applyGroupUpdate(this.state.policy, groupId, patch);
+    if (!res.ok) return { ok: false, error: res.error };
+    const { group } = res;
     if (this.state.activeGrant?.groupId === groupId) {
       this.state.activeGrant = null;
     }
@@ -2339,23 +2217,23 @@ export class VigilStore {
       const p = this.state.policy;
       const existingIdx = this.state.tempDomainBlocks.findIndex((b) => b && b.domain === cleanDomain);
       const existing = existingIdx >= 0 ? this.state.tempDomainBlocks[existingIdx] : null;
+      const wasAllowed = existing ? Boolean(existing.wasAllowed) : p.allowedDomains.includes(cleanDomain);
+      const wasBlocked = existing ? Boolean(existing.wasBlocked) : p.blockedDomains.includes(cleanDomain);
+
+      const mutated = applyDomainRule(p, { action: cleanAction, domain: cleanDomain });
+      if (!mutated.ok) throw new Error(mutated.error);
+      const normalized = mutated.domain;
 
       if (cleanAction === 'allow') {
         if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
-        p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
-        if (!p.allowedDomains.includes(cleanDomain)) p.allowedDomains.push(cleanDomain);
-        this.resignPolicy(`允许访问网站 · ${cleanDomain}`, '由 Personal Agent 签发白名单');
+        this.resignPolicy(`允许访问网站 · ${normalized}`, '由 Personal Agent 签发白名单');
       } else if (cleanAction === 'block') {
         if (resolvedSec > 0) {
           const now = Date.now();
-          const wasAllowed = existing ? Boolean(existing.wasAllowed) : p.allowedDomains.includes(cleanDomain);
-          const wasBlocked = existing ? Boolean(existing.wasBlocked) : p.blockedDomains.includes(cleanDomain);
-          p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
-          if (!p.blockedDomains.includes(cleanDomain)) p.blockedDomains.push(cleanDomain);
           const cleanReason = String(reason || '').trim().slice(0, 160);
           const entry = {
             id: existing?.id || createUniqueId('tdb', now),
-            domain: cleanDomain,
+            domain: normalized,
             startedAt: now,
             expiresAt: now + resolvedSec * 1000,
             durationSeconds: resolvedSec,
@@ -2377,21 +2255,17 @@ export class VigilStore {
                 ? `${resolvedSec / 60} 分钟`
                 : `${Math.floor(resolvedSec / 60)} 分 ${resolvedSec % 60} 秒`;
           const detail = `${durationLabel}后自动恢复，由 Personal Agent 签发${cleanReason ? `（${cleanReason}）` : ''}`;
-          this.resignPolicy(`临时拦截网站 · ${cleanDomain}`, detail);
+          this.resignPolicy(`临时拦截网站 · ${normalized}`, detail);
         } else {
           if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
-          p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
-          if (!p.blockedDomains.includes(cleanDomain)) p.blockedDomains.push(cleanDomain);
-          this.resignPolicy(`已拦截网站 · ${cleanDomain}`, '由 Personal Agent 设为禁止访问');
+          this.resignPolicy(`已拦截网站 · ${normalized}`, '由 Personal Agent 设为禁止访问');
         }
       } else if (cleanAction === 'unallow') {
         if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
-        p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
-        this.resignPolicy(`移除允许网站 · ${cleanDomain}`, '');
+        this.resignPolicy(`移除允许网站 · ${normalized}`, '');
       } else if (cleanAction === 'unblock') {
         if (existingIdx >= 0) this.state.tempDomainBlocks.splice(existingIdx, 1);
-        p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
-        this.resignPolicy(`解除网站拦截 · ${cleanDomain}`, '');
+        this.resignPolicy(`解除网站拦截 · ${normalized}`, '');
       }
     });
     return { tempDomainBlock: createdTempBlock };

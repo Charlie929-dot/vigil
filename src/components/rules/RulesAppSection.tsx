@@ -3,88 +3,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, GripVertical, Layers, Monitor, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { ModePreview, RuleGuide } from '../RuleGuide';
 import { BackgroundShieldExample } from '../BackgroundShieldExample';
-import { formatAppLabel, groupBudget, RECOGNIZED_BROWSERS } from '../../engine/policy';
+import { formatAppLabel, groupBudget, normalizeProcessName, RECOGNIZED_BROWSERS } from '../../engine/policy';
 import { GROUP_COLOR_PALETTE, normalizeMinutesInput, SHARED_QUOTA_PRESETS } from './rulesModel';
+import type { AppRecordTarget, RulesFeedbackFn } from './rulesModel';
 import type { RulesController } from './useRulesController';
-import type { RulesFeedbackFn } from './rulesModel';
 
 export function RulesAppSection({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
-  const {
-    activeGrant,
-    appCounts,
-    appFilterTab,
-    appPlacementMap,
-    appPoolCollapsed,
-    appSearch,
-    brushingActive,
-    brushMode,
-    config,
-    detectedApps,
-    detectLoadedOnce,
-    detectLoading,
-    dragInvalid,
-    dragNotice,
-    dragState,
-    dropZoneProps,
-    editingGroupId,
-    filteredDetectedApps,
-    gridRef,
-    handleAddAllowedApp,
-    handleAddGroupApp,
-    handleAddPatternApp,
-    handleCancelEditGroup,
-    handleDeleteGroup,
-    handleFinishEditGroup,
-    handleGroupMetaChange,
-    handleGroupMinutesChange,
-    handleGroupMinutesSet,
-    handleGroupWindowChange,
-    handleRemoveAllowedApp,
-    handleRemoveGroupApp,
-    handleRemovePatternApp,
-    handleStartEditGroup,
-    invalid,
-    isChipDragging,
-    isDragging,
-    isDropBefore,
-    isRemoteManaged,
-    justCreatedGroupId,
-    newAllowedApp,
-    newGroupMemberApp,
-    newPatternApp,
-    onAskGuardian,
-    onListInstalledApps,
-    onListWindows,
-    onSubscribeVisitedApp,
-    openAppContextMenu,
-    openAppContextMenuFromElement,
-    panelAnimClass,
-    performMoveApps,
-    policyDigest,
-    recordedApps,
-    recordingAppTarget,
-    refreshDetectedApps,
-    runtime,
-    selectedApps,
-    setAppFilterTab,
-    setAppPoolCollapsed,
-    setAppSearch,
-    setBrushMode,
-    setNewAllowedApp,
-    setNewGroupMemberApp,
-    setNewPatternApp,
-    setRecordedApps,
-    setRecordingAppTarget,
-    setSelectedApps,
-    setShowNewGroupForm,
-    showNewGroupForm,
-    stage,
-    startBrushSelect,
-    startChipDrag,
-    toggleAppRecording,
-    toggleChipSelection,
-  } = c;
+  const { isRemoteManaged, panelAnimClass, saving, stale, draft, detected, drag, apps, env } = c;
+  const { config, invalid, setInvalid, stage } = draft;
+  const { activeGrant, onAskGuardian, onListInstalledApps, onListWindows, onSubscribeVisitedApp, policyDigest, runtime } = env;
 
+  const [appPoolCollapsed, setAppPoolCollapsed] = useState(false);
+  const [newAllowedApp, setNewAllowedApp] = useState('');
+  const [newPatternApp, setNewPatternApp] = useState('');
+  const [newGroupMemberApp, setNewGroupMemberApp] = useState('');
+  const [recordingAppTarget, setRecordingAppTarget] = useState<AppRecordTarget | null>(null);
+  const [recordedApps, setRecordedApps] = useState<string[]>([]);
   const [sharedQuotaInput, setSharedQuotaInput] = useState(String(config.dailyLimitMinutes));
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState('');
@@ -96,17 +30,48 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
   }, [config.dailyLimitMinutes]);
 
   useEffect(() => {
-    const grp = editingGroupId ? config.appGroups.find((g) => g.id === editingGroupId) : null;
+    const grp = apps.editingGroupId ? config.appGroups.find((g) => g.id === apps.editingGroupId) : null;
     setEditingLabel(grp?.label ?? '');
+    setNewGroupMemberApp('');
     setSliderPreview(null);
     sliderDraggingRef.current = null;
-  }, [editingGroupId, config.appGroups]);
+  }, [apps.editingGroupId, config.appGroups]);
 
   useEffect(() => {
     if (confirmDeleteGroupId && !config.appGroups.some((g) => g.id === confirmDeleteGroupId)) {
       setConfirmDeleteGroupId(null);
     }
   }, [confirmDeleteGroupId, config.appGroups]);
+
+  useEffect(() => {
+    if (isRemoteManaged || saving || stale) {
+      setRecordingAppTarget(null);
+      setRecordedApps([]);
+    }
+  }, [isRemoteManaged, saving, stale]);
+
+  useEffect(() => {
+    if (!recordingAppTarget || !onSubscribeVisitedApp || isRemoteManaged || saving || stale) {
+      return;
+    }
+    return onSubscribeVisitedApp((rawProc) => {
+      const clean = normalizeProcessName(rawProc);
+      if (!clean) return;
+      if (apps.applyAppToRecordedTarget(recordingAppTarget, clean)) {
+        setRecordedApps((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      }
+    });
+  }, [recordingAppTarget, onSubscribeVisitedApp, isRemoteManaged, saving, stale, apps.applyAppToRecordedTarget]);
+
+  const toggleAppRecording = (target: AppRecordTarget) => {
+    setInvalid(undefined);
+    setRecordedApps([]);
+    setRecordingAppTarget((prev) => {
+      if (!prev || prev.kind !== target.kind) return target;
+      if (prev.kind === 'group' && target.kind === 'group' && prev.groupId !== target.groupId) return target;
+      return null;
+    });
+  };
 
   const commitSharedQuota = (raw: string) => {
     const mins = normalizeMinutesInput(raw, config.dailyLimitMinutes);
@@ -116,7 +81,11 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
     }
   };
 
-  const newGroupDrop = dropZoneProps('new-group', (target) => target.kind === 'new-group', Boolean(dragState?.allProtected));
+  const newGroupDrop = drag.dropZoneProps(
+    'new-group',
+    (target) => target.kind === 'new-group',
+    Boolean(drag.dragState?.allProtected),
+  );
 
   return (
 <>
@@ -131,12 +100,12 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                   <button
                     type="button"
                     className="btn btn-sm"
-                    {...(!showNewGroupForm && newGroupDrop)}
-                    aria-expanded={showNewGroupForm}
-                    onClick={() => setShowNewGroupForm((v) => !v)} data-tool="command"
+                    {...(!apps.showNewGroupForm && newGroupDrop)}
+                    aria-expanded={apps.showNewGroupForm}
+                    onClick={apps.toggleNewGroupModal} data-tool="command"
                   >
-                    {showNewGroupForm ? <X size={13} /> : <Plus size={13} />}
-                    {showNewGroupForm ? '收起' : '新建应用组'}
+                    {apps.showNewGroupForm ? <X size={13} /> : <Plus size={13} />}
+                    {apps.showNewGroupForm ? '收起' : '新建应用组'}
                   </button>
                   <ModePreview config={config} apply={()=>stage({...config,mode:config.mode==='whitelist'?'blacklist':'whitelist'})}/>
                 </div>
@@ -148,17 +117,17 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
             {/* Detected Apps Pool (hybrid: running + installed + system apps) */}
             <div
               className="detected-apps-card"
-              {...dropZoneProps('detected', (t) => t.kind === 'detected', false)}
+              {...drag.dropZoneProps('detected', (t) => t.kind === 'detected', false)}
             >
               <div className="detected-apps-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span className="detected-apps-title">
                     <Monitor size={14} />
-                    应用库（{appCounts.all} 个）
+                    应用库（{detected.counts.all} 个）
                   </span>
                   {!isRemoteManaged && (
                     <span className="detected-apps-hint">
-                      {isDragging
+                      {drag.isDragging
                         ? '拖放至此处可从原分组/清单移出'
                         : '已聚合运行中、已安装与系统应用，可搜索并自由拖放'}
                     </span>
@@ -169,11 +138,11 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      disabled={detectLoading}
-                      onClick={() => void refreshDetectedApps(true)} data-tool="command"
+                      disabled={detected.loading}
+                      onClick={() => void detected.refresh(true)} data-tool="command"
                     >
-                      <RefreshCw size={12} className={detectLoading ? 'rule-spin' : ''} />
-                      {detectLoading ? '扫描中…' : '刷新'}
+                      <RefreshCw size={12} className={detected.loading ? 'rule-spin' : ''} />
+                      {detected.loading ? '扫描中…' : '刷新'}
                     </button>
                   )}
                   <button
@@ -186,24 +155,24 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 </div>
               </div>
 
-              {!appPoolCollapsed && (detectedApps.length > 0 || detectLoading) && (
-                <div className="detected-apps-toolbar" aria-busy={detectLoading || undefined}>
+              {!appPoolCollapsed && (detected.items.length > 0 || detected.loading) && (
+                <div className="detected-apps-toolbar" aria-busy={detected.loading || undefined}>
                   <div className="detected-source-tabs" role="tablist" aria-label="应用来源筛选">
                     {(
                       [
-                        ['all', `全部 ${appCounts.all}`],
-                        ['running', `运行中 ${appCounts.running}`],
-                        ['installed', `已安装 ${appCounts.installed}`],
-                        ['system', `系统应用 ${appCounts.system}`],
+                        ['all', `全部 ${detected.counts.all}`],
+                        ['running', `运行中 ${detected.counts.running}`],
+                        ['installed', `已安装 ${detected.counts.installed}`],
+                        ['system', `系统应用 ${detected.counts.system}`],
                       ] as const
                     ).map(([id, text]) => (
                       <button
                         key={id}
                         type="button"
                         role="tab"
-                        aria-selected={appFilterTab === id}
-                        className={`pill-choice sm ${appFilterTab === id ? 'active' : ''}`}
-                        onClick={() => setAppFilterTab(id)} data-tool="command"
+                        aria-selected={detected.filterTab === id}
+                        className={`pill-choice sm ${detected.filterTab === id ? 'active' : ''}`}
+                        onClick={() => detected.setFilterTab(id)} data-tool="command"
                       >
                         {text}
                       </button>
@@ -213,23 +182,19 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className={`pill-choice sm ${brushMode ? 'active' : ''}`}
-                        aria-pressed={brushMode}
+                        className={`pill-choice sm ${drag.brushMode ? 'active' : ''}`}
+                        aria-pressed={drag.brushMode}
                         title="开启后可直接在应用上按住涂抹多选或取消选中"
-                        onClick={() => setBrushMode((v) => !v)} data-tool="command"
+                        onClick={() => drag.setBrushMode((v) => !v)} data-tool="command"
                       >
                         <Pencil size={11} />
-                        {brushMode ? '涂抹多选中' : '涂抹多选'}
+                        {drag.brushMode ? '涂抹多选中' : '涂抹多选'}
                       </button>
-                      {filteredDetectedApps.length > 0 && (
+                      {detected.filtered.length > 0 && (
                         <button
                           type="button"
                           className="pill-choice sm"
-                          onClick={() => {
-                            const next = new Set(selectedApps);
-                            for (const e of filteredDetectedApps) next.add(e.process);
-                            setSelectedApps(next);
-                          }} data-tool="command"
+                          onClick={drag.selectAllFiltered} data-tool="command"
                         >
                           全选当前
                         </button>
@@ -243,15 +208,15 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       className="text-input detected-search-input"
                       aria-label="搜索应用名或进程名"
                       placeholder="搜索应用名或进程名…"
-                      value={appSearch}
-                      onChange={(e) => setAppSearch(e.target.value)} data-tool="search"
+                      value={detected.search}
+                      onChange={(e) => detected.setSearch(e.target.value)} data-tool="search"
                     />
-                    {appSearch && (
+                    {detected.search && (
                       <button
                         type="button"
                         className="detected-search-clear"
                         aria-label="清除搜索"
-                        onClick={() => setAppSearch('')} data-tool="command"
+                        onClick={() => detected.setSearch('')} data-tool="command"
                       >
                         <X size={12} />
                       </button>
@@ -262,31 +227,31 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
 
               {!appPoolCollapsed && (
               <div
-                ref={gridRef}
+                ref={drag.gridRef}
                 className="detected-apps-grid"
-                data-brush-mode={brushMode ? 'true' : undefined}
-                data-brushing={brushingActive ? 'true' : undefined}
-                onPointerDown={startBrushSelect} data-tool="command"
+                data-brush-mode={drag.brushMode ? 'true' : undefined}
+                data-brushing={drag.brushingActive ? 'true' : undefined}
+                onPointerDown={drag.startBrushSelect} data-tool="command"
               >
-                {detectedApps.length === 0 ? (
+                {detected.items.length === 0 ? (
                   <span className="detected-app-empty">
                     {(!onListWindows && !onListInstalledApps) || !runtime.isDesktop
                       ? '当前非桌面端环境，暂无法扫描本机应用；下方已配置的应用仍可自由拖拽。'
-                      : detectLoading
+                      : detected.loading
                         ? '正在扫描运行中、已安装与系统应用…'
-                        : detectLoadedOnce
+                        : detected.loadedOnce
                           ? '未检测到应用，点击「刷新」重新扫描。'
                           : '正在准备应用扫描…'}
                   </span>
-                ) : filteredDetectedApps.length === 0 ? (
+                ) : detected.filtered.length === 0 ? (
                   <span className="detected-app-empty">
                     当前筛选或搜索下没有匹配的应用
                   </span>
                 ) : (
-                  filteredDetectedApps.map((entry) => {
-                    const placement = appPlacementMap.get(entry.process);
-                    const draggingSelf = isChipDragging(entry.process, 'detected');
-                    const isSelected = selectedApps.has(entry.process);
+                  detected.filtered.map((entry) => {
+                    const placement = apps.appPlacementMap.get(entry.process);
+                    const draggingSelf = drag.isChipDragging(entry.process, 'detected');
+                    const isSelected = drag.selectedApps.has(entry.process);
                     const isRunning = entry.sources.includes('running');
                     const isSystemOnly = entry.sources.includes('system') && !entry.sources.includes('installed');
                     return (
@@ -313,7 +278,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             entry.path ? `路径：${entry.path}` : '',
                             entry.protectedApp ? entry.protectionReason : '',
                             !isRemoteManaged
-                              ? brushMode
+                              ? drag.brushMode
                                 ? '按住涂抹多选/取消 · 右键或 Shift+F10 设置分组'
                                 : '点击或 Enter/Space 多选 · 右键或 Shift+F10 设置分组 · 拖拽移动'
                               : '',
@@ -321,16 +286,16 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             .filter(Boolean)
                             .join(' · ')
                         }
-                        onPointerDown={(e) => startChipDrag(e, entry.process, { kind: 'detected' })}
-                        onContextMenu={(e) => openAppContextMenu(e, entry.process, { kind: 'detected' })}
+                        onPointerDown={(e) => drag.startChipDrag(e, entry.process, { kind: 'detected' })}
+                        onContextMenu={(e) => drag.openContextMenu(e, entry.process, { kind: 'detected' })}
                         onKeyDown={(e) => {
                           if (isRemoteManaged) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            toggleChipSelection(entry.process, e.shiftKey);
+                            drag.toggleChipSelection(entry.process, e.shiftKey);
                           } else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
                             e.preventDefault();
-                            openAppContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
+                            drag.openContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
                           }
                         }} data-tool="command"
                       >
@@ -360,7 +325,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             title="打开分组菜单"
                             onClick={(e) => {
                               e.stopPropagation();
-                              openAppContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
+                              drag.openContextMenuFromElement(e.currentTarget, entry.process, { kind: 'detected' });
                             }} data-tool="command"
                           >
                             <MoreHorizontal size={12} />
@@ -374,18 +339,18 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
               )}
 
               {!isRemoteManaged && (
-                <div className="rule-fold" data-open={selectedApps.size > 0} inert={selectedApps.size === 0}>
+                <div className="rule-fold" data-open={drag.selectedApps.size > 0} inert={drag.selectedApps.size === 0}>
                   <div className="rule-fold-inner">
                     <div className="rule-batch-bar">
                       <span className="rule-batch-count">
-                        已选 <strong>{selectedApps.size}</strong> 个应用
+                        已选 <strong>{drag.selectedApps.size}</strong> 个应用
                       </span>
                       <div className="rule-batch-actions">
                         <button
                           type="button"
                           className="btn btn-sm"
                           onClick={() =>
-                            performMoveApps(Array.from(selectedApps), { kind: 'detected' }, { kind: 'allowed' })
+                            apps.performMoveApps(Array.from(drag.selectedApps), { kind: 'detected' }, { kind: 'allowed' })
                           } data-tool="command"
                         >
                           设为不限时
@@ -394,7 +359,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           type="button"
                           className="btn btn-sm"
                           onClick={() =>
-                            performMoveApps(Array.from(selectedApps), { kind: 'detected' }, { kind: 'patterns' })
+                            apps.performMoveApps(Array.from(drag.selectedApps), { kind: 'detected' }, { kind: 'patterns' })
                           } data-tool="command"
                         >
                           加入受限
@@ -405,8 +370,8 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             type="button"
                             className="btn btn-sm"
                             onClick={() =>
-                              performMoveApps(
-                                Array.from(selectedApps),
+                              apps.performMoveApps(
+                                Array.from(drag.selectedApps),
                                 { kind: 'detected' },
                                 { kind: 'group', groupId: g.id },
                               )
@@ -420,7 +385,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           type="button"
                           className="btn btn-sm"
                           onClick={() =>
-                            performMoveApps(Array.from(selectedApps), { kind: 'detected' }, { kind: 'new-group' })
+                            apps.performMoveApps(Array.from(drag.selectedApps), { kind: 'detected' }, { kind: 'new-group' })
                           } data-tool="command"
                         >
                           <Plus size={12} />
@@ -429,18 +394,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => {
-                            const next = new Set(selectedApps);
-                            for (const e of filteredDetectedApps) next.add(e.process);
-                            setSelectedApps(next);
-                          }} data-tool="command"
+                          onClick={drag.selectAllFiltered} data-tool="command"
                         >
                           全选当前
                         </button>
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => setSelectedApps(new Set())} data-tool="command"
+                          onClick={drag.clearSelection} data-tool="command"
                         >
                           取消选择
                         </button>
@@ -483,7 +444,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
             {config.mode === 'whitelist' ? (
               <div
                 className="app-list-editor-card"
-                {...dropZoneProps('allowed', (t) => t.kind === 'allowed', false)}
+                {...drag.dropZoneProps('allowed', (t) => t.kind === 'allowed', false)}
               >
                 <div className="app-list-editor-head">
                   <div style={{ minWidth: 0 }}>
@@ -574,10 +535,10 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       title={`${app}${!isRemoteManaged ? ' · 可拖拽排序或移至其他分组' : ''}`}
                       data-drop-app={app}
                       data-drop-app-zone="allowed"
-                      data-dragging={isChipDragging(app, 'allowed') ? 'true' : undefined}
-                      data-drop-before={isDropBefore('allowed', app) ? 'true' : undefined}
-                      onPointerDown={(e) => startChipDrag(e, app, { kind: 'allowed' })}
-                      onContextMenu={(e) => openAppContextMenu(e, app, { kind: 'allowed' })} data-tool="command"
+                      data-dragging={drag.isChipDragging(app, 'allowed') ? 'true' : undefined}
+                      data-drop-before={drag.isDropBefore('allowed', app) ? 'true' : undefined}
+                      onPointerDown={(e) => drag.startChipDrag(e, app, { kind: 'allowed' })}
+                      onContextMenu={(e) => drag.openContextMenu(e, app, { kind: 'allowed' })} data-tool="command"
                     >
                       {!isRemoteManaged && <GripVertical size={11} className="rule-grip" />}
                       {formatAppLabel(app)}
@@ -585,7 +546,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         <button
                           type="button"
                           aria-label={`移除不限时应用 ${app}`}
-                          onClick={() => handleRemoveAllowedApp(app)} data-tool="command"
+                          onClick={() => apps.handleRemoveAllowedApp(app)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -599,7 +560,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     style={{ display: 'flex', gap: 8 }}
                     onSubmit={(e) => {
                       e.preventDefault();
-                      handleAddAllowedApp(newAllowedApp);
+                      if (apps.handleAddAllowedApp(newAllowedApp)) setNewAllowedApp('');
                     }}
                   >
                     <input
@@ -622,10 +583,10 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
             ) : (
               <div
                 className="app-list-editor-card"
-                {...dropZoneProps(
+                {...drag.dropZoneProps(
                   'patterns',
                   (t) => t.kind === 'patterns',
-                  Boolean(dragState?.allProtected),
+                  Boolean(drag.dragState?.allProtected),
                 )}
               >
                 <div className="app-list-subhead">
@@ -659,10 +620,10 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                       title={`${app}${!isRemoteManaged ? ' · 可拖拽排序或移至其他分组' : ''}`}
                       data-drop-app={app}
                       data-drop-app-zone="patterns"
-                      data-dragging={isChipDragging(app, 'patterns') ? 'true' : undefined}
-                      data-drop-before={isDropBefore('patterns', app) ? 'true' : undefined}
-                      onPointerDown={(e) => startChipDrag(e, app, { kind: 'patterns' })}
-                      onContextMenu={(e) => openAppContextMenu(e, app, { kind: 'patterns' })} data-tool="command"
+                      data-dragging={drag.isChipDragging(app, 'patterns') ? 'true' : undefined}
+                      data-drop-before={drag.isDropBefore('patterns', app) ? 'true' : undefined}
+                      onPointerDown={(e) => drag.startChipDrag(e, app, { kind: 'patterns' })}
+                      onContextMenu={(e) => drag.openContextMenu(e, app, { kind: 'patterns' })} data-tool="command"
                     >
                       {!isRemoteManaged && <GripVertical size={11} className="rule-grip" />}
                       {formatAppLabel(app)}
@@ -670,7 +631,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                         <button
                           type="button"
                           aria-label={`移除受限应用 ${app}`}
-                          onClick={() => handleRemovePatternApp(app)} data-tool="command"
+                          onClick={() => apps.handleRemovePatternApp(app)} data-tool="command"
                         >
                           <X size={11} />
                         </button>
@@ -684,7 +645,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                     style={{ display: 'flex', gap: 8 }}
                     onSubmit={(e) => {
                       e.preventDefault();
-                      handleAddPatternApp(newPatternApp);
+                      if (apps.handleAddPatternApp(newPatternApp)) setNewPatternApp('');
                     }}
                   >
                     <input
@@ -713,7 +674,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                   type="button"
                   className="btn btn-primary btn-sm"
                   {...newGroupDrop}
-                  onClick={() => setShowNewGroupForm(true)} data-tool="command"
+                  onClick={apps.openNewGroupModal} data-tool="command"
                 >
                   <Plus size={13} />
                   新建应用组
@@ -726,7 +687,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                 <div className="empty-subtle-box">
                   <span>尚未配置任何应用管控分组</span>
                   {!isRemoteManaged && (
-                    <button type="button" className="btn btn-sm" onClick={() => setShowNewGroupForm(true)} data-tool="command">
+                    <button type="button" className="btn btn-sm" onClick={apps.openNewGroupModal} data-tool="command">
                       <Plus size={13} />
                       添加应用组
                     </button>
@@ -737,20 +698,20 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
               {config.appGroups.map((group) => {
                 const { cap, used, balance } = groupBudget(group, activeGrant, policyDigest);
                 const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 100;
-                const isEditing = !isRemoteManaged && editingGroupId === group.id;
+                const isEditing = !isRemoteManaged && apps.editingGroupId === group.id;
                 const groupZoneKey = `group:${group.id}`;
 
                 return (
                   <div
                     key={group.id}
                     data-group-card-id={group.id}
-                    data-just-created={justCreatedGroupId === group.id ? 'true' : undefined}
+                    data-just-created={apps.justCreatedGroupId === group.id ? 'true' : undefined}
                     className="group-item rule-group-card-enter"
                     data-editing={isEditing ? 'true' : undefined}
-                    {...dropZoneProps(
+                    {...drag.dropZoneProps(
                       groupZoneKey,
                       (t) => t.kind === 'group' && t.groupId === group.id,
-                      Boolean(dragState?.allProtected),
+                      Boolean(drag.dragState?.allProtected),
                     )}
                   >
                     <div className="group-top">
@@ -803,13 +764,13 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                             title={`${app}${!isRemoteManaged ? ' · 可拖拽排序或拖入其他分组' : ''}`}
                             data-drop-app={app}
                             data-drop-app-zone={groupZoneKey}
-                            data-dragging={isChipDragging(app, 'group', group.id) ? 'true' : undefined}
-                            data-drop-before={isDropBefore('group', app, group.id) ? 'true' : undefined}
+                            data-dragging={drag.isChipDragging(app, 'group', group.id) ? 'true' : undefined}
+                            data-drop-before={drag.isDropBefore('group', app, group.id) ? 'true' : undefined}
                             onPointerDown={(e) =>
-                              startChipDrag(e, app, { kind: 'group', groupId: group.id })
+                              drag.startChipDrag(e, app, { kind: 'group', groupId: group.id })
                             }
                             onContextMenu={(e) =>
-                              openAppContextMenu(e, app, { kind: 'group', groupId: group.id })
+                              drag.openContextMenu(e, app, { kind: 'group', groupId: group.id })
                             } data-tool="command"
                           >
                             {!isRemoteManaged && <GripVertical size={10} className="rule-grip" />}
@@ -818,7 +779,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                               <button
                                 type="button"
                                 aria-label={`从 ${group.label} 移除 ${app}`}
-                                onClick={() => handleRemoveGroupApp(group, app)} data-tool="command"
+                                onClick={() => apps.handleRemoveGroupApp(group, app)} data-tool="command"
                               >
                                 <X size={10} />
                               </button>
@@ -844,9 +805,9 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 title="完成编辑并保留更改到草稿"
                                 onClick={() => {
                                   if (editingLabel.trim() && editingLabel.trim() !== group.label) {
-                                    handleGroupMetaChange(group, { label: editingLabel });
+                                    apps.handleGroupMetaChange(group, { label: editingLabel });
                                   }
-                                  handleFinishEditGroup();
+                                  apps.handleFinishEditGroup();
                                 }} data-tool="command"
                               >
                                 <Check size={12} />
@@ -856,7 +817,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 type="button"
                                 className="btn btn-sm btn-ghost"
                                 title="取消本次编辑并还原"
-                                onClick={() => handleCancelEditGroup(group)} data-tool="command"
+                                onClick={() => apps.handleCancelEditGroup(group)} data-tool="command"
                               >
                                 取消
                               </button>
@@ -866,7 +827,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                               type="button"
                               className="btn btn-sm"
                               title="编辑分组应用与时段"
-                              onClick={() => handleStartEditGroup(group)} data-tool="command"
+                              onClick={() => apps.handleStartEditGroup(group)} data-tool="command"
                             >
                               <Pencil size={12} />
                               编辑
@@ -875,14 +836,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() => handleGroupMinutesChange(group, -5)} data-tool="command"
+                            onClick={() => apps.handleGroupMinutesChange(group, -5)} data-tool="command"
                           >
                             -5m
                           </button>
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() => handleGroupMinutesChange(group, 5)} data-tool="command"
+                            onClick={() => apps.handleGroupMinutesChange(group, 5)} data-tool="command"
                           >
                             +5m
                           </button>
@@ -893,7 +854,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 className="btn btn-sm rule-btn-danger"
                                 onClick={() => {
                                   setConfirmDeleteGroupId(null);
-                                  handleDeleteGroup(group);
+                                  apps.handleDeleteGroup(group);
                                 }} data-tool="command"
                               >
                                 确认删除
@@ -937,7 +898,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                   onChange={(e) => setEditingLabel(e.target.value)}
                                   onBlur={() => {
                                     if (editingLabel.trim()) {
-                                      handleGroupMetaChange(group, { label: editingLabel });
+                                      apps.handleGroupMetaChange(group, { label: editingLabel });
                                     } else {
                                       setEditingLabel(group.label);
                                     }
@@ -946,7 +907,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                     if (e.key === 'Enter') {
                                       e.preventDefault();
                                       if (editingLabel.trim()) {
-                                        handleGroupMetaChange(group, { label: editingLabel });
+                                        apps.handleGroupMetaChange(group, { label: editingLabel });
                                       }
                                     }
                                   }} data-tool="settings"
@@ -963,7 +924,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                       aria-pressed={group.color === swatch}
                                       className={`app-change-color-dot${group.color === swatch ? ' active' : ''}`}
                                       style={{ background: swatch }}
-                                      onClick={() => handleGroupMetaChange(group, { color: swatch })} data-tool="command"
+                                      onClick={() => apps.handleGroupMetaChange(group, { color: swatch })} data-tool="command"
                                     />
                                   ))}
                                 </div>
@@ -986,14 +947,14 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                   const nextVal = Number(e.target.value);
                                   setSliderPreview({ groupId: group.id, minutes: nextVal });
                                   if (sliderDraggingRef.current !== group.id) {
-                                    handleGroupMinutesSet(group, nextVal);
+                                    apps.handleGroupMinutesSet(group, nextVal);
                                   }
                                 }}
                                 onPointerUp={() => {
                                   if (sliderDraggingRef.current === group.id) {
                                     sliderDraggingRef.current = null;
                                     if (sliderPreview?.groupId === group.id) {
-                                      handleGroupMinutesSet(group, sliderPreview.minutes);
+                                      apps.handleGroupMinutesSet(group, sliderPreview.minutes);
                                       setSliderPreview(null);
                                     }
                                   }
@@ -1004,7 +965,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 }}
                                 onBlur={() => {
                                   if (sliderPreview?.groupId === group.id) {
-                                    handleGroupMinutesSet(group, sliderPreview.minutes);
+                                    apps.handleGroupMinutesSet(group, sliderPreview.minutes);
                                     setSliderPreview(null);
                                   }
                                   sliderDraggingRef.current = null;
@@ -1022,7 +983,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 className="text-input mono"
                                 style={{ height: 34, fontSize: 12.5 }}
                                 value={group.start}
-                                onChange={(e) => handleGroupWindowChange(group, 'start', e.target.value)} data-tool="settings"
+                                onChange={(e) => apps.handleGroupWindowChange(group, 'start', e.target.value)} data-tool="settings"
                               />
                               <span style={{ color: 'var(--ink-tertiary)' }}>–</span>
                               <input
@@ -1031,7 +992,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                                 className="text-input mono"
                                 style={{ height: 34, fontSize: 12.5 }}
                                 value={group.end}
-                                onChange={(e) => handleGroupWindowChange(group, 'end', e.target.value)} data-tool="settings"
+                                onChange={(e) => apps.handleGroupWindowChange(group, 'end', e.target.value)} data-tool="settings"
                               />
                             </div>
 
@@ -1039,7 +1000,7 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
                               style={{ display: 'flex', gap: 8 }}
                               onSubmit={(e) => {
                                 e.preventDefault();
-                                handleAddGroupApp(group, newGroupMemberApp);
+                                if (apps.handleAddGroupApp(group, newGroupMemberApp)) setNewGroupMemberApp('');
                               }}
                             >
                               <input
@@ -1066,28 +1027,28 @@ export function RulesAppSection({ c, feedback }: { c: RulesController; feedback:
               })}
             </div>
 
-            {isDragging && dragState && createPortal(
+            {drag.isDragging && drag.dragState && createPortal(
               <div className="rule-drop-banner" role="status" aria-live="polite">
                 <GripVertical size={13} />
-                {dragInvalid
-                  ? `受保护进程无法移入此区域（${dragState.protectionReason}）`
-                  : dragState.target?.kind === 'allowed'
-                    ? `松开将 ${dragState.label} 设为不限时`
-                    : dragState.target?.kind === 'patterns'
-                      ? `松开将 ${dragState.label} 加入受限清单`
-                      : dragState.target?.kind === 'detected'
-                        ? `松开将 ${dragState.label} 从原分组/清单移出`
-                        : dragState.target?.kind === 'new-group'
-                          ? `松开用 ${dragState.label} 新建应用组`
-                          : dragState.target?.kind === 'group'
-                            ? `松开移入「${config.appGroups.find((g) => g.id === (dragState.target as { groupId: string }).groupId)?.label || '目标分组'}」`
-                            : `正在拖动 ${dragState.label} · 移至分组、清单或「新建应用组」后松开`}
+                {drag.dragInvalid
+                  ? `受保护进程无法移入此区域（${drag.dragState.protectionReason}）`
+                  : drag.dragState.target?.kind === 'allowed'
+                    ? `松开将 ${drag.dragState.label} 设为不限时`
+                    : drag.dragState.target?.kind === 'patterns'
+                      ? `松开将 ${drag.dragState.label} 加入受限清单`
+                      : drag.dragState.target?.kind === 'detected'
+                        ? `松开将 ${drag.dragState.label} 从原分组/清单移出`
+                        : drag.dragState.target?.kind === 'new-group'
+                          ? `松开用 ${drag.dragState.label} 新建应用组`
+                          : drag.dragState.target?.kind === 'group'
+                            ? `松开移入「${config.appGroups.find((g) => g.id === (drag.dragState?.target as { groupId: string }).groupId)?.label || '目标分组'}」`
+                            : `正在拖动 ${drag.dragState.label} · 移至分组、清单或「新建应用组」后松开`}
               </div>,
               document.body,
             )}
-            {!isDragging && dragNotice && createPortal(
+            {!drag.isDragging && drag.dragNotice && createPortal(
               <div className="rule-drag-notice" role="alert">
-                {dragNotice}
+                {drag.dragNotice}
               </div>,
               document.body,
             )}

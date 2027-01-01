@@ -7,8 +7,16 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { signTempGrant } from './crypto.mjs';
+import {
+  applyAppRule,
+  applyCurfewUpdate,
+  applyDomainRule,
+  applyGroupUpdate,
+  applyMoveAppsToGroup,
+  applyTasksUpdate,
+} from './policy-mutations.mjs';
 import { createPaSigner, getDefaultPaKeysDir } from './pa-signer.mjs';
-import { normalizeDomainList, normalizeProcessName, normalizeTasks, parseClockMinutes, RECOGNIZED_BROWSERS } from './policy.mjs';
+import { normalizeDomainList, normalizeProcessName, RECOGNIZED_BROWSERS } from './policy.mjs';
 import { VIGIL_PROTOCOL_VERSION, evaluateComponentVersion } from './version.mjs';
 import { COMPANION_HEARTBEAT_INTERVAL_MS, DEFAULT_BRIDGE_PORT, DEFAULT_SERVER_URL } from './limits.js';
 
@@ -721,26 +729,12 @@ async function runTool(name, args = {}) {
             'PA 独立签名模式下服务端无私钥自动恢复策略，无法使用服务端定时拦截；请手动签发拦截并在到期后解除，或切回服务端签名模式。',
           );
         }
-        if (!['allow', 'block', 'unallow', 'unblock'].includes(args.action)) {
-          throw new Error(`无效域名操作：${args.action}`);
-        }
-        const [cleanDomain] = normalizeDomainList([String(args.domain || '')]);
-        if (!cleanDomain) throw new Error('无效域名');
         result = await publishPaSignedPolicyMutation(
           (p) => {
-            if (args.action === 'allow') {
-              p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
-              if (!p.allowedDomains.includes(cleanDomain)) p.allowedDomains.push(cleanDomain);
-            } else if (args.action === 'block') {
-              p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
-              if (!p.blockedDomains.includes(cleanDomain)) p.blockedDomains.push(cleanDomain);
-            } else if (args.action === 'unallow') {
-              p.allowedDomains = p.allowedDomains.filter((d) => d !== cleanDomain);
-            } else if (args.action === 'unblock') {
-              p.blockedDomains = p.blockedDomains.filter((d) => d !== cleanDomain);
-            }
+            const mutated = applyDomainRule(p, { action: args.action, domain: args.domain });
+            if (!mutated.ok) throw new Error(mutated.error);
           },
-          `网站规则更新 · ${cleanDomain} (${args.action})`,
+          `网站规则更新 · ${normalizeDomainList([String(args.domain || '')])[0]} (${args.action})`,
         );
       } else {
         result = await callAdmin('POST', '/api/admin/domain', {
@@ -859,19 +853,8 @@ async function runTool(name, args = {}) {
       if (signer) {
         res = await publishPaSignedPolicyMutation(
           (p) => {
-            const dest = toShared ? null : p.appGroups.find((g) => g.id === target);
-            if (!toShared && !dest) throw new Error(`未找到应用组 ${target}`);
-            for (const g of p.appGroups) {
-              if (!dest || g.id !== dest.id) {
-                g.apps = g.apps.filter((a) => !cleanApps.includes(normalizeProcessName(a)));
-              }
-            }
-            if (dest) {
-              p.allowed = p.allowed.filter((a) => !cleanApps.includes(normalizeProcessName(a)));
-              for (const a of cleanApps) {
-                if (!dest.apps.some((x) => normalizeProcessName(x) === a)) dest.apps.push(a);
-              }
-            }
+            const mutated = applyMoveAppsToGroup(p, { apps: cleanApps, groupId: target });
+            if (!mutated.ok) throw new Error(mutated.error);
           },
           `移动应用分组 · ${cleanApps.join(', ')}`,
           `目标：${toShared ? '共享额度池' : target}`,
@@ -884,17 +867,18 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_set_tasks': {
-      const tasks = normalizeTasks(args.tasks);
+      let tasks = [];
       let res;
       if (signer) {
         res = await publishPaSignedPolicyMutation(
           (p) => {
-            p.tasks = tasks;
+            tasks = applyTasksUpdate(p, args.tasks).tasks;
           },
           '更新今日学习计划清单',
-          tasks.length ? tasks.join(' · ') : '已清空学习清单',
+          Array.isArray(args.tasks) && args.tasks.length ? '已更新学习清单' : '已清空学习清单',
         );
       } else {
+        tasks = applyTasksUpdate({}, args.tasks).tasks;
         res = await callAdmin('POST', '/api/admin/tasks', { tasks });
       }
       const replyResult = await maybeSendReply(args);
@@ -949,17 +933,8 @@ async function runTool(name, args = {}) {
       if (signer) {
         return publishPaSignedPolicyMutation(
           (p) => {
-            const nextCurfew = { ...p.curfew };
-            if (args.enabled !== undefined) nextCurfew.enabled = Boolean(args.enabled);
-            for (const f of ['weekdayStart', 'weekendStart', 'end']) {
-              if (args[f] !== undefined) {
-                if (typeof args[f] !== 'string' || parseClockMinutes(args[f]) < 0) {
-                  throw new Error(`无效的宵禁时间 ${f}（需 HH:mm）`);
-                }
-                nextCurfew[f] = args[f].trim();
-              }
-            }
-            p.curfew = nextCurfew;
+            const mutated = applyCurfewUpdate(p, args);
+            if (!mutated.ok) throw new Error(mutated.error);
           },
           'Personal Agent 调整了夜间休息时间',
         );
@@ -989,48 +964,22 @@ async function runTool(name, args = {}) {
     }
 
     case 'vigil_manage_app': {
-      if (!['allow', 'block', 'block_app', 'unblock_app', 'remove'].includes(args.action)) {
-        throw new Error(`无效应用操作：${args.action}`);
-      }
       const proc = normalizeProcessName(String(args.processName || ''));
-      if (!proc) throw new Error('无效进程名');
       let res;
       if (signer) {
         res = await publishPaSignedPolicyMutation((p) => {
-          if (!Array.isArray(p.blockedApps)) p.blockedApps = [];
-          const isBrowser = RECOGNIZED_BROWSERS.has(proc);
-          if (args.action === 'allow') {
-            p.patterns = p.patterns.filter((x) => normalizeProcessName(x) !== proc);
-            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
-            p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== proc) }));
-            if (!p.allowed.some((x) => normalizeProcessName(x) === proc)) p.allowed.push(proc);
-          } else if (args.action === 'block_app' || (args.action === 'block' && isBrowser)) {
-            p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
-            if (!p.blockedApps.some((x) => normalizeProcessName(x) === proc)) p.blockedApps.push(proc);
-          } else if (args.action === 'unblock_app') {
-            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
-          } else if (args.action === 'block') {
-            p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
-            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
-            const g = args.groupId ? p.appGroups.find((x) => x.id === args.groupId) : p.appGroups[0];
-            if (g) {
-              for (const other of p.appGroups) {
-                if (other.id !== g.id) {
-                  other.apps = other.apps.filter((a) => normalizeProcessName(a) !== proc);
-                }
-              }
-              if (!g.apps.some((a) => normalizeProcessName(a) === proc)) g.apps.push(proc);
-            } else if (!p.patterns.some((x) => normalizeProcessName(x) === proc)) {
-              p.patterns.push(proc);
-            }
-          } else if (args.action === 'remove') {
-            p.allowed = p.allowed.filter((x) => normalizeProcessName(x) !== proc);
-            p.patterns = p.patterns.filter((x) => normalizeProcessName(x) !== proc);
-            p.blockedApps = p.blockedApps.filter((x) => normalizeProcessName(x) !== proc);
-            p.appGroups = p.appGroups.map((g) => ({ ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== proc) }));
-          }
-        }, `应用规则更新 · ${proc} (${args.action})`);
+          const mutated = applyAppRule(p, {
+            action: args.action,
+            processName: args.processName,
+            groupId: args.groupId,
+          });
+          if (!mutated.ok) throw new Error(mutated.error);
+        }, `应用规则更新 · ${proc || String(args.processName || '')} (${args.action})`);
       } else {
+        if (!['allow', 'block', 'block_app', 'unblock_app', 'remove'].includes(args.action)) {
+          throw new Error(`无效应用操作：${args.action}`);
+        }
+        if (!proc) throw new Error('无效进程名');
         res = await callAdmin('POST', '/api/admin/app', {
           action: args.action,
           processName: args.processName,
@@ -1044,24 +993,9 @@ async function runTool(name, args = {}) {
     case 'vigil_update_group': {
       if (signer) {
         return publishPaSignedPolicyMutation((p) => {
-          const group = p.appGroups.find((g) => g.id === args.groupId);
-          if (!group) throw new Error(`未找到应用组 ${args.groupId}`);
-          if (args.minutes !== undefined) {
-            const m = Number(args.minutes);
-            if (!Number.isFinite(m) || m < 0 || m > 1440) throw new Error('无效分钟数（0-1440）');
-            group.minutes = Math.round(m);
-          }
-          if (typeof args.start === 'string') {
-            if (parseClockMinutes(args.start) < 0) throw new Error('无效开始时间（需 HH:mm）');
-            group.start = args.start.trim();
-          }
-          if (typeof args.end === 'string') {
-            if (parseClockMinutes(args.end) < 0) throw new Error('无效结束时间（需 HH:mm）');
-            group.end = args.end.trim();
-          }
-          if (typeof args.label === 'string' && args.label.trim()) {
-            group.label = args.label.trim().slice(0, 40);
-          }
+          const { minutes, start, end, label } = args;
+          const mutated = applyGroupUpdate(p, args.groupId, { minutes, start, end, label });
+          if (!mutated.ok) throw new Error(mutated.error);
         }, `更新应用组 · ${args.groupId}`);
       }
       return callAdmin('POST', '/api/admin/group', args);

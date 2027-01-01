@@ -1,45 +1,71 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AppChangeToastPayload, ShieldOverlayPayload, WarningBannerPayload } from './sharedTypes';
+import type {
+  IpcEventChannel,
+  IpcEventMap,
+  IpcInvokeChannel,
+  IpcInvokeMap,
+  IpcSendChannel,
+  IpcSendMap,
+  ShieldRequestInput,
+} from './ipcContract';
 
-// Least-privilege preload for SHIELD and WARNING overlay windows only.
-function bufferedOverlay<T>(channel: string) {
-  let latest: T | undefined;
-  const listeners = new Set<(data: T) => void>();
-  ipcRenderer.on(channel, (_event, payload: T) => {
-    latest = payload;
-    for (const cb of listeners) cb(payload);
+// Least-privilege preload for SHIELD, WARNING, and APP-CHANGE-TOAST overlay windows only.
+function bufferedChannel<K extends IpcEventChannel>(channel: K) {
+  let latest: IpcEventMap[K] | undefined;
+  const listeners = new Set<(...args: IpcEventMap[K]) => void>();
+  ipcRenderer.on(channel, (_event, ...args: unknown[]) => {
+    const typed = args as IpcEventMap[K];
+    latest = typed;
+    for (const cb of listeners) cb(...typed);
   });
-  return (cb: (data: T) => void) => {
+  return (cb: (...args: IpcEventMap[K]) => void) => {
     listeners.add(cb);
-    if (latest !== undefined) cb(latest);
+    if (latest !== undefined) cb(...latest);
     return () => {
       listeners.delete(cb);
     };
   };
 }
 
+async function invokeClean<K extends IpcInvokeChannel>(
+  channel: K,
+  ...args: IpcInvokeMap[K]['args']
+): Promise<IpcInvokeMap[K]['result']> {
+  try {
+    return await ipcRenderer.invoke(channel, ...args);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '守护服务未响应，请重试';
+    throw new Error(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+  }
+}
+
+function sendTyped<K extends IpcSendChannel>(channel: K, ...args: IpcSendMap[K]): void {
+  ipcRenderer.send(channel, ...args);
+}
+
 const overlayApi = {
   isDesktop: true as const,
-  shieldRequest: (input: unknown) => ipcRenderer.invoke('vigil:shield-request', input),
+  shieldRequest: (input: ShieldRequestInput) => invokeClean('vigil:shield-request', input),
   shieldAction: (
     action: 'return' | 'negotiate' | 'grace' | 'emergency' | 'report',
-    targetName?: string, recordKey?:string,
-  ): Promise<void> => ipcRenderer.invoke('vigil:shield-action', { action, targetName, recordKey }),
+    targetName?: string,
+    recordKey?: string,
+  ): Promise<void> => invokeClean('vigil:shield-action', { action, targetName, recordKey }),
   resizeWarning: (dims: { width: number; height: number; edge?: 'center' | 'left' | 'right' }): void => {
-    ipcRenderer.send('warning:resize', dims);
+    sendTyped('warning:resize', dims);
   },
-  copyText: (text: string): Promise<void> => ipcRenderer.invoke('vigil:copy-text', text),
-  onShieldData: bufferedOverlay<ShieldOverlayPayload>('shield:data'),
-  onWarningData: bufferedOverlay<WarningBannerPayload>('warning:data'),
-  onWarningFold: bufferedOverlay<boolean>('warning:fold'),
-  onAppChangeToastData: bufferedOverlay<AppChangeToastPayload>('app-change-toast:data'),
+  copyText: (text: string): Promise<void> => invokeClean('vigil:copy-text', text),
+  onShieldData: bufferedChannel('shield:data'),
+  onWarningData: bufferedChannel('warning:data'),
+  onWarningFold: bufferedChannel('warning:fold'),
+  onAppChangeToastData: bufferedChannel('app-change-toast:data'),
   appChangeToastAction: (action: 'edit' | 'dismiss' | 'later'): Promise<void> =>
-    ipcRenderer.invoke('vigil:app-change-toast-action', { action }),
+    invokeClean('vigil:app-change-toast-action', { action }),
   resizeAppChangeToast: (dims: { width: number; height: number }): void => {
-    ipcRenderer.send('app-change-toast:resize', dims);
+    sendTyped('app-change-toast:resize', dims);
   },
   setAppChangeToastHover: (hovering: boolean): void => {
-    ipcRenderer.send('app-change-toast:hover', hovering);
+    sendTyped('app-change-toast:hover', hovering);
   },
 };
 

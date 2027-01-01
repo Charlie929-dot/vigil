@@ -5,16 +5,20 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
   buildUsageSummary,
+  compileNavigationPolicy,
   createAgentLockPolicy,
   createFocusStudyPolicy,
   createLightBlacklistPolicy,
   decodeRevokeToken,
+  domainMatches,
+  extractHostname,
   GLOBAL_EMERGENCY_TARGET,
   evaluatePolicy,
   isAssistantHost,
   isCurfewActiveAt,
   nextCurfewStart,
   normalizeDomainList,
+  sanitizeDomainList,
   serializeAgentLockConfig,
 } from './policy.mjs';
 import { evaluatePolicy as preview, parseAgentLockConfig } from '../src/engine/policy';
@@ -24,7 +28,7 @@ import { SyncEngine } from '../electron/sync';
 import { verifyGroupGrantLocally } from '../electron/trustStore';
 import { signBonusGrant, signRevokeToken, signTempGrant, signText, verifyGroupGrantToken } from './crypto.mjs';
 import { VigilStore } from './store.mjs';
-import { compileDnrPolicy, compileTemporaryDnrRules } from '../extension/policy.js';
+import { compileDnrPolicy, compileTemporaryDnrRules, sanitizeDomains } from '../extension/policy.js';
 import { BrowserBridgeServer } from '../electron/browserBridge';
 
 let dir;
@@ -580,5 +584,59 @@ describe('Hush-inspired app control, protected OS processes, and PA-offline shie
     expect(presentedShields).toHaveLength(2);
     expect(presentedShields[1].agentOnline).toBe(true);
     expect(presentedShields[1].agentStatusText).toContain('外部助手在线');
+  });
+
+  it('keeps server/policy.js and extension/policy.js domain normalization and compileNavigationPolicy aligned', () => {
+    const corpus = [
+      'Example.COM.',
+      'sub.example.org',
+      'localhost',
+      '127.0.0.1',
+      '[::1]',
+      '::1',
+      '2001:DB8::1',
+      '[2001:db8:0:0::1]',
+      'bad host',
+      'evil.com/path',
+      'evil.com:8080',
+      '*.wildcard.com',
+      '[not-ipv6]',
+      '',
+      null,
+    ];
+    expect(sanitizeDomainList(corpus)).toEqual(sanitizeDomains(corpus));
+    expect(normalizeDomainList(['[::1]', '2001:DB8::1', 'https://www.Example.com/a'])).toEqual([
+      '[::1]',
+      '[2001:db8::1]',
+      'example.com',
+    ]);
+    expect(extractHostname('2001:DB8::1')).toBe('[2001:db8::1]');
+    expect(domainMatches('[::1]', '[::1]')).toBe(true);
+    expect(domainMatches('[::1]', '[::2]')).toBe(false);
+
+    const policy = createAgentLockPolicy('PA');
+    policy.curfew.enabled = true;
+    policy.curfew.weekdayStart = '23:00';
+    policy.curfew.end = '07:00';
+    policy.assistantDomains = ['assistant.example', '[::1]'];
+    policy.allowedDomains = ['docs.example'];
+    policy.blockedDomains = ['video.example', 'assistant.example'];
+    const nav = compileNavigationPolicy(policy, {
+      onboardingDone: true,
+      browserName: 'chrome',
+      minuteOfDay: 23 * 60 + 30,
+      dayOfWeek: 3,
+      nowMs: 1_000,
+      tempGrants: [
+        { id: 't1', kind: 'domain', targets: ['urgent.example'], expiresAt: 60_000, bypassCurfew: true },
+        { id: 't2', kind: 'domain', targets: ['day.example'], expiresAt: 60_000, bypassCurfew: false },
+      ],
+    });
+    expect(nav.access).toBe('curfew');
+    expect(nav.curfewBypass).toEqual(['urgent.example']);
+    expect(nav.tempAllow).toEqual(['urgent.example']);
+    expect(nav.assistant).toEqual(['assistant.example', '[::1]']);
+    expect(nav.deny).toEqual(['video.example']);
+    expect(compileDnrPolicy(nav).rules.length).toBeGreaterThan(0);
   });
 });

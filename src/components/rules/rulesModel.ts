@@ -8,6 +8,7 @@ import { normalizeDomainInput } from '../../engine/setupGuides';
 import { isProtectedRestrictedApp } from '../../engine/appChangeRules';
 import type { ReactNode } from 'react';
 import type {
+  AppGroup,
   DesktopRuntimeStatus,
   DetectedAppInfo,
   DetectedAppSource,
@@ -344,6 +345,298 @@ export type AppRecordTarget =
   | { kind: 'patterns' }
   | { kind: 'group'; groupId: string };
 
+function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function normalizeAppList(rawApps: readonly string[]): string[] {
+  return Array.from(new Set(rawApps.map((a) => normalizeProcessName(a)).filter(Boolean)));
+}
+
+export function splitProtectedApps(rawApps: readonly string[]): { valid: string[]; skipped: string[] } {
+  const valid: string[] = [];
+  const skipped: string[] = [];
+  for (const app of normalizeAppList(rawApps)) {
+    if (isProtectedRestrictedApp(app).protectedApp) skipped.push(app);
+    else valid.push(app);
+  }
+  return { valid, skipped };
+}
+
+/**
+ * Move or add app(s) into `allowed` (unlimited whitelist).
+ * Enforces mutual exclusion: removes those apps from `patterns` and every `appGroup`.
+ */
+export function moveAppsToAllowed(
+  policy: PolicyConfig,
+  rawApps: readonly string[],
+  beforeApp?: string,
+): { policy: PolicyConfig; changed: boolean } {
+  const cleanList = normalizeAppList(rawApps);
+  if (!cleanList.length) return { policy, changed: false };
+  const moveSet = new Set(cleanList);
+  let nextAllowed = [...policy.allowed];
+  if (cleanList.length === 1 && beforeApp) {
+    nextAllowed = insertInOrder(nextAllowed, cleanList[0], beforeApp);
+  } else {
+    for (const a of cleanList) {
+      if (!nextAllowed.some((x) => normalizeProcessName(x) === a)) {
+        nextAllowed.push(a);
+      }
+    }
+  }
+  const nextPatterns = policy.patterns.filter((p) => !moveSet.has(normalizeProcessName(p)));
+  let groupsChanged = false;
+  const nextGroups = policy.appGroups.map((g) => {
+    const filtered = g.apps.filter((a) => !moveSet.has(normalizeProcessName(a)));
+    if (filtered.length !== g.apps.length) {
+      groupsChanged = true;
+      return { ...g, apps: filtered };
+    }
+    return g;
+  });
+  const changed =
+    !arraysEqual(policy.allowed, nextAllowed) ||
+    nextPatterns.length !== policy.patterns.length ||
+    groupsChanged;
+  if (!changed) return { policy, changed: false };
+  return {
+    policy: {
+      ...policy,
+      allowed: nextAllowed,
+      patterns: nextPatterns,
+      appGroups: nextGroups,
+    },
+    changed: true,
+  };
+}
+
+/**
+ * Move or add app(s) into `patterns` (restricted blacklist).
+ * Skips protected browser/system apps and removes accepted apps from `allowed`.
+ */
+export function moveAppsToPatterns(
+  policy: PolicyConfig,
+  rawApps: readonly string[],
+  beforeApp?: string,
+): { policy: PolicyConfig; valid: string[]; skipped: string[]; changed: boolean } {
+  const { valid, skipped } = splitProtectedApps(rawApps);
+  if (!valid.length) return { policy, valid: [], skipped, changed: false };
+  const moveSet = new Set(valid);
+  let nextPatterns = [...policy.patterns];
+  if (valid.length === 1 && beforeApp) {
+    nextPatterns = insertInOrder(nextPatterns, valid[0], beforeApp);
+  } else {
+    for (const a of valid) {
+      if (!nextPatterns.some((x) => normalizeProcessName(x) === a)) {
+        nextPatterns.push(a);
+      }
+    }
+  }
+  const nextAllowed = policy.allowed.filter((a) => !moveSet.has(normalizeProcessName(a)));
+  const changed =
+    !arraysEqual(policy.patterns, nextPatterns) ||
+    nextAllowed.length !== policy.allowed.length;
+  if (!changed) return { policy, valid, skipped, changed: false };
+  return {
+    policy: {
+      ...policy,
+      allowed: nextAllowed,
+      patterns: nextPatterns,
+    },
+    valid,
+    skipped,
+    changed: true,
+  };
+}
+
+/**
+ * Move or add app(s) into a target `appGroup`.
+ * Skips protected browser/system apps, removes accepted apps from `allowed`
+ * and from all other `appGroups` so each app belongs to at most one group.
+ */
+export function moveAppsToGroup(
+  policy: PolicyConfig,
+  groupId: string,
+  rawApps: readonly string[],
+  beforeApp?: string,
+): { policy: PolicyConfig; valid: string[]; skipped: string[]; changed: boolean } {
+  const { valid, skipped } = splitProtectedApps(rawApps);
+  if (!valid.length || !policy.appGroups.some((g) => g.id === groupId)) {
+    return { policy, valid, skipped, changed: false };
+  }
+  const moveSet = new Set(valid);
+  const nextAllowed = policy.allowed.filter((a) => !moveSet.has(normalizeProcessName(a)));
+  let groupsChanged = false;
+  const nextGroups = policy.appGroups.map((g) => {
+    if (g.id !== groupId) {
+      const filtered = g.apps.filter((a) => !moveSet.has(normalizeProcessName(a)));
+      if (filtered.length !== g.apps.length) {
+        groupsChanged = true;
+        return { ...g, apps: filtered };
+      }
+      return g;
+    }
+    let nextApps: string[];
+    if (valid.length === 1 && beforeApp) {
+      nextApps = insertInOrder(g.apps, valid[0], beforeApp);
+    } else {
+      nextApps = [...g.apps];
+      for (const a of valid) {
+        if (!nextApps.some((x) => normalizeProcessName(x) === a)) {
+          nextApps.push(a);
+        }
+      }
+    }
+    if (!arraysEqual(g.apps, nextApps)) {
+      groupsChanged = true;
+      return { ...g, apps: nextApps };
+    }
+    return g;
+  });
+  const changed = nextAllowed.length !== policy.allowed.length || groupsChanged;
+  if (!changed) return { policy, valid, skipped, changed: false };
+  return {
+    policy: {
+      ...policy,
+      allowed: nextAllowed,
+      appGroups: nextGroups,
+    },
+    valid,
+    skipped,
+    changed: true,
+  };
+}
+
+/**
+ * Remove app(s) from their origin container (`allowed`, `patterns`, a specific `group`,
+ * or all containers when `origin.kind === 'detected'`).
+ * When removing from a group, also cleans `patterns` for apps no longer in any group.
+ */
+export function removeAppsFromOrigin(
+  policy: PolicyConfig,
+  rawApps: readonly string[],
+  origin: DragOrigin,
+): { policy: PolicyConfig; changed: boolean } {
+  const cleanList = normalizeAppList(rawApps);
+  if (!cleanList.length) return { policy, changed: false };
+  const removeSet = new Set(cleanList);
+
+  if (origin.kind === 'allowed') {
+    const nextAllowed = policy.allowed.filter((a) => !removeSet.has(normalizeProcessName(a)));
+    if (nextAllowed.length === policy.allowed.length) return { policy, changed: false };
+    return { policy: { ...policy, allowed: nextAllowed }, changed: true };
+  }
+
+  if (origin.kind === 'patterns') {
+    const nextPatterns = policy.patterns.filter((p) => !removeSet.has(normalizeProcessName(p)));
+    if (nextPatterns.length === policy.patterns.length) return { policy, changed: false };
+    return { policy: { ...policy, patterns: nextPatterns }, changed: true };
+  }
+
+  if (origin.kind === 'group') {
+    let groupsChanged = false;
+    const nextGroups = policy.appGroups.map((g) => {
+      if (g.id !== origin.groupId) return g;
+      const filtered = g.apps.filter((a) => !removeSet.has(normalizeProcessName(a)));
+      if (filtered.length !== g.apps.length) {
+        groupsChanged = true;
+        return { ...g, apps: filtered };
+      }
+      return g;
+    });
+    const stillInAnyGroup = new Set(
+      nextGroups.flatMap((g) => g.apps.map((a) => normalizeProcessName(a))),
+    );
+    const nextPatterns = policy.patterns.filter((p) => {
+      const c = normalizeProcessName(p);
+      return !removeSet.has(c) || stillInAnyGroup.has(c);
+    });
+    const changed = groupsChanged || nextPatterns.length !== policy.patterns.length;
+    if (!changed) return { policy, changed: false };
+    return {
+      policy: {
+        ...policy,
+        patterns: nextPatterns,
+        appGroups: nextGroups,
+      },
+      changed: true,
+    };
+  }
+
+  const nextAllowed = policy.allowed.filter((a) => !removeSet.has(normalizeProcessName(a)));
+  const nextPatterns = policy.patterns.filter((p) => !removeSet.has(normalizeProcessName(p)));
+  let groupsChanged = false;
+  const nextGroups = policy.appGroups.map((g) => {
+    const filtered = g.apps.filter((a) => !removeSet.has(normalizeProcessName(a)));
+    if (filtered.length !== g.apps.length) {
+      groupsChanged = true;
+      return { ...g, apps: filtered };
+    }
+    return g;
+  });
+  const changed =
+    nextAllowed.length !== policy.allowed.length ||
+    nextPatterns.length !== policy.patterns.length ||
+    groupsChanged;
+  if (!changed) return { policy, changed: false };
+  return {
+    policy: {
+      ...policy,
+      allowed: nextAllowed,
+      patterns: nextPatterns,
+      appGroups: nextGroups,
+    },
+    changed: true,
+  };
+}
+
+/**
+ * Append a new app group while enforcing mutual exclusion:
+ * strips the group's apps from `allowed` and all existing `appGroups`.
+ */
+export function createAppGroupInPolicy(policy: PolicyConfig, group: AppGroup): PolicyConfig {
+  const cleanApps = normalizeAppList(group.apps);
+  const appSet = new Set(cleanApps);
+  return {
+    ...policy,
+    allowed: policy.allowed.filter((a) => !appSet.has(normalizeProcessName(a))),
+    appGroups: [
+      ...policy.appGroups.map((g) => ({
+        ...g,
+        apps: g.apps.filter((a) => !appSet.has(normalizeProcessName(a))),
+      })),
+      { ...group, apps: cleanApps },
+    ],
+  };
+}
+
+/**
+ * Delete an app group and clean up any of its apps from `patterns`
+ * that are not still referenced by another remaining group.
+ */
+export function deleteAppGroupFromPolicy(policy: PolicyConfig, groupId: string): PolicyConfig {
+  const target = policy.appGroups.find((g) => g.id === groupId);
+  if (!target) return policy;
+  const remainingGroups = policy.appGroups.filter((g) => g.id !== groupId);
+  const stillInOtherGroup = new Set(
+    remainingGroups.flatMap((g) => g.apps.map((a) => normalizeProcessName(a))),
+  );
+  const removedApps = new Set(target.apps.map((a) => normalizeProcessName(a)));
+  return {
+    ...policy,
+    patterns: policy.patterns.filter((p) => {
+      const clean = normalizeProcessName(p);
+      return !removedApps.has(clean) || stillInOtherGroup.has(clean);
+    }),
+    appGroups: remainingGroups,
+  };
+}
+
 export function addAppToPolicyTarget(
   policy: PolicyConfig,
   target: AppRecordTarget,
@@ -353,43 +646,17 @@ export function addAppToPolicyTarget(
   if (!clean || QUICK_PICK_EXCLUDED_PROCS.has(clean)) return { policy, added: false };
   if (target.kind === 'allowed') {
     if (policy.allowed.some((a) => normalizeProcessName(a) === clean)) return { policy, added: false };
-    return {
-      policy: {
-        ...policy,
-        allowed: [...policy.allowed, clean],
-        patterns: policy.patterns.filter((p) => normalizeProcessName(p) !== clean),
-        appGroups: policy.appGroups.map((g) => ({
-          ...g,
-          apps: g.apps.filter((a) => normalizeProcessName(a) !== clean),
-        })),
-      },
-      added: true,
-    };
+    const { policy: next, changed } = moveAppsToAllowed(policy, [clean]);
+    return { policy: next, added: changed };
   }
   if (isProtectedRestrictedApp(clean).protectedApp) return { policy, added: false };
   if (target.kind === 'patterns') {
     if (policy.patterns.some((p) => normalizeProcessName(p) === clean)) return { policy, added: false };
-    return {
-      policy: {
-        ...policy,
-        allowed: policy.allowed.filter((a) => normalizeProcessName(a) !== clean),
-        patterns: [...policy.patterns, clean],
-      },
-      added: true,
-    };
+    const { policy: next, changed } = moveAppsToPatterns(policy, [clean]);
+    return { policy: next, added: changed };
   }
   const grp = policy.appGroups.find((g) => g.id === target.groupId);
   if (!grp || grp.apps.some((a) => normalizeProcessName(a) === clean)) return { policy, added: false };
-  return {
-    policy: {
-      ...policy,
-      allowed: policy.allowed.filter((a) => normalizeProcessName(a) !== clean),
-      appGroups: policy.appGroups.map((g) =>
-        g.id === target.groupId
-          ? { ...g, apps: [...g.apps, clean] }
-          : { ...g, apps: g.apps.filter((a) => normalizeProcessName(a) !== clean) },
-      ),
-    },
-    added: true,
-  };
+  const { policy: next, changed } = moveAppsToGroup(policy, target.groupId, [clean]);
+  return { policy: next, added: changed };
 }

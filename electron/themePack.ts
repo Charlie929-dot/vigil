@@ -11,7 +11,11 @@ import {
   type ThemePackSnapshot,
 } from '../src/engine/themePack';
 import { UPDATE_SIGNING_PUBLIC_KEY_PEM, verifySignedPayload } from './updateSigning';
-import { isAllowedDownloadUrl } from './updater';
+import {
+  fetchAllowedReleaseUrl,
+  readBoundedResponseText,
+  resolveReleaseUrl,
+} from './releaseFetch';
 
 export const DEFAULT_THEME_PACK_URL =
   'https://github.com/Charlie929-dot/vigil/releases/download/themes-latest/theme-pack.json';
@@ -23,14 +27,7 @@ export function resolveThemePackUrl(
   envUrl?: string,
   isPackaged = false,
 ): { url: string; allowLoopback: boolean } {
-  if (isPackaged) {
-    return { url: DEFAULT_THEME_PACK_URL, allowLoopback: false };
-  }
-  const trimmed = String(envUrl || '').trim();
-  if (trimmed && isAllowedDownloadUrl(trimmed, true)) {
-    return { url: trimmed, allowLoopback: trimmed.startsWith('http://') };
-  }
-  return { url: DEFAULT_THEME_PACK_URL, allowLoopback: false };
+  return resolveReleaseUrl(DEFAULT_THEME_PACK_URL, envUrl, isPackaged);
 }
 
 export function verifySignedThemePack(
@@ -52,56 +49,6 @@ export function verifySignedThemePack(
   return { ...data, signature };
 }
 
-async function readBoundedText(res: Response, limit: number): Promise<string> {
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('主题包服务器返回空响应');
-  const decoder = new TextDecoder();
-  let remaining = limit;
-  let text = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    remaining -= value.byteLength;
-    if (remaining < 0) {
-      await reader.cancel().catch(() => {});
-      throw new Error('主题包体积超过 128 KiB 上限，已拒绝加载');
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-}
-
-async function fetchAllowedThemePack(
-  initialUrl: string,
-  allowLoopback: boolean,
-  send: (url: string, init: RequestInit) => Promise<Response>,
-  signal: AbortSignal,
-): Promise<Response> {
-  let currentUrl = initialUrl;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!isAllowedDownloadUrl(currentUrl, allowLoopback)) {
-      throw new Error('主题包地址不在受信任的 GitHub 发布域名白名单内，已拒绝访问');
-    }
-    const res = await send(currentUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      signal,
-      headers: {
-        Accept: 'application/json',
-        'Cache-Control': 'no-cache',
-      },
-    });
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get('location');
-      await res.body?.cancel?.().catch(() => {});
-      if (!loc) throw new Error(`主题包服务器返回无效重定向（HTTP ${res.status}）`);
-      currentUrl = new URL(loc, currentUrl).toString();
-      continue;
-    }
-    return res;
-  }
-  throw new Error('主题包重定向次数过多');
-}
-
 export interface ThemePackManagerOptions {
   cacheDir: string;
   isPackaged: boolean;
@@ -115,7 +62,7 @@ export class ThemePackManager {
   private readonly isPackaged: boolean;
   private readonly envUrl?: string;
   private readonly publicKeyPem: string;
-  private readonly send: (url: string, init: RequestInit) => Promise<Response>;
+  private readonly send?: (url: string, init: RequestInit) => Promise<Response>;
   private inflight: Promise<ThemePackSnapshot> | null = null;
 
   constructor(options: ThemePackManagerOptions) {
@@ -123,7 +70,7 @@ export class ThemePackManager {
     this.isPackaged = options.isPackaged;
     this.envUrl = options.envUrl;
     this.publicKeyPem = options.publicKeyPem ?? UPDATE_SIGNING_PUBLIC_KEY_PEM;
-    this.send = options.send ?? ((url, init) => fetch(url, init));
+    this.send = options.send;
   }
 
   private builtinSnapshot(error?: string): ThemePackSnapshot {
@@ -167,14 +114,30 @@ export class ThemePackManager {
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
       const { url, allowLoopback } = resolveThemePackUrl(this.envUrl, this.isPackaged);
-      const res = await fetchAllowedThemePack(url, allowLoopback, this.send, controller.signal);
+      const res = await fetchAllowedReleaseUrl(url, {
+        allowLoopback,
+        maxRedirects: MAX_REDIRECTS,
+        send: this.send,
+        label: '主题包',
+        init: {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'Cache-Control': 'no-cache',
+          },
+        },
+      });
       if (res.status === 404) {
         throw new Error('远端尚未发布主题包，当前使用内置壁纸。');
       }
       if (!res.ok) {
         throw new Error(`拉取主题包失败（HTTP ${res.status}）`);
       }
-      const text = await readBoundedText(res, THEME_PACK_MAX_BYTES);
+      const text = await readBoundedResponseText(res, THEME_PACK_MAX_BYTES, {
+        emptyMessage: '主题包服务器返回空响应',
+        tooLargeMessage: '主题包体积超过 128 KiB 上限，已拒绝加载',
+      });
       const verified = verifySignedThemePack(JSON.parse(text), this.publicKeyPem);
       const dir = path.dirname(this.cacheFile);
       fs.mkdirSync(dir, { recursive: true });

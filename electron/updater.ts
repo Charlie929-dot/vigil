@@ -1,3 +1,9 @@
+import {
+  fetchAllowedReleaseUrl,
+  isAllowedReleaseUrl,
+  readBoundedResponseText,
+  resolveReleaseUrl,
+} from './releaseFetch';
 import { updateScript,waitForInstaller } from './updateHandoff';
 import {
   UPDATE_SIGNING_PUBLIC_KEY_PEM,
@@ -86,71 +92,13 @@ export function selectWindowsAsset(
   return { installer, checksums };
 }
 
-const ALLOWED_GITHUB_UPDATE_HOSTS = new Set([
-  'github.com',
-  'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-]);
-
-export function isAllowedDownloadUrl(rawUrl: string, allowLoopback = false): boolean {
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    if (u.protocol === 'https:') {
-      return ALLOWED_GITHUB_UPDATE_HOSTS.has(host);
-    }
-    if (
-      allowLoopback &&
-      u.protocol === 'http:' &&
-      (host === '127.0.0.1' || host === 'localhost')
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
+export const isAllowedDownloadUrl = isAllowedReleaseUrl;
 
 export function resolveUpdateFeedUrl(
   envUrl?: string,
   isPackaged = false,
 ): { url: string; allowLoopback: boolean } {
-  if (isPackaged) {
-    return { url: DEFAULT_GITHUB_RELEASE_FEED, allowLoopback: false };
-  }
-  const trimmed = String(envUrl || '').trim();
-  if (trimmed && isAllowedDownloadUrl(trimmed, true)) {
-    return { url: trimmed, allowLoopback: trimmed.startsWith('http://') };
-  }
-  return { url: DEFAULT_GITHUB_RELEASE_FEED, allowLoopback: false };
-}
-
-async function followAllowedUpdateRedirects(
-  initialUrl: string,
-  init: RequestInit,
-  allowLoopback: boolean,
-  maxRedirects: number,
-  send: (url: string, init: RequestInit) => Promise<Response>,
-): Promise<Response> {
-  let currentUrl = initialUrl;
-  for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    if (!isAllowedDownloadUrl(currentUrl, allowLoopback)) {
-      throw new Error('更新地址不在受信任的 GitHub 发布域名白名单内，已拒绝访问');
-    }
-    const res = await send(currentUrl, init);
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get('location');
-      await res.body?.cancel?.().catch(() => {});
-      if (!loc) {
-        throw new Error(`更新服务器返回无效重定向（HTTP ${res.status}）`);
-      }
-      currentUrl = new URL(loc, currentUrl).toString();
-      continue;
-    }
-    return res;
-  }
-  throw new Error('更新下载重定向次数过多');
+  return resolveReleaseUrl(DEFAULT_GITHUB_RELEASE_FEED, envUrl, isPackaged);
 }
 
 async function fetchAllowedUpdateUrl(
@@ -159,30 +107,19 @@ async function fetchAllowedUpdateUrl(
   allowLoopback: boolean,
   maxRedirects = 5,
 ): Promise<Response> {
-  return followAllowedUpdateRedirects(
-    initialUrl,
+  return fetchAllowedReleaseUrl(initialUrl, {
     init,
     allowLoopback,
     maxRedirects,
-    (url, requestInit) => fetch(url, { ...requestInit, redirect: 'manual' }),
-  );
+    label: '更新',
+  });
 }
 
 async function readUpdateText(res: Response, limit: number): Promise<string> {
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('更新服务器返回空内容');
-  const decoder = new TextDecoder();
-  let text = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    limit -= value.byteLength;
-    if (limit < 0) {
-      await reader.cancel();
-      throw new Error('更新信息过大');
-    }
-    text += decoder.decode(value, { stream: true });
-  }
+  return readBoundedResponseText(res, limit, {
+    emptyMessage: '更新服务器返回空内容',
+    tooLargeMessage: '更新信息过大',
+  });
 }
 
 function releaseAsset(tag: string, name: string): ReleaseAsset {
@@ -1051,6 +988,457 @@ export class AppUpdater {
     }
   }
 
+  private createDownloadContext(
+    installer: ReleaseAsset,
+    checksums: ReleaseAsset,
+    safeName: string,
+    updateDir: string,
+    controller: AbortController,
+  ) {
+    const targetPath = path.join(updateDir, safeName);
+    const partPath = partFilePath(targetPath);
+    const metaPath = partMetaFilePath(targetPath);
+    const isActive = () => this.downloading === controller && !controller.signal.aborted;
+    const ctx = {
+      installer,
+      checksums,
+      safeName,
+      updateDir,
+      targetPath,
+      partPath,
+      metaPath,
+      manifestHash: installer.sha256?.toLowerCase(),
+      controller,
+      isActive,
+      consecutiveFailures: 0,
+      totalAttempts: 0,
+      scheduleRetryOrThrow: async (err: DownloadAttemptError): Promise<void> => {
+        if (!isActive()) return;
+        if (err.kind === 'reset_range') {
+          discardPartial(targetPath);
+          if (ctx.totalAttempts >= UPDATE_DOWNLOAD_RETRY.maxTotalAttempts) {
+            throw new DownloadAttemptError(err.message, 'fail_closed', true, false);
+          }
+          return;
+        }
+        if (err.kind !== 'transient') {
+          throw err;
+        }
+        ctx.consecutiveFailures += 1;
+        if (
+          ctx.consecutiveFailures > UPDATE_DOWNLOAD_RETRY.maxConsecutive
+          || ctx.totalAttempts >= UPDATE_DOWNLOAD_RETRY.maxTotalAttempts
+        ) {
+          throw new DownloadAttemptError(err.message, 'fail_closed', true, true);
+        }
+        const delayMs = UPDATE_DOWNLOAD_RETRY.baseBackoffMs * (2 ** (ctx.consecutiveFailures - 1));
+        const keptBytes = fs.existsSync(partPath) ? fs.lstatSync(partPath).size : 0;
+        this.setState({
+          phase: 'downloading',
+          receivedBytes: keptBytes,
+          percent: computePercent(keptBytes, this.state.totalBytes),
+          bytesPerSecond: undefined,
+          retrying: true,
+          retryAttempt: ctx.consecutiveFailures,
+          maxRetries: UPDATE_DOWNLOAD_RETRY.maxConsecutive,
+          error: undefined,
+        });
+        const continued = await this.waitForRetry(delayMs, controller.signal);
+        if (!continued || !isActive()) return;
+      },
+    };
+    return ctx;
+  }
+
+  private async fetchVerifiedExpectedHash(
+    ctx: ReturnType<AppUpdater['createDownloadContext']>,
+  ): Promise<string | null> {
+    let expectedHash: string | null = null;
+    while (expectedHash === null && ctx.isActive()) {
+      ctx.totalAttempts += 1;
+      try {
+        const { res: sumRes, attemptController } = await fetchWithAttemptTimeout(
+          ctx.checksums.browser_download_url,
+          { headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` } },
+          this.allowLoopbackFeed,
+          UPDATE_DOWNLOAD_TIMEOUTS.checksumsMs,
+          ctx.controller.signal,
+          '下载校验文件超时，请稍后重试',
+        );
+        if (!sumRes.ok) {
+          await sumRes.body?.cancel?.().catch(() => {});
+          const status = sumRes.status;
+          const transient = TRANSIENT_HTTP_STATUSES.has(status);
+          throw new DownloadAttemptError(
+            `下载 SHA256SUMS.txt 失败（HTTP ${status}）`,
+            transient ? 'transient' : 'permanent',
+            transient,
+            true,
+          );
+        }
+        const sumText = await readUpdateText(sumRes, 65536).catch((err) => {
+          attemptController.abort();
+          if (ctx.controller.signal.aborted) throw err;
+          throw new DownloadAttemptError(
+            err instanceof Error ? err.message : '读取 SHA256SUMS.txt 失败',
+            'transient',
+            true,
+            true,
+          );
+        });
+        const foundHash = parseSha256Sums(sumText).get(ctx.safeName);
+        if (!foundHash) {
+          throw new DownloadAttemptError(
+            `SHA256SUMS.txt 中未找到 ${ctx.safeName} 的校验值，已中止安装`,
+            'fail_closed',
+            false,
+            false,
+          );
+        }
+        if (ctx.manifestHash && ctx.manifestHash !== foundHash) {
+          throw new DownloadAttemptError(
+            '更新清单与 SHA256SUMS.txt 的校验值不一致，已拒绝下载',
+            'fail_closed',
+            false,
+            false,
+          );
+        }
+        expectedHash = foundHash;
+        ctx.consecutiveFailures = 0;
+      } catch (err) {
+        if (!ctx.isActive() || (isAbortError(err) && ctx.controller.signal.aborted)) return null;
+        const attemptErr = err instanceof DownloadAttemptError
+          ? err
+          : new DownloadAttemptError(
+            err instanceof Error ? err.message : '下载 SHA256SUMS.txt 失败',
+            'transient',
+            true,
+            true,
+          );
+        await ctx.scheduleRetryOrThrow(attemptErr);
+      }
+    }
+    return expectedHash;
+  }
+
+  private async tryReuseCachedInstaller(
+    ctx: ReturnType<AppUpdater['createDownloadContext']>,
+    expectedHash: string,
+  ): Promise<AppUpdateState | null> {
+    pruneUpdateCache(ctx.updateDir, ctx.targetPath);
+    if (fs.existsSync(ctx.targetPath)) {
+      const cachedHash = await computeFileSha256(ctx.targetPath);
+      if (!ctx.isActive()) return this.getState();
+      if (cachedHash === expectedHash && (!ctx.manifestHash || cachedHash === ctx.manifestHash)) {
+        discardPartial(ctx.targetPath);
+        const cachedSize = fs.statSync(ctx.targetPath).size;
+        this.downloadedFilePath = ctx.targetPath;
+        return this.setState({
+          phase: 'ready',
+          percent: 100,
+          receivedBytes: cachedSize,
+          totalBytes: ctx.installer.size || cachedSize,
+          bytesPerSecond: undefined,
+          retrying: false,
+          retryAttempt: undefined,
+          maxRetries: undefined,
+          canRetryDownload: undefined,
+          verifiedSha256: cachedHash,
+          error: undefined,
+        });
+      }
+      removeFileSafe(ctx.targetPath);
+    }
+
+    const existing = readResumableProgress(ctx.targetPath, expectedHash, ctx.installer.size);
+    if (!existing && (fs.existsSync(ctx.partPath) || fs.existsSync(ctx.metaPath))) {
+      discardPartial(ctx.targetPath);
+    }
+    if (existing) {
+      const knownTotal = ctx.installer.size || existing.meta.totalBytes;
+      if (knownTotal && knownTotal > 0 && existing.offset === knownTotal) {
+        const candidateHash = await computeFileSha256(ctx.partPath);
+        if (!ctx.isActive()) return this.getState();
+        if (candidateHash === expectedHash && (!ctx.manifestHash || candidateHash === ctx.manifestHash)) {
+          fs.renameSync(ctx.partPath, ctx.targetPath);
+          removeFileSafe(ctx.metaPath);
+          this.downloadedFilePath = ctx.targetPath;
+          return this.setState({
+            phase: 'ready',
+            percent: 100,
+            receivedBytes: existing.offset,
+            totalBytes: knownTotal,
+            bytesPerSecond: undefined,
+            retrying: false,
+            retryAttempt: undefined,
+            maxRetries: undefined,
+            canRetryDownload: undefined,
+            verifiedSha256: candidateHash,
+            error: undefined,
+          });
+        }
+        discardPartial(ctx.targetPath);
+      }
+    }
+    return null;
+  }
+
+  private async runResumableDownload(
+    ctx: ReturnType<AppUpdater['createDownloadContext']>,
+    expectedHash: string,
+  ): Promise<{ completed: boolean; receivedBytes: number; totalBytes: number }> {
+    let existing = readResumableProgress(ctx.targetPath, expectedHash, ctx.installer.size);
+    let completed = false;
+    let totalBytes = ctx.installer.size || existing?.meta.totalBytes || 0;
+    let receivedBytes = existing?.offset || 0;
+
+    while (!completed && ctx.isActive()) {
+      ctx.totalAttempts += 1;
+      existing = readResumableProgress(ctx.targetPath, expectedHash, ctx.installer.size);
+      const offset = existing?.offset || 0;
+      if (offset === 0 && (fs.existsSync(ctx.partPath) || fs.existsSync(ctx.metaPath))) {
+        discardPartial(ctx.targetPath);
+      }
+      const headers: Record<string, string> = {
+        'User-Agent': `VIGIL/${this.state.currentVersion}`,
+        'Accept-Encoding': 'identity',
+      };
+      if (offset > 0 && existing) {
+        headers.Range = `bytes=${offset}-`;
+        const validator = existing.meta.etag || existing.meta.lastModified;
+        if (validator) headers['If-Range'] = validator;
+      }
+
+      let res: Response | undefined;
+      let attemptController: AbortController | undefined;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      let fileStream: fs.WriteStream | undefined;
+      let bytesThisAttempt = 0;
+
+      try {
+        const fetched = await fetchWithAttemptTimeout(
+          ctx.installer.browser_download_url,
+          { headers },
+          this.allowLoopbackFeed,
+          UPDATE_DOWNLOAD_TIMEOUTS.headersMs,
+          ctx.controller.signal,
+          '连接安装包下载地址超时',
+        );
+        res = fetched.res;
+        attemptController = fetched.attemptController;
+
+        if (!ctx.isActive()) {
+          await res.body?.cancel?.().catch(() => {});
+          return { completed: false, receivedBytes, totalBytes };
+        }
+        if (res.status === 416 && offset > 0) {
+          await res.body?.cancel?.().catch(() => {});
+          throw new DownloadAttemptError('服务器拒绝续传区间（HTTP 416），将重新下载', 'reset_range', true, false);
+        }
+        if (!res.ok || !res.body) {
+          await res.body?.cancel?.().catch(() => {});
+          const status = res.status;
+          if (TRANSIENT_HTTP_STATUSES.has(status)) {
+            throw new DownloadAttemptError(`下载安装包失败（HTTP ${status}）`, 'transient', true, true);
+          }
+          throw new DownloadAttemptError(`下载安装包失败（HTTP ${status}）`, 'permanent', status === 403, true);
+        }
+
+        const headerLength = Number(res.headers.get('content-length') || 0);
+        const etag = sanitizeHeaderToken(res.headers.get('etag'));
+        const lastModified = sanitizeHeaderToken(res.headers.get('last-modified'));
+        let append = false;
+
+        if (res.status === 206) {
+          if (offset <= 0) {
+            await res.body.cancel().catch(() => {});
+            throw new DownloadAttemptError('服务器返回异常的部分内容响应（HTTP 206）', 'reset_range', true, false);
+          }
+          const range = parseContentRange(res.headers.get('content-range'));
+          const knownTotal = existing?.meta.totalBytes || (ctx.installer.size && ctx.installer.size > 0 ? ctx.installer.size : undefined);
+          if (!range || range.start !== offset || (knownTotal !== undefined && range.total !== undefined && range.total !== knownTotal)) {
+            await res.body.cancel().catch(() => {});
+            throw new DownloadAttemptError('服务器返回的续传范围与本地进度不一致，将重新下载', 'reset_range', true, false);
+          }
+          append = true;
+          receivedBytes = offset;
+          totalBytes = range.total || (headerLength > 0 ? offset + headerLength : totalBytes);
+        } else {
+          append = false;
+          receivedBytes = 0;
+          totalBytes = headerLength > 0 ? headerLength : ctx.installer.size || 0;
+        }
+
+        writePartMeta(ctx.metaPath, {
+          sha256: expectedHash,
+          etag: etag || (append ? existing?.meta.etag : undefined),
+          lastModified: lastModified || (append ? existing?.meta.lastModified : undefined),
+          totalBytes: totalBytes > 0 ? totalBytes : undefined,
+        });
+
+        this.setState({
+          phase: 'downloading',
+          receivedBytes,
+          totalBytes: totalBytes > 0 ? totalBytes : undefined,
+          percent: computePercent(receivedBytes, totalBytes),
+          bytesPerSecond: undefined,
+          retrying: false,
+          error: undefined,
+        });
+
+        fileStream = fs.createWriteStream(ctx.partPath, { flags: append ? 'a' : 'w' });
+        reader = res.body.getReader();
+        let lastEmitAt = Date.now();
+        let speedWindowStart = lastEmitAt;
+        let speedWindowBytes = 0;
+        let smoothedSpeed = 0;
+
+        while (ctx.isActive()) {
+          const { done, value } = await readChunkWithStallTimeout(
+            reader,
+            UPDATE_DOWNLOAD_TIMEOUTS.stallMs,
+            ctx.controller.signal,
+            () => attemptController?.abort(),
+          );
+          if (done || !ctx.isActive()) break;
+          if (!value || value.byteLength === 0) continue;
+
+          await writeChunkSafe(fileStream, value, ctx.controller.signal);
+          bytesThisAttempt += value.byteLength;
+          receivedBytes += value.byteLength;
+          speedWindowBytes += value.byteLength;
+
+          if (bytesThisAttempt >= UPDATE_DOWNLOAD_RETRY.progressResetBytes) {
+            ctx.consecutiveFailures = 0;
+          }
+
+          const now = Date.now();
+          if (now - speedWindowStart >= 500) {
+            const sample = (speedWindowBytes * 1000) / Math.max(1, now - speedWindowStart);
+            smoothedSpeed = smoothedSpeed > 0
+              ? Math.round(smoothedSpeed * 0.65 + sample * 0.35)
+              : Math.round(sample);
+            speedWindowStart = now;
+            speedWindowBytes = 0;
+          }
+          if (now - lastEmitAt >= 120) {
+            lastEmitAt = now;
+            this.setState({
+              phase: 'downloading',
+              receivedBytes,
+              totalBytes: totalBytes > 0 ? totalBytes : undefined,
+              percent: computePercent(receivedBytes, totalBytes),
+              bytesPerSecond: smoothedSpeed > 0 ? smoothedSpeed : undefined,
+              retrying: false,
+            });
+          }
+        }
+
+        if (!ctx.isActive()) return { completed: false, receivedBytes, totalBytes };
+        const streamToClose = fileStream;
+        fileStream = undefined;
+        const closePromise = closeWriteStreamSafe(streamToClose, false);
+        this.lastWriteCleanup = closePromise.catch(() => {});
+        await closePromise;
+        if (totalBytes > 0 && receivedBytes < totalBytes) {
+          throw new DownloadAttemptError('下载连接提前断开，正在从断点继续…', 'transient', true, true);
+        }
+        completed = true;
+      } catch (err) {
+        attemptController?.abort();
+        if (reader) {
+          const activeReader = reader;
+          reader = undefined;
+          void activeReader.cancel().catch(() => {});
+        }
+        if (fileStream) {
+          const streamToClose = fileStream;
+          fileStream = undefined;
+          const closePromise = closeWriteStreamSafe(streamToClose, true);
+          this.lastWriteCleanup = closePromise.catch(() => {});
+          await closePromise;
+        }
+        if (!ctx.isActive() || (isAbortError(err) && ctx.controller.signal.aborted)) {
+          return { completed: false, receivedBytes, totalBytes };
+        }
+        if (bytesThisAttempt >= UPDATE_DOWNLOAD_RETRY.progressResetBytes) {
+          ctx.consecutiveFailures = 0;
+        }
+        const attemptErr = err instanceof DownloadAttemptError
+          ? err
+          : new DownloadAttemptError(
+            err instanceof Error ? err.message : '下载安装包时连接中断',
+            'transient',
+            true,
+            true,
+          );
+        await ctx.scheduleRetryOrThrow(attemptErr);
+      } finally {
+        if (!completed || !ctx.isActive()) attemptController?.abort();
+        if (reader) {
+          const activeReader = reader;
+          reader = undefined;
+          void activeReader.cancel().catch(() => {});
+        }
+        if (fileStream) {
+          const streamToClose = fileStream;
+          fileStream = undefined;
+          const closePromise = closeWriteStreamSafe(streamToClose, !completed || !ctx.isActive());
+          this.lastWriteCleanup = closePromise.catch(() => {});
+          await closePromise;
+        }
+      }
+    }
+
+    return { completed, receivedBytes, totalBytes };
+  }
+
+  private async verifyAndPromoteInstaller(
+    ctx: ReturnType<AppUpdater['createDownloadContext']>,
+    expectedHash: string,
+    receivedBytes: number,
+    totalBytes: number,
+  ): Promise<AppUpdateState> {
+    this.setState({
+      phase: 'verifying',
+      receivedBytes,
+      totalBytes: totalBytes > 0 ? totalBytes : receivedBytes,
+      percent: 100,
+      bytesPerSecond: undefined,
+      retrying: false,
+      retryAttempt: undefined,
+      maxRetries: undefined,
+    });
+
+    const actualHash = await computeFileSha256(ctx.partPath);
+    if (!ctx.isActive()) return this.getState();
+    if (actualHash !== expectedHash || (ctx.manifestHash && actualHash !== ctx.manifestHash)) {
+      throw new DownloadAttemptError(
+        '安装包 SHA-256 校验不匹配，文件可能已损坏或被篡改，已删除',
+        'fail_closed',
+        true,
+        false,
+      );
+    }
+
+    fs.renameSync(ctx.partPath, ctx.targetPath);
+    removeFileSafe(ctx.metaPath);
+    this.downloadedFilePath = ctx.targetPath;
+    return this.setState({
+      phase: 'ready',
+      percent: 100,
+      receivedBytes,
+      totalBytes: totalBytes > 0 ? totalBytes : receivedBytes,
+      bytesPerSecond: undefined,
+      retrying: false,
+      retryAttempt: undefined,
+      maxRetries: undefined,
+      canRetryDownload: undefined,
+      verifiedSha256: actualHash,
+      error: undefined,
+    });
+  }
+
   public async downloadUpdate(): Promise<AppUpdateState> {
     if (this.state.phase === 'checking') return this.getState();
     if (!this.installerAsset || !this.checksumAsset) {
@@ -1082,12 +1470,10 @@ export class AppUpdater {
         canRetryDownload: false,
       });
     }
-    const targetPath = path.join(updateDir, safeName);
-    const partPath = partFilePath(targetPath);
-    const metaPath = partMetaFilePath(targetPath);
     const initialProgress = this.readActivePartialProgress(installer);
     const controller = new AbortController();
     this.downloading = controller;
+    const ctx = this.createDownloadContext(installer, checksums, safeName, updateDir, controller);
 
     this.setState({
       phase: 'downloading',
@@ -1102,19 +1488,17 @@ export class AppUpdater {
       error: undefined,
     });
 
-    const isActive = () => this.downloading === controller && !controller.signal.aborted;
-
     const failDownload = (err: unknown, fallbackMessage: string): AppUpdateState => {
-      if (!isActive()) return this.getState();
+      if (!ctx.isActive()) return this.getState();
       const attemptErr = err instanceof DownloadAttemptError ? err : null;
       if (attemptErr && !attemptErr.keepPartial) {
-        discardPartial(targetPath);
+        discardPartial(ctx.targetPath);
       }
       const message = attemptErr?.message || (err instanceof Error ? err.message : fallbackMessage);
       const canRetryDownload = attemptErr ? attemptErr.canRetryDownload : true;
       const keptBytes = attemptErr && !attemptErr.keepPartial
         ? 0
-        : (fs.existsSync(partPath) ? fs.lstatSync(partPath).size : 0);
+        : (fs.existsSync(ctx.partPath) ? fs.lstatSync(ctx.partPath).size : 0);
       return this.setState({
         phase: 'error',
         receivedBytes: keptBytes,
@@ -1132,430 +1516,19 @@ export class AppUpdater {
       if (this.lastWriteCleanup) {
         await this.lastWriteCleanup.catch(() => {});
       }
-      if (!isActive()) return this.getState();
+      if (!ctx.isActive()) return this.getState();
       fs.mkdirSync(updateDir, { recursive: true });
 
-      let expectedHash: string | null = null;
-      const manifestHash = installer.sha256?.toLowerCase();
-      let consecutiveFailures = 0;
-      let totalAttempts = 0;
+      const expectedHash = await this.fetchVerifiedExpectedHash(ctx);
+      if (!ctx.isActive() || !expectedHash) return this.getState();
 
-      const scheduleRetryOrThrow = async (err: DownloadAttemptError): Promise<void> => {
-        if (!isActive()) return;
-        if (err.kind === 'reset_range') {
-          discardPartial(targetPath);
-          if (totalAttempts >= UPDATE_DOWNLOAD_RETRY.maxTotalAttempts) {
-            throw new DownloadAttemptError(err.message, 'fail_closed', true, false);
-          }
-          return;
-        }
-        if (err.kind !== 'transient') {
-          throw err;
-        }
-        consecutiveFailures += 1;
-        if (
-          consecutiveFailures > UPDATE_DOWNLOAD_RETRY.maxConsecutive
-          || totalAttempts >= UPDATE_DOWNLOAD_RETRY.maxTotalAttempts
-        ) {
-          throw new DownloadAttemptError(err.message, 'fail_closed', true, true);
-        }
-        const delayMs = UPDATE_DOWNLOAD_RETRY.baseBackoffMs * (2 ** (consecutiveFailures - 1));
-        const keptBytes = fs.existsSync(partPath) ? fs.lstatSync(partPath).size : 0;
-        this.setState({
-          phase: 'downloading',
-          receivedBytes: keptBytes,
-          percent: computePercent(keptBytes, this.state.totalBytes),
-          bytesPerSecond: undefined,
-          retrying: true,
-          retryAttempt: consecutiveFailures,
-          maxRetries: UPDATE_DOWNLOAD_RETRY.maxConsecutive,
-          error: undefined,
-        });
-        const continued = await this.waitForRetry(delayMs, controller.signal);
-        if (!continued || !isActive()) return;
-      };
+      const reused = await this.tryReuseCachedInstaller(ctx, expectedHash);
+      if (reused) return reused;
 
-      // Step 1: Fetch and verify SHA256SUMS.txt (shares retry budget for transient failures).
-      while (expectedHash === null && isActive()) {
-        totalAttempts += 1;
-        try {
-          const { res: sumRes, attemptController } = await fetchWithAttemptTimeout(
-            checksums.browser_download_url,
-            { headers: { 'User-Agent': `VIGIL/${this.state.currentVersion}` } },
-            this.allowLoopbackFeed,
-            UPDATE_DOWNLOAD_TIMEOUTS.checksumsMs,
-            controller.signal,
-            '下载校验文件超时，请稍后重试',
-          );
-          if (!sumRes.ok) {
-            await sumRes.body?.cancel?.().catch(() => {});
-            const status = sumRes.status;
-            const transient = TRANSIENT_HTTP_STATUSES.has(status);
-            throw new DownloadAttemptError(
-              `下载 SHA256SUMS.txt 失败（HTTP ${status}）`,
-              transient ? 'transient' : 'permanent',
-              transient,
-              true,
-            );
-          }
-          const sumText = await readUpdateText(sumRes, 65536).catch((err) => {
-            attemptController.abort();
-            if (controller.signal.aborted) throw err;
-            throw new DownloadAttemptError(
-              err instanceof Error ? err.message : '读取 SHA256SUMS.txt 失败',
-              'transient',
-              true,
-              true,
-            );
-          });
-          const map = parseSha256Sums(sumText);
-          const foundHash = map.get(safeName);
-          if (!foundHash) {
-            throw new DownloadAttemptError(
-              `SHA256SUMS.txt 中未找到 ${safeName} 的校验值，已中止安装`,
-              'fail_closed',
-              false,
-              false,
-            );
-          }
-          if (manifestHash && manifestHash !== foundHash) {
-            throw new DownloadAttemptError(
-              '更新清单与 SHA256SUMS.txt 的校验值不一致，已拒绝下载',
-              'fail_closed',
-              false,
-              false,
-            );
-          }
-          expectedHash = foundHash;
-          consecutiveFailures = 0;
-        } catch (err) {
-          if (!isActive() || isAbortError(err) && controller.signal.aborted) return this.getState();
-          const attemptErr = err instanceof DownloadAttemptError
-            ? err
-            : new DownloadAttemptError(
-              err instanceof Error ? err.message : '下载 SHA256SUMS.txt 失败',
-              'transient',
-              true,
-              true,
-            );
-          await scheduleRetryOrThrow(attemptErr);
-        }
-      }
+      const { completed, receivedBytes, totalBytes } = await this.runResumableDownload(ctx, expectedHash);
+      if (!ctx.isActive() || !completed) return this.getState();
 
-      if (!isActive() || !expectedHash) return this.getState();
-
-      // Step 2: Reuse a fully verified cached .exe installer if present.
-      pruneUpdateCache(updateDir, targetPath);
-      if (fs.existsSync(targetPath)) {
-        const cachedHash = await computeFileSha256(targetPath);
-        if (!isActive()) return this.getState();
-        if (cachedHash === expectedHash && (!manifestHash || cachedHash === manifestHash)) {
-          discardPartial(targetPath);
-          const cachedSize = fs.statSync(targetPath).size;
-          this.downloadedFilePath = targetPath;
-          return this.setState({
-            phase: 'ready',
-            percent: 100,
-            receivedBytes: cachedSize,
-            totalBytes: installer.size || cachedSize,
-            bytesPerSecond: undefined,
-            retrying: false,
-            retryAttempt: undefined,
-            maxRetries: undefined,
-            canRetryDownload: undefined,
-            verifiedSha256: cachedHash,
-            error: undefined,
-          });
-        }
-        removeFileSafe(targetPath);
-      }
-
-      // Step 3: Validate existing .part + .part.json; discard if untrusted or stale.
-      let existing = readResumableProgress(targetPath, expectedHash, installer.size);
-      if (!existing && (fs.existsSync(partPath) || fs.existsSync(metaPath))) {
-        discardPartial(targetPath);
-      }
-      if (existing) {
-        const knownTotal = installer.size || existing.meta.totalBytes;
-        if (knownTotal && knownTotal > 0 && existing.offset === knownTotal) {
-          const candidateHash = await computeFileSha256(partPath);
-          if (!isActive()) return this.getState();
-          if (candidateHash === expectedHash && (!manifestHash || candidateHash === manifestHash)) {
-            fs.renameSync(partPath, targetPath);
-            removeFileSafe(metaPath);
-            this.downloadedFilePath = targetPath;
-            return this.setState({
-              phase: 'ready',
-              percent: 100,
-              receivedBytes: existing.offset,
-              totalBytes: knownTotal,
-              bytesPerSecond: undefined,
-              retrying: false,
-              retryAttempt: undefined,
-              maxRetries: undefined,
-              canRetryDownload: undefined,
-              verifiedSha256: candidateHash,
-              error: undefined,
-            });
-          }
-          discardPartial(targetPath);
-          existing = null;
-        }
-      }
-
-      // Step 4: Resumable download loop with timeouts and bounded automatic retries.
-      let completed = false;
-      let totalBytes = installer.size || existing?.meta.totalBytes || 0;
-      let receivedBytes = existing?.offset || 0;
-
-      while (!completed && isActive()) {
-        totalAttempts += 1;
-        existing = readResumableProgress(targetPath, expectedHash, installer.size);
-        const offset = existing?.offset || 0;
-        if (offset === 0 && (fs.existsSync(partPath) || fs.existsSync(metaPath))) {
-          discardPartial(targetPath);
-        }
-        const headers: Record<string, string> = {
-          'User-Agent': `VIGIL/${this.state.currentVersion}`,
-          'Accept-Encoding': 'identity',
-        };
-        if (offset > 0 && existing) {
-          headers.Range = `bytes=${offset}-`;
-          const validator = existing.meta.etag || existing.meta.lastModified;
-          if (validator) headers['If-Range'] = validator;
-        }
-
-        let res: Response | undefined;
-        let attemptController: AbortController | undefined;
-        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-        let fileStream: fs.WriteStream | undefined;
-        let bytesThisAttempt = 0;
-
-        try {
-          const fetched = await fetchWithAttemptTimeout(
-            installer.browser_download_url,
-            { headers },
-            this.allowLoopbackFeed,
-            UPDATE_DOWNLOAD_TIMEOUTS.headersMs,
-            controller.signal,
-            '连接安装包下载地址超时',
-          );
-          res = fetched.res;
-          attemptController = fetched.attemptController;
-
-          if (!isActive()) {
-            await res.body?.cancel?.().catch(() => {});
-            return this.getState();
-          }
-
-          if (res.status === 416 && offset > 0) {
-            await res.body?.cancel?.().catch(() => {});
-            throw new DownloadAttemptError('服务器拒绝续传区间（HTTP 416），将重新下载', 'reset_range', true, false);
-          }
-
-          if (!res.ok || !res.body) {
-            await res.body?.cancel?.().catch(() => {});
-            const status = res.status;
-            if (TRANSIENT_HTTP_STATUSES.has(status)) {
-              throw new DownloadAttemptError(`下载安装包失败（HTTP ${status}）`, 'transient', true, true);
-            }
-            throw new DownloadAttemptError(
-              `下载安装包失败（HTTP ${status}）`,
-              'permanent',
-              status === 403,
-              true,
-            );
-          }
-
-          const headerLength = Number(res.headers.get('content-length') || 0);
-          const etag = sanitizeHeaderToken(res.headers.get('etag'));
-          const lastModified = sanitizeHeaderToken(res.headers.get('last-modified'));
-          let append = false;
-
-          if (res.status === 206) {
-            if (offset <= 0) {
-              await res.body.cancel().catch(() => {});
-              throw new DownloadAttemptError('服务器返回异常的部分内容响应（HTTP 206）', 'reset_range', true, false);
-            }
-            const range = parseContentRange(res.headers.get('content-range'));
-            const knownTotal = existing?.meta.totalBytes || (installer.size && installer.size > 0 ? installer.size : undefined);
-            if (!range || range.start !== offset || (knownTotal !== undefined && range.total !== undefined && range.total !== knownTotal)) {
-              await res.body.cancel().catch(() => {});
-              throw new DownloadAttemptError('服务器返回的续传范围与本地进度不一致，将重新下载', 'reset_range', true, false);
-            }
-            append = true;
-            receivedBytes = offset;
-            totalBytes = range.total || (headerLength > 0 ? offset + headerLength : totalBytes);
-          } else {
-            // 200 OK (or server ignored Range / If-Range mismatch): overwrite from byte 0.
-            append = false;
-            receivedBytes = 0;
-            totalBytes = headerLength > 0 ? headerLength : installer.size || 0;
-          }
-
-          writePartMeta(metaPath, {
-            sha256: expectedHash,
-            etag: etag || (append ? existing?.meta.etag : undefined),
-            lastModified: lastModified || (append ? existing?.meta.lastModified : undefined),
-            totalBytes: totalBytes > 0 ? totalBytes : undefined,
-          });
-
-          this.setState({
-            phase: 'downloading',
-            receivedBytes,
-            totalBytes: totalBytes > 0 ? totalBytes : undefined,
-            percent: computePercent(receivedBytes, totalBytes),
-            bytesPerSecond: undefined,
-            retrying: false,
-            error: undefined,
-          });
-
-          fileStream = fs.createWriteStream(partPath, { flags: append ? 'a' : 'w' });
-          reader = res.body.getReader();
-          let lastEmitAt = Date.now();
-          let speedWindowStart = lastEmitAt;
-          let speedWindowBytes = 0;
-          let smoothedSpeed = 0;
-
-          while (isActive()) {
-            const { done, value } = await readChunkWithStallTimeout(
-              reader,
-              UPDATE_DOWNLOAD_TIMEOUTS.stallMs,
-              controller.signal,
-              () => attemptController?.abort(),
-            );
-            if (done) break;
-            if (!isActive()) break;
-            if (!value || value.byteLength === 0) continue;
-
-            await writeChunkSafe(fileStream, value, controller.signal);
-            bytesThisAttempt += value.byteLength;
-            receivedBytes += value.byteLength;
-            speedWindowBytes += value.byteLength;
-
-            if (bytesThisAttempt >= UPDATE_DOWNLOAD_RETRY.progressResetBytes) {
-              consecutiveFailures = 0;
-            }
-
-            const now = Date.now();
-            if (now - speedWindowStart >= 500) {
-              const sample = (speedWindowBytes * 1000) / Math.max(1, now - speedWindowStart);
-              smoothedSpeed = smoothedSpeed > 0
-                ? Math.round(smoothedSpeed * 0.65 + sample * 0.35)
-                : Math.round(sample);
-              speedWindowStart = now;
-              speedWindowBytes = 0;
-            }
-            if (now - lastEmitAt >= 120) {
-              lastEmitAt = now;
-              this.setState({
-                phase: 'downloading',
-                receivedBytes,
-                totalBytes: totalBytes > 0 ? totalBytes : undefined,
-                percent: computePercent(receivedBytes, totalBytes),
-                bytesPerSecond: smoothedSpeed > 0 ? smoothedSpeed : undefined,
-                retrying: false,
-              });
-            }
-          }
-
-          if (!isActive()) return this.getState();
-          const streamToClose = fileStream;
-          fileStream = undefined;
-          const closePromise = closeWriteStreamSafe(streamToClose, false);
-          this.lastWriteCleanup = closePromise.catch(() => {});
-          await closePromise;
-          if (totalBytes > 0 && receivedBytes < totalBytes) {
-            throw new DownloadAttemptError('下载连接提前断开，正在从断点继续…', 'transient', true, true);
-          }
-          completed = true;
-        } catch (err) {
-          attemptController?.abort();
-          if (reader) {
-            const activeReader = reader;
-            reader = undefined;
-            void activeReader.cancel().catch(() => {});
-          }
-          if (fileStream) {
-            const streamToClose = fileStream;
-            fileStream = undefined;
-            const closePromise = closeWriteStreamSafe(streamToClose, true);
-            this.lastWriteCleanup = closePromise.catch(() => {});
-            await closePromise;
-          }
-
-          if (!isActive() || (isAbortError(err) && controller.signal.aborted)) {
-            return this.getState();
-          }
-          if (bytesThisAttempt >= UPDATE_DOWNLOAD_RETRY.progressResetBytes) {
-            consecutiveFailures = 0;
-          }
-          const attemptErr = err instanceof DownloadAttemptError
-            ? err
-            : new DownloadAttemptError(
-              err instanceof Error ? err.message : '下载安装包时连接中断',
-              'transient',
-              true,
-              true,
-            );
-          await scheduleRetryOrThrow(attemptErr);
-        } finally {
-          if (!completed || !isActive()) attemptController?.abort();
-          if (reader) {
-            const activeReader = reader;
-            reader = undefined;
-            void activeReader.cancel().catch(() => {});
-          }
-          if (fileStream) {
-            const streamToClose = fileStream;
-            fileStream = undefined;
-            const closePromise = closeWriteStreamSafe(streamToClose, !completed || !isActive());
-            this.lastWriteCleanup = closePromise.catch(() => {});
-            await closePromise;
-          }
-        }
-      }
-
-      if (!isActive() || !completed) return this.getState();
-
-      this.setState({
-        phase: 'verifying',
-        receivedBytes,
-        totalBytes: totalBytes > 0 ? totalBytes : receivedBytes,
-        percent: 100,
-        bytesPerSecond: undefined,
-        retrying: false,
-        retryAttempt: undefined,
-        maxRetries: undefined,
-      });
-
-      const actualHash = await computeFileSha256(partPath);
-      if (!isActive()) return this.getState();
-      if (actualHash !== expectedHash || (manifestHash && actualHash !== manifestHash)) {
-        throw new DownloadAttemptError(
-          '安装包 SHA-256 校验不匹配，文件可能已损坏或被篡改，已删除',
-          'fail_closed',
-          true,
-          false,
-        );
-      }
-
-      fs.renameSync(partPath, targetPath);
-      removeFileSafe(metaPath);
-      this.downloadedFilePath = targetPath;
-      return this.setState({
-        phase: 'ready',
-        percent: 100,
-        receivedBytes,
-        totalBytes: totalBytes > 0 ? totalBytes : receivedBytes,
-        bytesPerSecond: undefined,
-        retrying: false,
-        retryAttempt: undefined,
-        maxRetries: undefined,
-        canRetryDownload: undefined,
-        verifiedSha256: actualHash,
-        error: undefined,
-      });
+      return await this.verifyAndPromoteInstaller(ctx, expectedHash, receivedBytes, totalBytes);
     } catch (err) {
       return failDownload(err, '下载或校验更新包失败');
     } finally {

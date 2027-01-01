@@ -1,3 +1,5 @@
+import { ASSISTANT_ACTIONS } from './assistant-catalog.mjs';
+import { assistantError, defaultErrorCode } from './assistant-errors.mjs';
 import { ByteWindow } from './byte-window.mjs';
 import { MAX_HTTP_BODY_POOL_BYTES } from './limits.js';
 
@@ -29,4 +31,27 @@ export async function readBody(req, limit, tooLarge) {
   } finally {
     if (held) reserved.set(server, reserved.get(server) - held);
   }
+}
+
+// Preserve the 8 KiB limit for general requests and allow up to 72 KiB for known assistant actions.
+export async function readCompanionBody(req, route = 'http') {
+  const mcp = route === 'mcp';
+  const limit = route === 'pair' ? 8192 : 72 * 1024;
+  const { text, size } = await readBody(req, limit, '请求过大');
+  let input;
+  try {
+    input = JSON.parse(text);
+  } catch {
+    throw assistantError(400, defaultErrorCode(400), '请求 JSON 无法解析');
+  }
+  const args = mcp ? input?.params?.arguments : input;
+  const action = args?.action;
+  const allowedLarge =
+    route !== 'pair' &&
+    size <= 72 * 1024 &&
+    ASSISTANT_ACTIONS.includes(mcp ? input?.method === 'tools/call' && input?.params?.name : action);
+  if (size > 8192 && !allowedLarge) {
+    throw assistantError(413, defaultErrorCode(413), '请求过大');
+  }
+  return input;
 }

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BonusGrant, GroupGrant, PolicyConfig, TempGrant } from './policyEval';
 import type { GoalExpectationCredential } from '../src/types';
+import { applyRevokeScopeCleanup } from './signedTokenApplier';
 
 export interface LocalEmergencyRecord {
   selfGranted?: boolean;
@@ -1100,37 +1101,10 @@ export class TrustStore {
       if (oldest) this.appliedRevokeDigests.delete(oldest);
     }
     this.data.lastRevokeEpoch = issuedSec;
-    if (scope === 'all' || scope === 'temp') {
-      this.data.tempGrants = [];
-    } else if (scope.startsWith('id:')) {
-      const targetId = scope.slice(3);
-      this.data.tempGrants = (this.data.tempGrants || []).filter((g) => g.id !== targetId);
-    }
     if (token && (scope === 'all' || scope.startsWith('id:'))) {
       this.data.pendingGoalRevokes = [...new Set([...this.data.pendingGoalRevokes, digest])].slice(-256);
     }
-    if (scope === 'all') {
-      this.data.goalExpectationCredentials = [];
-    } else if (scope.startsWith('id:')) {
-      const targetId = scope.slice(3);
-      this.data.goalExpectationCredentials = (this.data.goalExpectationCredentials || []).filter(
-        (cred) => cred.id !== targetId,
-      );
-    }
-    if (scope === 'all' || scope === 'bonus') {
-      this.data.bonusGrant = null;
-    }
-    if (scope === 'all') {
-      this.data.emergency = {
-        phase: 'idle',
-        requestId: '',
-        startedAt: 0,
-        waitEndsAt: 0,
-        releaseEndsAt: 0,
-        reason: '',
-        decidedBy: 'guardian',
-      };
-    }
+    applyRevokeScopeCleanup(scope, this.data, { resetEmergency: true });
     this.save();
     return true;
   }

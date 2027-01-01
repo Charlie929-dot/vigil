@@ -10,19 +10,16 @@ describe('前端交互回归契约', () => {
     const app = source('../App.tsx');
     const start = app.indexOf('const resetAppSession = useCallback(() => {');
     expect(start).toBeGreaterThan(-1);
-    const end = app.indexOf('  }, [resetThoughts, resetAppearance]);', start);
+    const end = app.indexOf('  const resetLocalStateFlow = useCallback', start);
     expect(end).toBeGreaterThan(start);
     const body = app.slice(start, end);
     for (const token of [
       'celebrateTimerRef, settingsCloseTimerRef, emergencyCloseTimerRef, orbMotionTimerRef',
       'window.clearTimeout(ref.current)',
       'soundscapeEngine.dispose()',
-      'setRound([])',
-      'setRoundPrompt(false)',
-      'setTimer(fresh)',
+      'focusSession.reset()',
       'resetThoughts()',
       'resetAppearance()',
-      'setCycleCompleted(0)',
       'setTheme(\'day\')',
       'setToasts([])',
       'setCelebrating(false)',
@@ -42,20 +39,35 @@ describe('前端交互回归契约', () => {
       'setSnapshot(null)',
       'setOnboardingStartStep(1)',
       'setShowOnboarding(true)',
-      'devDesktopBridge?.emitAppChanges([])',
+      'hostAdapter.clearAppChangesPreview()',
       'resetGuideRef.current()',
     ]) {
       expect(body, token).toContain(token);
     }
-    expect(app.match(/resetAppSession\(\);/g)).toHaveLength(2);
-    expect(app.match(/await saveChoice\(initialSkin\);/g)).toHaveLength(2);
-    const focusStart = app.indexOf('const resetFocusSession = useCallback(() => {');
-    expect(focusStart).toBeGreaterThan(-1);
-    const focusBody = app.slice(focusStart, app.indexOf('  }, [client]);', focusStart));
-    for (const token of ['focusRegistrationRef.current = null', 'setFocusStatus({ state: \'inactive\' })', 'setTimer(freshTimer(']) {
-      expect(focusBody, token).toContain(token);
+    const flowEnd = app.indexOf('  const handleNavigateTour = useCallback', end);
+    expect(flowEnd).toBeGreaterThan(end);
+    const flowBody = app.slice(end, flowEnd);
+    expect(flowBody).toContain('focusSession.reset();');
+    expect(flowBody).toContain('await saveChoice(initialSkin);');
+    expect(flowBody).toContain('resetAppSession();');
+    expect(app).toContain('onResetFresh: resetLocalStateFlow');
+    expect(app).toContain('await resetLocalStateFlow();');
+
+    const focusSession = source('../engine/useFocusSession.ts');
+    const resetStart = focusSession.indexOf('const reset = useCallback(() => {');
+    expect(resetStart).toBeGreaterThan(-1);
+    const resetBody = focusSession.slice(resetStart, focusSession.indexOf('}, [client, guard, setRound]);', resetStart));
+    for (const token of [
+      'guard.reset(Date.now(), client.setFocusExpectation)',
+      'setFocusStatus({ state: \'inactive\' })',
+      'setRound([])',
+      'setRoundPrompt(false)',
+      'setCycleCompleted(0)',
+      'freshTimer(\'focus\',',
+      'setTimer(fresh)',
+    ]) {
+      expect(resetBody, token).toContain(token);
     }
-    expect(app.match(/resetFocusSession\(\);/g)).toHaveLength(2);
   });
 
   it('计划提醒受统一模态门控，新建应用组弹窗纳入 orbitModal', () => {
