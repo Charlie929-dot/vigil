@@ -18,6 +18,7 @@ import {
 } from './version.mjs';
 import { CATALOG_REVISION, evaluateAdapterVersion } from './assistant-discovery.mjs';
 import { connectWebSocket } from './ws-lite.mjs';
+import { matchesNoProxy } from './proxy-tunnel.mjs';
 
 const MAX_HOOK_REQUESTS = 8;
 // Allow a full history replay plus its SSE headers before dropping slow readers.
@@ -123,17 +124,7 @@ export function createVigilBridge(options = {}) {
       if (isPrivateOrIntranetHost(targetHost)) {
         return true;
       }
-      if (!noProxyRaw) return false;
-      for (const token of noProxyRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
-        if (token === '*') return true;
-        const clean = token.replace(/:\d+$/, '');
-        if (clean.startsWith('.')) {
-          if (targetHost.endsWith(clean) || targetHost === clean.slice(1)) return true;
-        } else if (targetHost === clean || targetHost.endsWith(`.${clean}`)) {
-          return true;
-        }
-      }
-      return false;
+      return matchesNoProxy(targetHost, noProxyRaw);
     } catch {
       return false;
     }

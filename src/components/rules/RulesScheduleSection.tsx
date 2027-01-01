@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Clock, ExternalLink, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { formatClockMinutes, isWindowCovering, parseClockMinutes } from '../../engine/policy';
+import { formatClockMinutes, isCurfewActiveAt, isWindowCovering, parseClockMinutes } from '../../engine/policy';
 import {
   clampSimMinuteFromRatio,
   computeSegments,
@@ -10,28 +10,31 @@ import {
 import type { RulesController } from './useRulesController';
 
 export function RulesScheduleSection({ c }: { c: RulesController }) {
-  const {
-    config,
-    curfewActive,
-    curfewSegments,
-    curfewStartDisplay,
-    inspectMinute,
-    isRemoteManaged,
-    isWeekend,
-    jumpToGroup,
-    needlePercent,
-    panelAnimClass,
-    realDow,
-    realMinute,
-    setShowSimulator,
-    setSimDow,
-    setSimMinute,
-    showSimulator,
-    simMinute,
-    stage,
-  } = c;
+  const { isRemoteManaged, nowDate, panelAnimClass, draft, apps } = c;
+  const { config, stage } = draft;
+  const { jumpToGroup } = apps;
+
+  const realMinute = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const realDow = nowDate.getDay();
+
+  const [showSimulator, setShowSimulator] = useState(false);
+  const [simMinute, setSimMinute] = useState(realMinute);
+  const [simDow, setSimDow] = useState(realDow);
   const [scrubbing, setScrubbing] = useState(false);
   const scrubTrackRef = useRef<HTMLDivElement | null>(null);
+
+  const inspectMinute = showSimulator ? simMinute : realMinute;
+  const inspectDow = showSimulator ? simDow : realDow;
+  const curfewEndMin = parseClockMinutes(config.curfew.end);
+  const curfewEveDow =
+    curfewEndMin >= 0 && inspectMinute < curfewEndMin ? (inspectDow + 6) % 7 : inspectDow;
+  const isWeekend = curfewEveDow === 5 || curfewEveDow === 6;
+  const curfewActive = isCurfewActiveAt(config.curfew, inspectMinute, inspectDow);
+  const needlePercent = (inspectMinute / 1440) * 100;
+  const curfewStartDisplay = isWeekend ? config.curfew.weekendStart : config.curfew.weekdayStart;
+  const curfewSegments = config.curfew.enabled
+    ? computeSegments(curfewStartDisplay, config.curfew.end)
+    : [];
 
   const scrubFromClientX = (track: HTMLDivElement, clientX: number) => {
     const rect = track.getBoundingClientRect();

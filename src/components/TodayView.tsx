@@ -82,8 +82,6 @@ import {
   TIMER_MODE_META,
   timerTotalSeconds,
   timerVerb,
-  type Timer,
-  type TimerAction,
   type TimerDurations,
   type TimerMode,
 } from '../engine/focusTimer';
@@ -91,7 +89,7 @@ import { UsageCard } from './UsageCard';
 import { GoalChanges, type GoalPanel } from './GoalChanges';
 import { ZenLockControl } from './ZenLockControl';
 import { ZenSettingsPopover } from './ZenSettingsPopover';
-import type { RoundFocusView } from '../engine/focusStatus';
+import type { FocusSessionController } from '../engine/useFocusSession';
 import type { useGoals } from '../engine/useGoals';
 
 interface TodayViewProps {
@@ -101,32 +99,16 @@ interface TodayViewProps {
   runtime: DesktopRuntimeStatus;
   nowMs?: number;
   emergency: EmergencyState;
-  roundFocus?: RoundFocusView;
   tasks: FocusTask[];
   goals: ReturnType<typeof useGoals>;
-  roundTasks: FocusTask[];
-  liveGoalTotals?: Map<string, number>;
-  activeRoundGoalIds?: Set<string>;
-  roundPrompt: boolean;
-  closeRoundPrompt: () => void;
-  changeRound: (task: FocusTask, action: 'add' | 'remove' | 'complete') => Promise<void>;
+  focusSession: FocusSessionController;
   requestEarlyEnd: () => Promise<string>;
-  roundName?: string;
-  selectedName: string;
   todayFocusMinutes: number;
   todayRounds: number;
   blockedAttemptsToday: number;
   streakDays: number;
-  timer: Timer;
-  timerSecondsLeft: number;
-  timerDurations: Required<TimerDurations>;
-  cycleCompleted: number;
   zenSession: ZenSessionController;
-  onUpdateTimerDurations: (next: TimerDurations) => void;
   onDemoAdvance?: () => void;
-  onSetDeadline: (at: number) => void;
-  onSkipTimerPhase: () => void;
-  actOnTimer: (action: TimerAction) => void;
   onToggleTask: (id: string) => void;
   attachmentPeers?: string[];
   goalPeers?: CompanionStatus;
@@ -212,31 +194,41 @@ export function TodayView({
   runtime,
   nowMs,
   emergency,
-  roundFocus,
   tasks,
   goals,
-  roundName, roundTasks, liveGoalTotals, activeRoundGoalIds, roundPrompt, closeRoundPrompt, changeRound, requestEarlyEnd,
-  selectedName,
+  focusSession,
+  requestEarlyEnd,
   todayFocusMinutes,
   todayRounds,
   blockedAttemptsToday,
   streakDays,
-  timer,
-  timerSecondsLeft,
-  timerDurations,
-  cycleCompleted,
   zenSession,
-  onUpdateTimerDurations,
   onDemoAdvance,
-  onSetDeadline,
-  onSkipTimerPhase,
-  actOnTimer,
   onToggleTask,
   attachmentPeers, goalPeers, goalCredentials, onAddTask,
   onDeleteTask,
   onNotify,
   goalCommand,
 }: TodayViewProps) {
+  const {
+    roundFocus,
+    roundName,
+    roundTasks,
+    liveGoalTotals,
+    activeRoundGoalIds,
+    roundPrompt,
+    closeRoundPrompt,
+    changeRound,
+    selectedName,
+    timer,
+    timerSecondsLeft,
+    timerDurations,
+    cycleCompleted,
+    updateTimerDurations: onUpdateTimerDurations,
+    setDeadline: onSetDeadline,
+    skipTimerPhase: onSkipTimerPhase,
+    actOnTimer,
+  } = focusSession;
   const unreadCount = unreadGoals(goals.state).length;
   const descriptionId = useId();
   const [busyRound, setBusyRound] = useState(false);

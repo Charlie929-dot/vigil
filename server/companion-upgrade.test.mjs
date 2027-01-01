@@ -8,6 +8,14 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ADAPTER_FILES, checkSafeDirs, installAdapter } from './companion-upgrade.mjs';
 
+it('preserves the exact file set required by installed upgrade clients', () => {
+  expect([...ADAPTER_FILES].sort()).toEqual([
+    'package.json', 'companion-mcp.mjs', 'companion-profile.mjs', 'companion-upgrade.mjs',
+    'mcp-rpc.mjs', 'assistant-catalog.mjs', 'assistant-discovery.mjs', 'assistant-dispatch.mjs',
+    'version.mjs', 'limits.js',
+  ].sort());
+});
+
 let dir;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.homedir(), '.vigil-upgrade-test-')); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));

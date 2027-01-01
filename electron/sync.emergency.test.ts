@@ -1,7 +1,11 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
-import { describe, expect, it, vi } from 'vitest';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMPANION_EMERGENCY_MAX_ACKS } from '../server/limits';
-import { attachDisplayMachineAcks } from './sync';
+import { attachDisplayMachineAcks, HttpRequestError, SyncEngine } from './sync';
+import { computePublicKeyFingerprint, type SafeStorageLike } from './trustStore';
 
 vi.mock('electron', () => ({
   app: { getPath: () => os.tmpdir() },
@@ -139,5 +143,147 @@ describe('attachDisplayMachineAcks', () => {
     expect(attachDisplayMachineAcks({ ...withStale, receivedAt: 1_700_000_009_000 }, raw)).not.toHaveProperty('machineAcks');
     expect(attachDisplayMachineAcks(withStale, { ...raw, requestId: 'EMG-OTHER' })).not.toHaveProperty('machineAcks');
     expect(attachDisplayMachineAcks(withStale, null)).not.toHaveProperty('machineAcks');
+  });
+});
+
+function makeMockSafeStorage(): SafeStorageLike {
+  const key = 0x5a;
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString: (plainText: string) => {
+      const buf = Buffer.from(plainText, 'utf8');
+      const out = Buffer.alloc(buf.length);
+      for (let i = 0; i < buf.length; i++) out[i] = buf[i] ^ key;
+      return out;
+    },
+    decryptString: (encrypted: Buffer) => {
+      const out = Buffer.alloc(encrypted.length);
+      for (let i = 0; i < encrypted.length; i++) out[i] = encrypted[i] ^ key;
+      return out.toString('utf8');
+    },
+  };
+}
+
+function makeSignedSnapshot(keyPair: crypto.KeyPairKeyObjectResult, revision = 1, recovery?: any) {
+  const pubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString().trim();
+  const fp = computePublicKeyFingerprint(pubPem);
+  const policy = {
+    presetName: 'Test',
+    agentName: 'Vigil',
+    mode: 'whitelist',
+    patterns: [],
+    allowed: ['code'],
+    blockedApps: [],
+    allowedTitles: [],
+    allowedDomains: [],
+    assistantDomains: [],
+    blockedDomains: [],
+    allowedFrameDomains: [],
+    dailyLimitMinutes: 30,
+    legacyUsedMinutes: 0,
+    graceMinutes: 1,
+    gracePerDay: 3,
+    graceUsedToday: 0,
+    warnSeconds: 10,
+    alertMinutes: 5,
+    curfew: { enabled: false, weekdayStart: '23:00', weekendStart: '23:30', end: '07:00' },
+    appGroups: [],
+    title: 'Focus',
+    message: '',
+  };
+  const payload = JSON.stringify({ revision, policy });
+  const signature = crypto
+    .sign('sha256', Buffer.from(payload, 'utf8'), { key: keyPair.privateKey, dsaEncoding: 'ieee-p1363' })
+    .toString('base64');
+  return {
+    serverFingerprint: fp,
+    serverPublicKeyPem: pubPem,
+    authorityMode: 'external_pa' as const,
+    agentName: 'Vigil',
+    onboardingDone: true,
+    policy,
+    signedPolicy: {
+      payload,
+      digest: crypto.createHash('sha256').update(payload, 'utf8').digest('hex'),
+      signature,
+      fingerprint: fp,
+      signedAt: Date.now(),
+      revision,
+      verified: true,
+    },
+    activeGrant: null,
+    bonusGrant: null,
+    tempGrants: [],
+    curfewPassActive: false,
+    curfewPassUntil: 0,
+    emergency: { phase: 'idle', requestId: '', startedAt: 0, waitEndsAt: 0, releaseEndsAt: 0, reason: '' },
+    messages: [],
+    auditLog: [],
+    recovery: recovery ?? { step: 'idle', history: [] },
+    sessions: [],
+    stats: { todayFocusMinutes: 0, todayRounds: 0, streakDays: 0, trustScore: 100, blockedAttemptsToday: 0 },
+    devices: [],
+  } as any;
+}
+
+describe('SyncEngine.recoveryAction & syncWithOfflineFallback', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    while (dirs.length > 0) {
+      fs.rmSync(dirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function setupSync() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vigil-sync-recovery-'));
+    dirs.push(dir);
+    const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const pubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString().trim();
+    const sync = new SyncEngine(
+      { wipeData: async () => {}, stop: () => {}, ensureStarted: async () => ({ url: 'http://127.0.0.1:47820' }) } as any,
+      { userDataDir: dir, safeStorage: makeMockSafeStorage() },
+    );
+    sync.trustStore.pinAuthority(pubPem, 'external_pa');
+    const initial = makeSignedSnapshot(keyPair, 1);
+    expect((sync as any).applyVerifiedSnapshot(initial)).toBe(true);
+    return { sync, keyPair };
+  }
+
+  it('mirrors server challenge on online success and falls back to local trust state on network failure', async () => {
+    const { sync, keyPair } = setupSync();
+    const onlineSnap = makeSignedSnapshot(keyPair, 2, { step: 'challenge', challenge: 'srv-chal:abc', history: [] });
+    vi.spyOn(sync as any, 'requestJson').mockResolvedValueOnce({ ok: true, snapshot: onlineSnap });
+
+    const resOnline = await sync.recoveryAction('challenge');
+    expect(sync.trustStore.data.recovery.challenge).toBe('srv-chal:abc');
+    expect(resOnline.recovery.step).toBe('challenge');
+
+    // Offline network failure on challenge falls back to local challenge and emits snapshot-updated
+    const { sync: offlineSync } = setupSync();
+    const updates: any[] = [];
+    offlineSync.on('snapshot-updated', (s) => updates.push(s));
+    vi.spyOn(offlineSync as any, 'requestJson').mockRejectedValueOnce(new Error('ECONNREFUSED'));
+
+    const resOffline = await offlineSync.recoveryAction('challenge');
+    expect(resOffline.recovery.step).toBe('challenge');
+    expect(offlineSync.trustStore.data.recovery.step).toBe('challenge');
+    expect(updates.length).toBeGreaterThanOrEqual(1);
+
+    // Offline cancel clears local trustStore recovery state and falls back cleanly
+    vi.spyOn(offlineSync as any, 'requestJson').mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    await offlineSync.recoveryAction('cancel');
+    expect(offlineSync.trustStore.data.recovery.step).toBe('idle');
+
+    sync.stop();
+    offlineSync.stop();
+  });
+
+  it('rethrows HTTP 4xx errors instead of falling back to offline merge', async () => {
+    const { sync } = setupSync();
+    vi.spyOn(sync as any, 'requestJson').mockRejectedValueOnce(new HttpRequestError('Bad request', 400));
+
+    await expect(sync.recoveryAction('challenge')).rejects.toThrow('Bad request');
+    expect(sync.trustStore.data.recovery.step).toBe('idle');
+    sync.stop();
   });
 });

@@ -2,7 +2,11 @@ import { ByteWindow } from './byte-window.mjs';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
-import tls from 'node:tls';
+import {
+  openHttpConnectTunnel,
+  parseProxySpec,
+  upgradeTunnelToTls,
+} from './proxy-tunnel.mjs';
 import { MAX_WS_OUTBOUND_BYTES } from './limits.js';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -349,22 +353,7 @@ export function acceptWebSocketUpgrade(req, socket, head) {
   return new WsConnection(socket, { isClient: false, initialBuffer: head });
 }
 
-function parseProxySpec(proxySpec) {
-  const raw = String(proxySpec || '').trim();
-  if (!raw) return null;
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
-  const u = new URL(withScheme);
-  return {
-    host: u.hostname.replace(/^\[|\]$/g, ''),
-    port: Number(u.port || (u.protocol === 'https:' ? 443 : 3128)),
-    auth:
-      u.username || u.password
-        ? `Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}`
-        : '',
-  };
-}
-
-function readHttpHeaderBlock(socket, timeoutMs) {
+function readHttpHeaderBlock(socket, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
     let acc = Buffer.alloc(0);
     const timer = setTimeout(() => {
@@ -397,13 +386,17 @@ function readHttpHeaderBlock(socket, timeoutMs) {
       reject(new Error('Socket closed during handshake'));
     };
 
+    const onAbort = () => onError(signal.reason || new Error('请求已取消'));
     const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
       clearTimeout(timer);
       socket.off('data', onData);
       socket.off('error', onError);
       socket.off('close', onClose);
     };
 
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener('abort', onAbort, { once: true });
     socket.on('data', onData);
     socket.on('error', onError);
     socket.on('close', onClose);
@@ -425,51 +418,16 @@ export async function connectWebSocket(rawUrl, options = {}) {
   const targetPort = Number(u.port || (isTls ? 443 : 80));
   const pathAndQuery = `${u.pathname || '/'}${u.search || ''}`;
   const timeoutMs = Number(options.timeoutMs || 10_000);
-  const proxy = parseProxySpec(options.proxy);
+  const proxy = parseProxySpec(options.proxy, { allowHttpsScheme: true, returnNullOnEmpty: true });
 
   let rawSocket;
   if (proxy) {
-    rawSocket = await new Promise((resolve, reject) => {
-      const s = net.connect({ host: proxy.host, port: proxy.port, signal: options.signal });
-      const timer = setTimeout(() => {
-        s.destroy();
-        reject(new Error(`Proxy connect timeout (${proxy.host}:${proxy.port})`));
-      }, timeoutMs);
-      s.once('connect', () => {
-        clearTimeout(timer);
-        resolve(s);
-      });
-      s.once('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
+    rawSocket = await openHttpConnectTunnel(proxy, targetHost, targetPort, {
+      signal: options.signal,
+      timeoutMs,
+      targetHostHeader,
+      pauseOnSuccess: false,
     });
-
-    const connectLines = [
-      `CONNECT ${targetHostHeader}:${targetPort} HTTP/1.1`,
-      `Host: ${targetHostHeader}:${targetPort}`,
-      'Proxy-Connection: Keep-Alive',
-    ];
-    if (proxy.auth) {
-      connectLines.push(`Proxy-Authorization: ${proxy.auth}`);
-    }
-    rawSocket.write(`${connectLines.join('\r\n')}\r\n\r\n`);
-
-    let proxyRes;
-    try {
-      proxyRes = await readHttpHeaderBlock(rawSocket, timeoutMs);
-    } catch (err) {
-      rawSocket.destroy();
-      throw err;
-    }
-    const firstLine = proxyRes.headerText.split('\r\n')[0] || '';
-    if (!/^HTTP\/1\.[01]\s+200(?:\s|$)/i.test(firstLine)) {
-      rawSocket.destroy();
-      throw new Error(`HTTP CONNECT proxy refused tunnel: ${firstLine}`);
-    }
-    if (proxyRes.rest && proxyRes.rest.length > 0) {
-      rawSocket.unshift(proxyRes.rest);
-    }
   } else {
     rawSocket = await new Promise((resolve, reject) => {
       const s = net.connect({ host: targetHost, port: targetPort, signal: options.signal });
@@ -490,34 +448,11 @@ export async function connectWebSocket(rawUrl, options = {}) {
 
   let transportSocket = rawSocket;
   if (isTls) {
-    try {
-      transportSocket = await new Promise((resolve, reject) => {
-        const tlsOpts = {
-          socket: rawSocket,
-          signal: options.signal,
-          rejectUnauthorized: options.rejectUnauthorized ?? true,
-        };
-        if (!net.isIP(targetHost)) {
-          tlsOpts.servername = targetHost;
-        }
-        const t = tls.connect(tlsOpts);
-        const timer = setTimeout(() => {
-          t.destroy();
-          reject(new Error('TLS handshake timeout'));
-        }, timeoutMs);
-        t.once('secureConnect', () => {
-          clearTimeout(timer);
-          resolve(t);
-        });
-        t.once('error', (err) => {
-          clearTimeout(timer);
-          reject(err);
-        });
-      });
-    } catch (err) {
-      rawSocket.destroy();
-      throw err;
-    }
+    transportSocket = await upgradeTunnelToTls(rawSocket, targetHost, {
+      signal: options.signal,
+      timeoutMs,
+      rejectUnauthorized: options.rejectUnauthorized ?? true,
+    });
   }
 
   const wsKey = crypto.randomBytes(16).toString('base64');
@@ -549,7 +484,7 @@ export async function connectWebSocket(rawUrl, options = {}) {
   transportSocket.write(`${reqLines.join('\r\n')}\r\n\r\n`);
   let upgradeRes;
   try {
-    upgradeRes = await readHttpHeaderBlock(transportSocket, timeoutMs);
+    upgradeRes = await readHttpHeaderBlock(transportSocket, timeoutMs, options.signal);
   } catch (err) {
     transportSocket.destroy();
     throw err;

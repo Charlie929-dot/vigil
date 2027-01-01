@@ -119,6 +119,93 @@ const GOAL_WRITE_ACTIONS = new Set([
   'vigil_restore_goal',
 ]);
 
+const SSE_BACKPRESSURE_LIMIT_BYTES = 32 * 1024;
+
+export function commitOrRollback(save, apply, rollback, { swallow = false } = {}) {
+  const undo = apply();
+  try {
+    save();
+    return true;
+  } catch (err) {
+    if (typeof rollback === 'function') rollback(undo);
+    else if (typeof undo === 'function') undo();
+    if (!swallow) throw err;
+    return false;
+  }
+}
+
+export function createSseChannel(res, options = {}) {
+  const {
+    req,
+    maxBackpressureBytes = SSE_BACKPRESSURE_LIMIT_BYTES,
+    onClose,
+    beforeEnd,
+  } = options;
+  let closed = false;
+  let timer = null;
+
+  const canWrite = () =>
+    !closed && !res.destroyed && !res.writableEnded && res.writableLength <= maxBackpressureBytes;
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    req?.off?.('close', close);
+    res.off?.('close', close);
+    res.off?.('error', close);
+    onClose?.();
+    if (!res.destroyed && !res.writableEnded) {
+      try { beforeEnd?.(); } catch { /* ignore */ }
+      try { res.end(); } catch { /* ignore */ }
+    }
+  }
+
+  function sendRaw(chunk) {
+    if (!canWrite()) {
+      close();
+      return false;
+    }
+    try {
+      res.write(chunk);
+      return true;
+    } catch {
+      close();
+      return false;
+    }
+  }
+
+  function send(event, data) {
+    return sendRaw(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  function startHeartbeat(intervalMs, onTick) {
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => {
+      onTick?.();
+      if (closed) return;
+      sendRaw(': ping\n\n');
+    }, intervalMs);
+    timer.unref?.();
+  }
+
+  req?.once?.('close', close);
+  res.once?.('close', close);
+  res.once?.('error', close);
+
+  return {
+    send,
+    sendRaw,
+    close,
+    canWrite,
+    isClosed: () => closed,
+    startHeartbeat,
+  };
+}
+
 function requireValid(ok, statusCode = 400, message = '无效或已过期的配对请求', code, extra) {
   if (!ok) {
     if (statusCode === 429 || code || extra) {
@@ -231,18 +318,23 @@ export function createCompanions(store, config, request, pruneRules) {
       const persistedSeen = Number(peer.lastSeen) || 0;
       const routeChanged = Boolean(validRoute && peer.reportedRoute !== validRoute);
       if (!persistedSeen || now - persistedSeen >= COMPANION_LAST_SEEN_PERSIST_INTERVAL_MS || routeChanged) {
-        const hadSeen = Object.hasOwn(peer, 'lastSeen');
-        const hadRoute = Object.hasOwn(peer, 'reportedRoute');
-        const oldSeen = peer.lastSeen;
-        const oldRoute = peer.reportedRoute;
-        peer.lastSeen = now;
-        if (validRoute) peer.reportedRoute = validRoute;
-        try {
-          store.save();
-        } catch {
-          if (hadSeen) peer.lastSeen = oldSeen; else delete peer.lastSeen;
-          if (hadRoute) peer.reportedRoute = oldRoute; else delete peer.reportedRoute;
-        }
+        commitOrRollback(
+          () => store.save(),
+          () => {
+            const hadSeen = Object.hasOwn(peer, 'lastSeen');
+            const hadRoute = Object.hasOwn(peer, 'reportedRoute');
+            const oldSeen = peer.lastSeen;
+            const oldRoute = peer.reportedRoute;
+            peer.lastSeen = now;
+            if (validRoute) peer.reportedRoute = validRoute;
+            return () => {
+              if (hadSeen) peer.lastSeen = oldSeen; else delete peer.lastSeen;
+              if (hadRoute) peer.reportedRoute = oldRoute; else delete peer.reportedRoute;
+            };
+          },
+          undefined,
+          { swallow: true },
+        );
       }
     }
     const versionChanged =
@@ -283,9 +375,7 @@ export function createCompanions(store, config, request, pruneRules) {
     };
   }
   function closeEventStream(stream) {
-    if (!eventStreams.delete(stream)) return;
-    clearInterval(stream.timer);
-    try { stream.res.end(); } catch { /* ignore */ }
+    stream.channel.close();
   }
   function closePeerStreams(peerId) {
     for (const stream of [...eventStreams]) {
@@ -293,16 +383,7 @@ export function createCompanions(store, config, request, pruneRules) {
     }
   }
   function writeEvent(stream, event, data) {
-    const res = stream.res;
-    if (res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
-      closeEventStream(stream);
-      return;
-    }
-    try {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    } catch {
-      closeEventStream(stream);
-    }
+    stream.channel.send(event, data);
   }
   function notifyEmergency() {
     const em = store.state.emergency;
@@ -352,43 +433,27 @@ export function createCompanions(store, config, request, pruneRules) {
     requireValid(subscriptions.size + eventStreams.size < COMPANION_EVENT_MAX_STREAMS &&
       [...subscriptions].filter(s => s.peerId === peer.id).length < 2,429,'订阅过多');
     const stream = {peerId:peer.id,revision:capabilities(peer).accessRevision};
-    function send(kind) {
-      if (res.destroyed || res.writableEnded || res.writableLength > 32768) return close();
-      try {
-        res.write('event: message\ndata: ' + JSON.stringify(toolNotice(id,kind)) + '\n\n');
-      } catch {
-        close();
-      }
-    }
-    function close() {
-      if (!subscriptions.delete(stream)) return;
-      clearInterval(stream.timer);
-      if (!res.destroyed && !res.writableEnded) {
-        if (res.writableLength <= 32768) send('end');
-        res.end();
-      }
-    }
-    stream.close = close;
+    const channel = createSseChannel(res, {
+      onClose: () => { subscriptions.delete(stream); },
+      beforeEnd: () => {
+        if (res.writableLength <= SSE_BACKPRESSURE_LIMIT_BYTES) {
+          res.write('event: message\ndata: ' + JSON.stringify(toolNotice(id, 'end')) + '\n\n');
+        }
+      },
+    });
+    stream.close = channel.close;
     stream.refresh = () => {
       const current = peers.find(p => p.id === stream.peerId);
-      if (!current || res.destroyed || res.writableEnded || res.writableLength > 32768) return close();
+      if (!current || !channel.canWrite()) return channel.close();
       const revision = capabilities(current).accessRevision;
       if (revision === stream.revision) return;
       stream.revision = revision;
-      send('change');
+      channel.send('message', toolNotice(id, 'change'));
     };
     subscriptions.add(stream);
-    res.once('close',close);
-    res.once('error',close);
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
-    send('ack');
-    stream.timer = setInterval(() => {
-      stream.refresh();
-      if (subscriptions.has(stream)) {
-        try { res.write(': ping\n\n'); } catch { close(); }
-      }
-    },COMPANION_EVENT_PING_MS);
-    stream.timer.unref();
+    channel.send('message', toolNotice(id, 'ack'));
+    channel.startHeartbeat(COMPANION_EVENT_PING_MS, () => stream.refresh());
   }
   let revision = 0;
   // Opaque across service restarts. Only the authenticated desktop list sees it.
@@ -538,10 +603,15 @@ export function createCompanions(store, config, request, pruneRules) {
     } else if (action === 'enable_emergency' || action === 'disable_emergency') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer,404,'请先配对助手');
-      const previous = peer.emergency;
-      peer.emergency = action === 'enable_emergency';
-      if (!peer.emergency) store.clearDisciplinePeer(id);
-      try { store.save(); } catch (err) { peer.emergency = previous; throw err; }
+      commitOrRollback(
+        () => store.save(),
+        () => {
+          const previous = peer.emergency;
+          peer.emergency = action === 'enable_emergency';
+          if (!peer.emergency) store.clearDisciplinePeer(id);
+          return () => { peer.emergency = previous; };
+        },
+      );
       touch();
       if (peer.emergency) notifyEmergency();
     } else if (action === 'goal_snapshot') {
@@ -550,9 +620,14 @@ export function createCompanions(store, config, request, pruneRules) {
       requireValid(GOAL_PLAYBOOK_STYLES.includes(input.style), 400, '无效的协作风格');
       const custom = input.custom === undefined ? '' : input.custom;
       requireValid(typeof custom === 'string' && custom.length <= GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH, 400, `自定义协作习惯最多 ${GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH} 字`);
-      const previous = store.state.goalPlaybook;
-      store.state.goalPlaybook = { style: input.style, custom: custom.trim(), updatedAt: Date.now() };
-      try { store.save(); } catch (err) { store.state.goalPlaybook = previous; throw err; }
+      commitOrRollback(
+        () => store.save(),
+        () => {
+          const previous = store.state.goalPlaybook;
+          store.state.goalPlaybook = { style: input.style, custom: custom.trim(), updatedAt: Date.now() };
+          return () => { store.state.goalPlaybook = previous; };
+        },
+      );
       touch();
     } else if (['enable_all_goals','disable_goals','enable_attachments','disable_attachments'].includes(action)) {
       const peer = peers.find(p => p.id === id);
@@ -566,24 +641,27 @@ export function createCompanions(store, config, request, pruneRules) {
       if (action === 'disable_goals') {
         store.revokeGoalExpectationCredentialsForPeer(id, updated);
       } else {
-        peers[index] = updated;
-        try { store.save(); } catch (err) { peers[index] = peer; throw err; }
+        commitOrRollback(() => store.save(), () => { peers[index] = updated; }, () => { peers[index] = peer; });
       }
       requests.cancel(id);
       touch();
     } else if (action === 'enable_auto_rules' || action === 'enable_rules' || action === 'disable_rules') {
       const peer = peers.find(p => p.id === id);
       requireValid(peer, 404, '请先配对助手');
-      const previousRules = peer.rules;
-      const previousScope = peer.ruleScope;
       const nextScope = action === 'enable_auto_rules' ? 'auto' : action === 'enable_rules' ? 'collab' : 'off';
-      peer.ruleScope = nextScope;
-      peer.rules = nextScope !== 'off';
-      try { store.save(); } catch (err) {
-        peer.rules = previousRules;
-        if (previousScope === undefined) delete peer.ruleScope; else peer.ruleScope = previousScope;
-        throw err;
-      }
+      commitOrRollback(
+        () => store.save(),
+        () => {
+          const previousRules = peer.rules;
+          const previousScope = peer.ruleScope;
+          peer.ruleScope = nextScope;
+          peer.rules = nextScope !== 'off';
+          return () => {
+            peer.rules = previousRules;
+            if (previousScope === undefined) delete peer.ruleScope; else peer.ruleScope = previousScope;
+          };
+        },
+      );
       pruneRules();
       notifyOverview();
     } else if (action === 'upgrade_prompt') {
@@ -687,8 +765,7 @@ export function createCompanions(store, config, request, pruneRules) {
         const hadAllGoals = goalScope(store,peer)==='all';
         if (hadAllGoals) grantScope(store,updated,'all',peer.goalDevice,peer.attachments === true);
         const index = peers.indexOf(peer);
-        peers[index] = updated;
-        try { store.save(); } catch (err) { peers[index] = peer; throw err; }
+        commitOrRollback(() => store.save(), () => { peers[index] = updated; }, () => { peers[index] = peer; });
         activePeer = updated;
         if (hadAllGoals) {
           requests.cancel(peer.id);
@@ -765,8 +842,7 @@ export function createCompanions(store, config, request, pruneRules) {
       ...(s.recoveryHash ? { recoveryHash: s.recoveryHash } : {}),
     };
     grantScope(store, peer, s.scope, s.device, s.attachments === true);
-    peers.push(peer);
-    try { store.save(); } catch (err) { peers.pop(); throw err; }
+    commitOrRollback(() => store.save(), () => { peers.push(peer); }, () => { peers.pop(); });
     notifyOverview();
   }
 
@@ -910,9 +986,16 @@ export function createCompanions(store, config, request, pruneRules) {
     if (['status','vigil_status'].includes(input.action) && Array.isArray(page.changes) &&
         Number.isSafeInteger(page.seenThrough) && page.seenThrough > 0 && page.seenThrough <= Date.now() &&
         (peer.goalSeen?.revision !== revision || page.seenThrough > peer.goalSeen.at || (page.seenThrough === peer.goalSeen.at && page.seenOffset > (peer.goalSeen.offset||0)))) {
-      const previous = peer.goalSeen;
-      peer.goalSeen = {revision, at:page.seenThrough, offset:Number.isSafeInteger(page.seenOffset)?page.seenOffset:0};
-      try { store.save(); } catch { peer.goalSeen = previous; }
+      commitOrRollback(
+        () => store.save(),
+        () => {
+          const previous = peer.goalSeen;
+          peer.goalSeen = {revision, at:page.seenThrough, offset:Number.isSafeInteger(page.seenOffset)?page.seenOffset:0};
+          return () => { peer.goalSeen = previous; };
+        },
+        undefined,
+        { swallow: true },
+      );
     }
     return attach(context);
   }
@@ -1076,30 +1159,23 @@ export function createCompanions(store, config, request, pruneRules) {
             'Connection': 'keep-alive',
             'X-Accel-Buffering': 'no',
           });
-          res.write(': connected\n\n');
           const stream = {
             peerId: peer.id,
-            res,
+            channel: null,
             lastKey: '',
             lastPhase: '',
             lastEmergency: null,
             lastCatalogKey: '',
-            timer: null,
           };
-          stream.timer = setInterval(() => {
-            const current = peers.find(p => p.id === peer.id);
-            if (!current || res.destroyed || res.writableEnded || res.writableLength > 32 * 1024) {
-              closeEventStream(stream);
-              return;
-            }
-            try { res.write(': ping\n\n'); } catch { closeEventStream(stream); }
-          }, COMPANION_EVENT_PING_MS);
-          stream.timer.unref?.();
+          stream.channel = createSseChannel(res, {
+            req,
+            onClose: () => { eventStreams.delete(stream); },
+          });
           eventStreams.add(stream);
-          const cleanup = () => closeEventStream(stream);
-          req.on('close', cleanup);
-          res.on('close', cleanup);
-          res.on('error', cleanup);
+          stream.channel.sendRaw(': connected\n\n');
+          stream.channel.startHeartbeat(COMPANION_EVENT_PING_MS, () => {
+            if (!peers.find(p => p.id === peer.id)) stream.channel.close();
+          });
           notifyCatalog();
           if (!peer.emergency) return;
           const waiting = emergencyEvent(peer.id);
@@ -1222,14 +1298,17 @@ export function createCompanions(store, config, request, pruneRules) {
         }
       }
       if (dirty) {
-        try {
-          store.save();
-        } catch {
-          for (const [peer, oldSeen, oldRoute, hadSeen, hadRoute] of prev) {
-            if (hadSeen) peer.lastSeen = oldSeen; else delete peer.lastSeen;
-            if (hadRoute) peer.reportedRoute = oldRoute; else delete peer.reportedRoute;
-          }
-        }
+        commitOrRollback(
+          () => store.save(),
+          () => {},
+          () => {
+            for (const [peer, oldSeen, oldRoute, hadSeen, hadRoute] of prev) {
+              if (hadSeen) peer.lastSeen = oldSeen; else delete peer.lastSeen;
+              if (hadRoute) peer.reportedRoute = oldRoute; else delete peer.reportedRoute;
+            }
+          },
+          { swallow: true },
+        );
       }
       localUrl = undefined;
       invitation = undefined;

@@ -1,10 +1,18 @@
-import { goalSetPayload } from '../server/goal-expectation';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
+import {
+  ChatReconciler,
+  insertMessageInOrder,
+  type SendChatOptions,
+  type WsAckEvent,
+  type WsReplyChunkEvent,
+  type WsReplyEvent,
+  type WsSeenEvent,
+} from './chatReconciler';
 import { loadExternalLocalPreset } from './externalPreset';
 import type { BonusGrant, GroupGrant, PolicyConfig, TempGrant } from './policyEval';
 import {
@@ -21,28 +29,22 @@ import type {
 } from './sharedTypes';
 import { LocalServerManager } from './localServer';
 import { OutageGuard, type OutageStatus } from './outageGuard';
+import { SignedTokenApplier } from './signedTokenApplier';
 import {
   computePublicKeyFingerprint,
   TrustStore,
   type SafeStorageLike,
-  verifyBonusGrantLocally,
-  verifyGoalExpectationCredentialLocally,
-  verifyEcdsaText,
-  verifyGroupGrantLocally,
   verifyQuitTokenLocally,
-  verifyRevokeTokenLocally,
   verifySignedPolicyLocally,
-  verifyTempGrantLocally,
-  verifyTimedTokenLocally,
 } from './trustStore';
 import { assertOutboundUrl } from './outboundGuard';
 import {
   DEFAULT_SERVER_URL,
   COMPANION_EMERGENCY_MAX_ACKS,
-  GOAL_ALLOWANCE_MAX_GRANTS,
-  GOAL_ALLOWANCE_MAX_TARGETS,
 } from '../server/limits';
 import type { EmergencyMachineAck, GoalExpectationCredential } from '../src/types';
+
+export { insertMessageInOrder, type SendChatOptions };
 
 export function attachDisplayMachineAcks<T extends Record<string, any>>(
   local: T,
@@ -102,53 +104,6 @@ export const ALLOWED_RECOVERY_ACTIONS = new Set([
   'veto',
   'cancel',
 ] as const);
-
-export interface SendChatOptions {
-  messageId?: string;
-  retryMessageId?: string;
-}
-
-export function insertMessageInOrder<T extends { id?: string; timestamp?: number; replyTo?: string }>(
-  messages: T[],
-  incoming: T,
-): T[] {
-  if (!incoming) return [...messages];
-  if (incoming.id && messages.some((m) => m.id === incoming.id)) {
-    return [...messages];
-  }
-  const out = [...messages];
-  const ts = Number(incoming.timestamp);
-  if (!Number.isFinite(ts) || ts <= 0) {
-    out.push(incoming);
-    return out;
-  }
-  let minIdx = 0;
-  if (incoming.replyTo) {
-    const parentIdx = out.findIndex((m) => m.id === incoming.replyTo);
-    if (parentIdx >= 0) {
-      minIdx = parentIdx + 1;
-    }
-  }
-  let insertAt = out.length;
-  for (let i = minIdx; i < out.length; i++) {
-    const mTs = Number(out[i]?.timestamp);
-    if (Number.isFinite(mTs) && mTs > ts) {
-      insertAt = i;
-      break;
-    }
-  }
-  out.splice(insertAt, 0, incoming);
-  return out;
-}
-
-function isNonClearingGuardianNotice(msg: any, frame?: any): boolean {
-  return Boolean(
-    frame?.clearPending === false ||
-      msg?.clearPending === false ||
-      msg?.proactive === true ||
-      msg?.systemNotice === true,
-  );
-}
 
 export interface VerifiedServerSnapshot {
   serverVersion?: string;
@@ -310,24 +265,8 @@ export class SyncEngine extends EventEmitter {
   private localTrustTimer: NodeJS.Timeout | null = null;
   private pendingBlockedCount = 0;
   private lastBlockedUrlTimes = new Map<string, number>();
-  private inflightWsMessages = new Map<
-    string,
-    { msg: any; sentAt: number; sentAtMono: number; fallbackTimer: NodeJS.Timeout | null }
-  >();
-  private recentWsSent = new Map<string, { msg: any; sentAt: number; sentAtMono: number }>();
-  private recentWsReplies = new Map<string, { msg: any; receivedAtMono: number }>();
-  private recentWsSeenIds = new Map<string, number>();
-  private recentWsClearedPendingIds = new Map<string, number>();
-  private activeStreamMeta: {
-    id: string;
-    replyTo: string;
-    baselineGuardianIds: Set<string>;
-    startedAtMono: number;
-    updatedAtMono: number;
-    done: boolean;
-  } | null = null;
-  private recentWsTempGrants = new Map<string, { grant: TempGrant; addedAt: number }>();
-  private lastWsBonusAt = 0;
+  private readonly chatReconciler = new ChatReconciler();
+  private readonly tokenApplier: SignedTokenApplier;
   private activeGraceUntilMs = 0;
   private activeGraceUntilMonoMs = 0;
   private heartbeatInFlight = false;
@@ -349,6 +288,7 @@ export class SyncEngine extends EventEmitter {
     this.storageImpl = opts && 'safeStorage' in opts ? opts.safeStorage || null : safeStorage;
     this.settings = this.loadSettings();
     this.trustStore = new TrustStore(this.vaultPath, this.storageImpl);
+    this.tokenApplier = new SignedTokenApplier(() => this.trustStore);
     this.relayClient = new DesktopRelayClient();
     this.relayClient.setPrivacyMode(Boolean(this.settings.privacyMode));
     this.bindRelayEvents();
@@ -413,10 +353,6 @@ export class SyncEngine extends EventEmitter {
     return true;
   }
 
-  private nowMonoMs(): number {
-    return Number(process.hrtime.bigint() / 1_000_000n);
-  }
-
   private bindRelayEvents(): void {
     this.relayClient.on('state-changed', () => {
       if (this.snapshot) {
@@ -430,412 +366,47 @@ export class SyncEngine extends EventEmitter {
       this.flushPendingNotices();
     });
 
-    this.relayClient.on(
-      'ack',
-      (ack: { id?: string; messageId?: string; delivered?: boolean; late?: boolean; error?: string }) => {
-        const targetId = String(ack?.messageId || ack?.id || '').trim();
-        if (!targetId) return;
-        const inflight = this.inflightWsMessages.get(targetId);
-        if (inflight) {
-          if (inflight.fallbackTimer) clearTimeout(inflight.fallbackTimer);
-          this.inflightWsMessages.delete(targetId);
-        }
-        if (ack.error) {
-          this.recentWsSent.delete(targetId);
-          if (this.snapshot) {
-            if (this.snapshot.pendingChat && this.snapshot.pendingChat.userMessageId === targetId) {
-              this.snapshot.pendingChat = {
-                ...this.snapshot.pendingChat,
-                status: 'error',
-                error: String(ack.error),
-              };
-            }
-            this.emit('snapshot-updated', this.snapshot);
-          }
-          return;
-        }
-        const nextReceipt = ack.delivered ? 'delivered' : 'queued';
-        const recent = this.recentWsSent.get(targetId);
-        if (recent?.msg) {
-          recent.msg.receipt = nextReceipt;
-        }
-        this.trustStore.ackNotice(targetId);
-        if (this.snapshot?.messages) {
-          const msg = this.snapshot.messages.find((m) => m.id === targetId);
-          if (msg && msg.role === 'user') {
-            msg.receipt = nextReceipt;
-            if (this.snapshot.pendingChat && this.snapshot.pendingChat.userMessageId === targetId) {
-              this.snapshot.pendingChat.delivery = nextReceipt;
-              if (this.snapshot.pendingChat.status === 'stalled') {
-                this.snapshot.pendingChat.status = 'waiting';
-                this.snapshot.pendingChat.stalledAt = undefined;
-              }
-            }
-            this.emit('snapshot-updated', this.snapshot);
-          }
-        }
-      },
-    );
-
-    this.relayClient.on('seen', (evt: { id?: string; ids?: string[] }) => {
-      if (!this.snapshot?.messages) return;
-      const rawIds =
-        Array.isArray(evt?.ids) && evt.ids.length > 0
-          ? evt.ids.map((x) => String(x || '').trim()).filter(Boolean)
-          : evt?.id
-            ? [String(evt.id).trim()]
-            : [];
-      const targetIds = new Set<string>();
-      if (rawIds.length > 0) {
-        for (const id of rawIds) {
-          const m = this.snapshot.messages.find((msg) => msg.id === id);
-          if (m && m.role === 'user' && m.receipt !== 'queued') {
-            targetIds.add(m.id);
-          }
-        }
-      } else {
-        const latest = [...this.snapshot.messages]
-          .reverse()
-          .find((m) => m.role === 'user' && m.receipt !== 'queued');
-        if (latest) targetIds.add(latest.id);
-      }
-      if (targetIds.size > 0) {
-        const monoNow = this.nowMonoMs();
-        for (const id of targetIds) {
-          this.recentWsSeenIds.set(id, monoNow);
-          const recent = this.recentWsSent.get(id);
-          if (recent?.msg) {
-            recent.msg.receipt = 'seen';
-          }
-        }
-        this.snapshot.messages = this.snapshot.messages.map((m) =>
-          targetIds.has(m.id) ? { ...m, receipt: 'seen' } : m,
-        );
+    this.relayClient.on('ack', (ack: WsAckEvent) => {
+      if (this.chatReconciler.handleAck(this.snapshot, ack, (id) => this.trustStore.ackNotice(id)) && this.snapshot) {
         this.emit('snapshot-updated', this.snapshot);
       }
     });
 
-    this.relayClient.on(
-      'reply_chunk',
-      (evt: { id?: string; delta?: string; text?: string; done?: boolean; replyTo?: string; reply_to?: string }) => {
-        if (!this.snapshot) return;
-        const now = Date.now();
-        const monoNow = this.nowMonoMs();
-        const isDone = Boolean(evt?.done);
-        const streamId = String(evt?.id || this.snapshot.streamingReply?.id || 'stream');
-        const sameStream = Boolean(this.snapshot.streamingReply && this.snapshot.streamingReply.id === streamId);
-        const prev = sameStream ? this.snapshot.streamingReply!.text : '';
-        const hasExplicitText =
-          typeof evt?.text === 'string' && (evt.text.length > 0 || !isDone || !prev);
-        const nextText = hasExplicitText ? evt.text! : `${prev}${String(evt?.delta || '')}`;
-
-        if (!nextText) {
-          this.snapshot.streamingReply = null;
-          this.activeStreamMeta = null;
-        } else {
-          const explicitReplyTo = String(evt?.replyTo || evt?.reply_to || '').trim();
-          if (!this.activeStreamMeta || this.activeStreamMeta.id !== streamId) {
-            this.activeStreamMeta = {
-              id: streamId,
-              replyTo: explicitReplyTo || this.snapshot.pendingChat?.userMessageId || '',
-              baselineGuardianIds: new Set(
-                (this.snapshot.messages || []).filter((m) => m.role === 'guardian' && m.id).map((m) => m.id),
-              ),
-              startedAtMono: monoNow,
-              updatedAtMono: monoNow,
-              done: isDone,
-            };
-          } else {
-            this.activeStreamMeta.updatedAtMono = monoNow;
-            if (explicitReplyTo) this.activeStreamMeta.replyTo = explicitReplyTo;
-            if (isDone) this.activeStreamMeta.done = true;
-          }
-          this.snapshot.streamingReply = {
-            id: streamId,
-            text: nextText,
-            updatedAt: now,
-            ...(this.activeStreamMeta.done ? { done: true } : {}),
-          };
-        }
-        if (this.snapshot.relayPresence) {
-          this.snapshot.relayPresence.agentTyping = false;
-          this.snapshot.relayPresence.agentActivity = '';
-        }
-        if (this.snapshot.agentBrain) {
-          this.snapshot.agentBrain.agentTyping = false;
-          this.snapshot.agentBrain.agentActivity = '';
-        }
+    this.relayClient.on('seen', (evt: WsSeenEvent) => {
+      if (this.chatReconciler.handleSeen(this.snapshot, evt) && this.snapshot) {
         this.emit('snapshot-updated', this.snapshot);
-      },
-    );
+      }
+    });
 
-    this.relayClient.on(
-      'reply',
-      (evt: {
-        id?: string;
-        text?: string;
-        message?: any;
-        ts?: number;
-        replyTo?: string;
-        reply_to?: string;
-        seenIds?: string[];
-        late?: boolean;
-        clearPending?: boolean;
-      }) => {
-        const now = Date.now();
-        const monoNow = this.nowMonoMs();
-        const isLate = Boolean(evt?.late);
-        const fallbackReplyTo = String(evt?.replyTo || evt?.reply_to || '').trim();
-        const replyMsg = evt.message || {
-          id: evt.id || `g-rel-${now}-${crypto.randomBytes(4).toString('hex')}`,
-          role: 'guardian',
-          text: String(evt.text || ''),
-          timestamp: evt.ts || now,
-          ...(fallbackReplyTo ? { replyTo: fallbackReplyTo } : {}),
-          ...(evt?.clearPending === false ? { clearPending: false } : {}),
-        };
-        const explicitReplyTo = String(
-          replyMsg?.replyTo || replyMsg?.reply_to || fallbackReplyTo || '',
-        ).trim();
-        const nonClearingNotice = isNonClearingGuardianNotice(replyMsg, evt);
+    this.relayClient.on('reply_chunk', (evt: WsReplyChunkEvent) => {
+      if (this.chatReconciler.handleReplyChunk(this.snapshot, evt) && this.snapshot) {
+        this.emit('snapshot-updated', this.snapshot);
+      }
+    });
 
-        if (replyMsg.text) {
-          this.recentWsReplies.set(replyMsg.id, { msg: replyMsg, receivedAtMono: monoNow });
-        }
-
-        if (this.snapshot) {
-          const currentPendingId = String(this.snapshot.pendingChat?.userMessageId || '').trim();
-          let seenTargetIdx = -1;
-          if (!nonClearingNotice) {
-            if (explicitReplyTo) {
-              seenTargetIdx = this.snapshot.messages.findIndex(
-                (m) => m.role === 'user' && m.id === explicitReplyTo && m.receipt !== 'queued',
-              );
-            } else if (!isLate && currentPendingId) {
-              seenTargetIdx = this.snapshot.messages.findIndex(
-                (m) => m.role === 'user' && m.id === currentPendingId && m.receipt !== 'queued',
-              );
-            } else if (!isLate) {
-              let lastGuardianIdx = -1;
-              for (let i = this.snapshot.messages.length - 1; i >= 0; i--) {
-                const m = this.snapshot.messages[i];
-                if (m.role === 'guardian' && !isNonClearingGuardianNotice(m)) {
-                  lastGuardianIdx = i;
-                  break;
-                }
-              }
-              for (let i = this.snapshot.messages.length - 1; i > lastGuardianIdx; i--) {
-                const m = this.snapshot.messages[i];
-                if (m.role === 'user' && m.receipt !== 'queued') {
-                  seenTargetIdx = i;
-                  break;
-                }
-              }
-            }
-          }
-
-          const seenIdSet = new Set<string>();
-          if (!nonClearingNotice && seenTargetIdx >= 0) {
-            for (let i = seenTargetIdx; i >= 0; i--) {
-              const m = this.snapshot.messages[i];
-              if (m.role === 'guardian' && !isNonClearingGuardianNotice(m)) {
-                break;
-              }
-              if (m.role === 'user' && m.receipt !== 'queued' && m.id) {
-                seenIdSet.add(m.id);
-              }
-            }
-          }
-          if (!nonClearingNotice && Array.isArray(evt?.seenIds)) {
-            for (const rawId of evt.seenIds) {
-              const id = String(rawId || '').trim();
-              if (!id) continue;
-              const matched = this.snapshot.messages.find(
-                (m) => m.role === 'user' && m.id === id && m.receipt !== 'queued',
-              );
-              if (matched) seenIdSet.add(matched.id);
-            }
-          }
-
-          for (const seenId of seenIdSet) {
-            this.recentWsSeenIds.set(seenId, monoNow);
-            const recent = this.recentWsSent.get(seenId);
-            if (recent?.msg) recent.msg.receipt = 'seen';
-            const inflight = this.inflightWsMessages.get(seenId);
-            if (inflight) {
-              if (inflight.fallbackTimer) clearTimeout(inflight.fallbackTimer);
-              this.inflightWsMessages.delete(seenId);
-            }
-          }
-
-          let nextMessages = this.snapshot.messages.map((m) =>
-            seenIdSet.has(m.id) && m.receipt !== 'seen' ? { ...m, receipt: 'seen' } : m,
-          );
-          if (replyMsg.text) {
-            const existingIdx = nextMessages.findIndex((m) => m.id === replyMsg.id);
-            if (existingIdx >= 0) {
-              if (replyMsg.proposal && !nextMessages[existingIdx].proposal) {
-                nextMessages = nextMessages.map((m, i) => (i === existingIdx ? replyMsg : m));
-              }
-            } else {
-              nextMessages = insertMessageInOrder(nextMessages, replyMsg);
-            }
-          }
-          this.snapshot.messages = nextMessages;
-
-          const shouldClearPending =
-            !nonClearingNotice &&
-            Boolean(currentPendingId) &&
-            (explicitReplyTo ? explicitReplyTo === currentPendingId : !isLate);
-
-          if (shouldClearPending) {
-            this.recentWsClearedPendingIds.set(currentPendingId, monoNow);
-            this.snapshot.pendingChat = null;
-          } else if (!nonClearingNotice && explicitReplyTo) {
-            this.recentWsClearedPendingIds.set(explicitReplyTo, monoNow);
-          }
-
-          const curStream = this.snapshot.streamingReply;
-          if (curStream) {
-            const streamMatches =
-              replyMsg.id === curStream.id ||
-              Boolean(explicitReplyTo && this.activeStreamMeta?.replyTo === explicitReplyTo) ||
-              (!isLate && !explicitReplyTo && !nonClearingNotice);
-            if (streamMatches) {
-              this.snapshot.streamingReply = null;
-              this.activeStreamMeta = null;
-            } else if (this.activeStreamMeta && replyMsg.id) {
-              // Ensure an unrelated/late reply doesn't later trick applyVerifiedSnapshot
-              // into thinking it resolved the newer active stream.
-              this.activeStreamMeta.baselineGuardianIds.add(replyMsg.id);
-            }
-          }
-
-          if (!isLate && !nonClearingNotice) {
-            if (this.snapshot.relayPresence) {
-              this.snapshot.relayPresence.agentTyping = false;
-              this.snapshot.relayPresence.agentActivity = '';
-            }
-            if (this.snapshot.agentBrain) {
-              this.snapshot.agentBrain.agentTyping = false;
-              this.snapshot.agentBrain.agentActivity = '';
-            }
-          }
-
-          const stillWaiting =
-            this.trustStore.data.emergency?.phase === 'waiting' ||
-            (this.snapshot.pendingChat?.status === 'waiting' && !this.relayClient.connected);
-          this.syncFastPoll(stillWaiting);
-          this.emit('snapshot-updated', this.snapshot);
-        }
-        if (replyMsg?.proposal) {
-          void this.refreshState();
-        }
-      },
-    );
+    this.relayClient.on('reply', (evt: WsReplyEvent) => {
+      const { updated, hasProposal } = this.chatReconciler.handleReply(this.snapshot, evt);
+      if (updated && this.snapshot) {
+        const stillWaiting =
+          this.trustStore.data.emergency?.phase === 'waiting' ||
+          (this.snapshot.pendingChat?.status === 'waiting' && !this.relayClient.connected);
+        this.syncFastPoll(stillWaiting);
+        this.emit('snapshot-updated', this.snapshot);
+      }
+      if (hasProposal) {
+        void this.refreshState();
+      }
+    });
 
     this.relayClient.on('verdict', (evt: { token?: string }) => {
-      const token = String(evt?.token || '').trim();
-      const pubPem = this.getActiveAuthorityPem();
-      let appliedImmediately = false;
-      if (token && pubPem) {
-        const now = Date.now();
-        if (token.startsWith('emergency2:')) {
-          appliedImmediately = this.trustStore.applySignedEmergencyVerdict(token);
-        } else if (token.startsWith('veto1:')) {
-          appliedImmediately = this.trustStore.vetoLocalRecovery(token, now);
-        } else if (token.startsWith('temp1:')) {
-          const tg = verifyTempGrantLocally(pubPem, token, now);
-          if (tg) {
-            this.trustStore.addVerifiedTempGrant(tg, now);
-            this.recentWsTempGrants.set(tg.id, { grant: tg, addedAt: now });
-            if (this.snapshot) {
-              const rest = (this.snapshot.tempGrants || []).filter((g) => g.expiresAt > now && g.id !== tg.id);
-              this.snapshot.tempGrants = [...rest, tg];
-            }
-            appliedImmediately = true;
-          }
-        } else if (token.startsWith('bonus1:')) {
-          const bg = verifyBonusGrantLocally(pubPem, token);
-          const revokeMs = (this.trustStore.data.lastRevokeEpoch || 0) * 1000;
-          if (bg && bg.issuedAt >= revokeMs) {
-            this.lastWsBonusAt = now;
-            this.trustStore.setVerifiedBonusGrant(bg);
-            if (this.snapshot) this.snapshot.bonusGrant = bg;
-            appliedImmediately = true;
-          }
-        } else if (/^group[12]:/.test(token) && this.snapshot?.signedPolicy?.digest) {
-          const g = verifyGroupGrantLocally(
-            pubPem,
-            { token } as any,
-            this.snapshot.signedPolicy.digest,
-            now,
-          );
-          if (g) {
-            this.snapshot.activeGrant = g;
-            appliedImmediately = true;
-          }
-        } else if (token.startsWith('curfew1:') && this.snapshot) {
-          const until = verifyTimedTokenLocally(pubPem, 'curfew1', token, now);
-          if (until > now) {
-            this.snapshot.curfewPassToken = token;
-            this.snapshot.curfewPassUntil = until;
-            this.snapshot.curfewPassActive = true;
-            appliedImmediately = true;
-          }
-        } else if (token.startsWith('quit1:') && this.snapshot) {
-          const until = verifyQuitTokenLocally(pubPem, token, now);
-          if (until > now) {
-            this.snapshot.quitPassToken = token;
-            this.snapshot.quitPassUntil = until;
-            this.snapshot.quitPassActive = true;
-            appliedImmediately = true;
-          }
-        } else if (token.startsWith('revoke1:')) {
-          const rev = verifyRevokeTokenLocally(pubPem, token);
-          if (rev && this.trustStore.applyLocalRevoke(rev.scope, rev.issuedSec, token)) {
-            const s = rev.scope;
-            if (s === 'all' || s === 'temp') {
-              this.recentWsTempGrants.clear();
-            } else if (s.startsWith('id:')) {
-              this.recentWsTempGrants.delete(s.slice(3));
-            }
-            if (s === 'all' || s === 'bonus') {
-              this.lastWsBonusAt = 0;
-            }
-            if (this.snapshot) {
-              if (s === 'all' || s === 'groups') this.snapshot.activeGrant = null;
-              if (s === 'all' || s === 'bonus') this.snapshot.bonusGrant = null;
-              if (s === 'all' || s === 'temp') {
-                this.snapshot.tempGrants = [];
-              } else if (s.startsWith('id:')) {
-                const tid = s.slice(3);
-                this.snapshot.tempGrants = (this.snapshot.tempGrants || []).filter((g) => g.id !== tid);
-              }
-              if (s === 'all') {
-                this.snapshot.goalExpectationCredentials = [];
-              } else if (s.startsWith('id:')) {
-                const tid = s.slice(3);
-                this.snapshot.goalExpectationCredentials = (this.snapshot.goalExpectationCredentials || []).filter(
-                  (cred) => cred.id !== tid,
-                );
-              }
-              if (s === 'all') {
-                this.snapshot.curfewPassActive = false;
-                this.snapshot.curfewPassUntil = 0;
-                this.snapshot.curfewPassToken = '';
-                this.snapshot.quitPassActive = false;
-                this.snapshot.quitPassUntil = 0;
-                this.snapshot.quitPassToken = '';
-              }
-            }
-            appliedImmediately = true;
-          }
-        }
-        if (appliedImmediately && this.snapshot) {
-          this.snapshot = this.mergeLocalTrustState(this.snapshot);
-          this.emit('snapshot-updated', this.snapshot);
-        }
+      const appliedImmediately = this.tokenApplier.applyWsVerdict(
+        String(evt?.token || ''),
+        this.getActiveAuthorityPem(),
+        this.snapshot,
+      );
+      if (appliedImmediately && this.snapshot) {
+        this.snapshot = this.mergeLocalTrustState(this.snapshot);
+        this.emit('snapshot-updated', this.snapshot);
       }
       void this.refreshState();
     });
@@ -1076,113 +647,14 @@ export class SyncEngine extends EventEmitter {
       rawSnap.policy.agentName = rawSnap.agentName.trim();
     }
 
-    // A delayed heartbeat may predate a grant. A newer signed policy (including lock-now)
-    // replaces the digest and revokes all grants that were bound to the previous policy.
-    const now = Date.now();
-    const revokeMs = (this.trustStore.data.lastRevokeEpoch || 0) * 1000;
-    const rawGrant = verifyGroupGrantLocally(pem, rawSnap.activeGrant, verifiedPolicy.digest, now);
-    const grant = rawGrant && (rawGrant.expiresAt !== undefined || rawGrant.issuedAt >= revokeMs) ? rawGrant : null;
-    const local = this.snapshot?.activeGrant;
-    const retain = !expectedPem && local && local.expiresAt === undefined &&
-      local.issuedAt >= revokeMs &&
-      local.configDigest === verifiedPolicy.digest && (!grant || grant.issuedAt < local.issuedAt);
-    rawSnap.activeGrant = retain ? local : grant;
-
-    // Independently verify scoped temp grants and preserve freshly relay-delivered grants across delayed heartbeats
-    const verifiedTemps: TempGrant[] = [];
-    for (const item of Array.isArray(rawSnap.tempGrants) ? rawSnap.tempGrants : []) {
-      const tg = verifyTempGrantLocally(pem, item?.token, now);
-      if (tg && !verifiedTemps.some((x) => x.id === tg.id)) verifiedTemps.push(tg);
-    }
-    if (!expectedPem) {
-      for (const [id, entry] of this.recentWsTempGrants.entries()) {
-        if (entry.grant.expiresAt <= now || now - entry.addedAt > 15_000) {
-          this.recentWsTempGrants.delete(id);
-          continue;
-        }
-        if (entry.addedAt >= revokeMs && !verifiedTemps.some((x) => x.id === id)) {
-          verifiedTemps.push(entry.grant);
-        }
-      }
-      this.trustStore.setVerifiedTempGrants(verifiedTemps, now);
-    }
-    rawSnap.tempGrants = verifiedTemps;
-
-    // Independently verify goal expectation credentials; unverifiable or over-limit entries are discarded.
-    const envelope = rawSnap.goalSet;
-    const vault = this.trustStore.data;
-    const payload = envelope && goalSetPayload(envelope.revision, envelope.revocations, rawSnap.goalExpectationCredentials ?? [], envelope.challenge);
-    const trusted = envelope && payload && verifyEcdsaText(pem, payload, envelope.signature)
-      && (expectedPem || (envelope.revision >= vault.goalSetRevision &&
-          ((goalChallenge && envelope.challenge === goalChallenge) || vault.pendingGoalRevokes.every(hash => envelope.revocations.includes(hash)))));
-    if (!trusted) {
-      rawSnap.goalExpectationCredentials = [];
-      delete rawSnap.goalSet;
-    } else if (!expectedPem) {
-      vault.goalSetRevision = envelope.revision;
-      vault.pendingGoalRevokes = [];
-    }
-    const verifiedGoalCredentials: GoalExpectationCredential[] = [];
-    let goalTargetCount = 0;
-    for (const item of Array.isArray(rawSnap.goalExpectationCredentials) ? rawSnap.goalExpectationCredentials : []) {
-      if (verifiedGoalCredentials.length >= GOAL_ALLOWANCE_MAX_GRANTS) break;
-      const cred = verifyGoalExpectationCredentialLocally(pem, item?.token);
-      if (!cred || verifiedGoalCredentials.some((existing) => existing.id === cred.id)) continue;
-      const count = cred.apps.length + cred.domains.length;
-      if (goalTargetCount + count > GOAL_ALLOWANCE_MAX_TARGETS) continue;
-      goalTargetCount += count;
-      verifiedGoalCredentials.push(cred);
-    }
-    if (!expectedPem) {
-      this.trustStore.setVerifiedGoalExpectationCredentials(verifiedGoalCredentials);
-    }
-    rawSnap.goalExpectationCredentials = verifiedGoalCredentials;
-
-    // Independently verify metered bonus grant (rejecting any bonus issued before lastRevokeEpoch)
-    const rawBonus = verifyBonusGrantLocally(pem, rawSnap.bonusGrant?.token);
-    const verifiedBonus = rawBonus && rawBonus.issuedAt >= revokeMs ? rawBonus : null;
-    const localBonus = this.snapshot?.bonusGrant && this.snapshot.bonusGrant.issuedAt >= revokeMs
-      ? this.snapshot.bonusGrant
-      : null;
-    const retainBonus =
-      !expectedPem &&
-      localBonus &&
-      (verifiedBonus
-        ? localBonus.issuedAt > verifiedBonus.issuedAt
-        : now - this.lastWsBonusAt < 15_000 && this.lastWsBonusAt >= revokeMs);
-    rawSnap.bonusGrant = retainBonus ? localBonus : verifiedBonus;
-    if (!expectedPem) this.trustStore.setVerifiedBonusGrant(rawSnap.bonusGrant || null);
-
-    // Independently verify curfew pass token (never trust unsigned flags or unauthenticated rawSnap.authorityMode)
-    if (rawSnap.curfewPassToken) {
-      const until = verifyTimedTokenLocally(pem, 'curfew1', rawSnap.curfewPassToken, now);
-      rawSnap.curfewPassActive = until > now;
-      rawSnap.curfewPassUntil = until;
-    } else {
-      rawSnap.curfewPassActive = false;
-      rawSnap.curfewPassUntil = 0;
-    }
-
-    // Independently verify signed tray quit pass token
-    if (rawSnap.quitPassToken) {
-      const until = verifyQuitTokenLocally(pem, rawSnap.quitPassToken, now);
-      rawSnap.quitPassActive = until > now;
-      rawSnap.quitPassUntil = until;
-    } else {
-      rawSnap.quitPassActive = false;
-      rawSnap.quitPassUntil = 0;
-    }
-
-    if (rawSnap.disciplineToken === '' && this.trustStore.data.disciplineToken) {
-      delete this.trustStore.data.disciplineToken;
-      this.trustStore.save();
-    }
-    if (rawSnap.disciplineToken) this.trustStore.receivePulse(rawSnap.disciplineToken,
-      verifiedPolicy.digest,rawSnap.disciplineRevocations);
-    // Independently verify signed emergency decision token if present
-    if (rawSnap.emergencyDecisionToken) {
-      this.trustStore.applySignedEmergencyVerdict(rawSnap.emergencyDecisionToken);
-    }
+    this.tokenApplier.applySnapshotTokens({
+      rawSnap,
+      pem,
+      policyDigest: verifiedPolicy.digest,
+      currentSnapshot: this.snapshot,
+      isPairing: Boolean(expectedPem),
+      goalChallenge,
+    });
 
     return { ok: true, revision: verifiedPolicy.revision };
   }
@@ -1201,139 +673,7 @@ export class SyncEngine extends EventEmitter {
     this.serverOnline = true;
     this.lastError = '';
 
-    const monoNow = this.nowMonoMs();
-    for (const [id, entry] of this.recentWsSent.entries()) {
-      if (monoNow - entry.sentAtMono > 15_000) {
-        this.recentWsSent.delete(id);
-      }
-    }
-    for (const [id, entry] of this.recentWsReplies.entries()) {
-      if (monoNow - entry.receivedAtMono > 15_000) {
-        this.recentWsReplies.delete(id);
-      }
-    }
-    for (const [id, tsMono] of this.recentWsSeenIds.entries()) {
-      if (monoNow - tsMono > 15_000) {
-        this.recentWsSeenIds.delete(id);
-      }
-    }
-    for (const [id, tsMono] of this.recentWsClearedPendingIds.entries()) {
-      if (monoNow - tsMono > 15_000) {
-        this.recentWsClearedPendingIds.delete(id);
-      }
-    }
-
-    let mergedMessages = Array.isArray(rawSnap.messages) ? [...rawSnap.messages] : [];
-    const existingIds = new Set(mergedMessages.map((m) => m.id));
-    let newestMissingSent: { msg: any; sentAt: number; sentAtMono: number } | null = null;
-    for (const [id, entry] of this.inflightWsMessages.entries()) {
-      if (!existingIds.has(id)) {
-        mergedMessages = insertMessageInOrder(mergedMessages, entry.msg);
-        existingIds.add(id);
-        if (!newestMissingSent || entry.sentAtMono > newestMissingSent.sentAtMono) {
-          newestMissingSent = entry;
-        }
-      }
-    }
-    for (const [id, entry] of this.recentWsSent.entries()) {
-      if (!existingIds.has(id)) {
-        mergedMessages = insertMessageInOrder(mergedMessages, entry.msg);
-        existingIds.add(id);
-        if (!newestMissingSent || entry.sentAtMono > newestMissingSent.sentAtMono) {
-          newestMissingSent = entry;
-        }
-      }
-    }
-    for (const [id, entry] of this.recentWsReplies.entries()) {
-      if (!existingIds.has(id)) {
-        mergedMessages = insertMessageInOrder(mergedMessages, entry.msg);
-        existingIds.add(id);
-      }
-    }
-    for (const m of mergedMessages) {
-      if (m.role === 'user' && m.receipt !== 'queued' && this.recentWsSeenIds.has(m.id)) {
-        m.receipt = 'seen';
-      }
-    }
-    rawSnap.messages = mergedMessages;
-
-    // Never compare local Date.now() against remote server timestamps or let arbitrary
-    // guardian notices clear pendingChat. Only clear via tracked WS reply IDs or explicit replyTo.
-    if (
-      rawSnap.pendingChat &&
-      (rawSnap.pendingChat.status === 'waiting' || rawSnap.pendingChat.status === 'stalled')
-    ) {
-      const pendingUserId = String(rawSnap.pendingChat.userMessageId || '').trim();
-      const clearedByWs = Boolean(pendingUserId && this.recentWsClearedPendingIds.has(pendingUserId));
-      const answeredByReplyTo = Boolean(
-        pendingUserId &&
-          mergedMessages.some(
-            (m) =>
-              m.role === 'guardian' &&
-              !isNonClearingGuardianNotice(m) &&
-              m.replyTo === pendingUserId,
-          ),
-      );
-      if (clearedByWs || answeredByReplyTo) {
-        rawSnap.pendingChat = null;
-      }
-    }
-    if (!rawSnap.pendingChat && newestMissingSent) {
-      const missingId = String(newestMissingSent.msg?.id || '').trim();
-      const alreadyCleared = Boolean(missingId && this.recentWsClearedPendingIds.has(missingId));
-      const alreadyAnswered = Boolean(
-        missingId &&
-          mergedMessages.some(
-            (m) =>
-              m.role === 'guardian' &&
-              !isNonClearingGuardianNotice(m) &&
-              m.replyTo === missingId,
-          ),
-      );
-      if (!alreadyCleared && !alreadyAnswered) {
-        rawSnap.pendingChat = {
-          id: `chat-${newestMissingSent.msg.id}`,
-          userMessageId: newestMissingSent.msg.id,
-          text: newestMissingSent.msg.text,
-          createdAt: newestMissingSent.sentAt,
-          status: 'waiting',
-          delivery: newestMissingSent.msg.receipt === 'queued' ? 'queued' : 'delivered',
-        };
-      }
-    }
-
-    const prevStream = this.snapshot?.streamingReply;
-    const streamMeta =
-      prevStream && this.activeStreamMeta && this.activeStreamMeta.id === prevStream.id
-        ? this.activeStreamMeta
-        : null;
-    const streamResolvedInMessages = prevStream
-      ? mergedMessages.some((m) => {
-          if (m.role !== 'guardian' || isNonClearingGuardianNotice(m)) return false;
-          if (m.id === prevStream.id) return true;
-          if (streamMeta?.replyTo && m.replyTo && m.replyTo === streamMeta.replyTo) return true;
-          if (streamMeta && !streamMeta.baselineGuardianIds.has(m.id)) {
-            if (!m.replyTo || !streamMeta.replyTo || m.replyTo === streamMeta.replyTo) {
-              return true;
-            }
-          }
-          return false;
-        })
-      : false;
-    const streamStillAlive = prevStream
-      ? Boolean(prevStream.done) ||
-        (streamMeta
-          ? monoNow - streamMeta.updatedAtMono < 30_000
-          : Date.now() - prevStream.updatedAt < 30_000)
-      : false;
-    if (prevStream && !streamResolvedInMessages && streamStillAlive) {
-      rawSnap.streamingReply = prevStream;
-    } else {
-      rawSnap.streamingReply = null;
-      if (!prevStream || streamResolvedInMessages || !streamStillAlive) {
-        this.activeStreamMeta = null;
-      }
-    }
+    this.chatReconciler.reconcileSnapshot(rawSnap, this.snapshot?.streamingReply);
 
     this.snapshot = this.mergeLocalTrustState(rawSnap);
     this.trustStore.recordVerifiedSnapshot(this.snapshot, check.revision);
@@ -1790,28 +1130,7 @@ export class SyncEngine extends EventEmitter {
 
     // If a finalized streamingReply never received its authoritative `reply` frame,
     // materialize it into messages before sending the next user turn so text isn't lost.
-    if (this.snapshot?.streamingReply?.done && this.snapshot.streamingReply.text) {
-      const finalized = this.snapshot.streamingReply;
-      const alreadyPresent = this.snapshot.messages.some(
-        (m) => m.role === 'guardian' && m.id === finalized.id,
-      );
-      if (!alreadyPresent) {
-        const fallbackMsg = {
-          id: finalized.id,
-          role: 'guardian' as const,
-          text: finalized.text,
-          timestamp: finalized.updatedAt || Date.now(),
-          ...(this.activeStreamMeta?.replyTo ? { replyTo: this.activeStreamMeta.replyTo } : {}),
-        };
-        this.snapshot.messages = insertMessageInOrder(this.snapshot.messages, fallbackMsg);
-        this.recentWsReplies.set(fallbackMsg.id, {
-          msg: fallbackMsg,
-          receivedAtMono: this.nowMonoMs(),
-        });
-      }
-      this.snapshot.streamingReply = null;
-      this.activeStreamMeta = null;
-    }
+    this.chatReconciler.materializeFinalizedStream(this.snapshot);
 
     const rawTelemetry = this.telemetryProvider?.();
     const safeTelemetry = rawTelemetry
@@ -1828,7 +1147,6 @@ export class SyncEngine extends EventEmitter {
     const requestedMessageId =
       typeof opts?.messageId === 'string' ? opts.messageId.trim().slice(0, 80) : '';
     const now = Date.now();
-    const monoNow = this.nowMonoMs();
     const msgId =
       retryMessageId ||
       requestedMessageId ||
@@ -1840,90 +1158,48 @@ export class SyncEngine extends EventEmitter {
       (this.snapshot.agentBrain?.mode === 'relay' || this.relayClient.agentOnline);
 
     if (canUseWsFastPath && this.snapshot) {
-      if (retryMessageId) {
-        this.recentWsClearedPendingIds.delete(msgId);
-        this.recentWsSeenIds.delete(msgId);
-      }
-      const existingIdx = this.snapshot.messages.findIndex(
-        (m) => m.role === 'user' && m.id === msgId,
-      );
-      const userMsg =
-        existingIdx >= 0
-          ? {
-              ...this.snapshot.messages[existingIdx],
-              text: clean,
-              receipt: 'sending' as const,
-            }
-          : {
-              id: msgId,
-              role: 'user' as const,
-              text: clean,
-              timestamp: now,
-              receipt: 'sending' as const,
-            };
-
-      if (existingIdx >= 0) {
-        this.snapshot.messages = this.snapshot.messages.map((m, i) => (i === existingIdx ? userMsg : m));
-      } else {
-        this.snapshot.messages = [...this.snapshot.messages, userMsg];
-      }
-      this.snapshot.pendingChat = {
-        id: `chat-${msgId}`,
-        userMessageId: msgId,
+      this.chatReconciler.sendOptimisticWs({
+        snapshot: this.snapshot,
+        msgId,
         text: clean,
-        createdAt: now,
-        status: 'waiting',
-        delivery: this.relayClient.agentOnline ? 'delivered' : 'queued',
-      };
-
-      const prevInflight = this.inflightWsMessages.get(msgId);
-      if (prevInflight?.fallbackTimer) {
-        clearTimeout(prevInflight.fallbackTimer);
-      }
-
-      this.relayClient.sendChat(msgId, clean, safeTelemetry.activeProcess, {
-        messageId: msgId,
-        ...(safeTelemetry.activeUrl ? { host: safeTelemetry.activeUrl } : {}),
-        ...(retryMessageId ? { retryMessageId, retry: true } : {}),
-      });
-
-      const fallbackTimer = setTimeout(() => {
-        const pending = this.inflightWsMessages.get(msgId);
-        if (!pending) return;
-        this.inflightWsMessages.delete(msgId);
-        void this.requestJson(
-          '/api/chat',
-          'POST',
-          {
-            id: msgId,
+        retryMessageId: retryMessageId || undefined,
+        agentOnline: this.relayClient.agentOnline,
+        sendWsFrame: () => {
+          this.relayClient.sendChat(msgId, clean, safeTelemetry.activeProcess, {
             messageId: msgId,
-            ...(retryMessageId ? { retryMessageId } : {}),
-            text: clean,
-            ...(blockedTarget ? { blockedTarget } : {}),
-          },
-          70000,
-        )
-          .then((data) => {
-            this.applyVerifiedSnapshot(data.snapshot);
-          })
-          .catch((err) => {
-            if (err instanceof HttpRequestError && err.snapshot) {
-              this.applyVerifiedSnapshot(err.snapshot);
-            }
-            if (this.snapshot?.pendingChat?.userMessageId === msgId) {
-              this.snapshot.pendingChat = {
-                ...this.snapshot.pendingChat,
-                status: 'error',
-                error: err instanceof Error ? err.message : '发送失败',
-              };
-              this.emit('snapshot-updated', this.snapshot);
-            }
+            ...(safeTelemetry.activeUrl ? { host: safeTelemetry.activeUrl } : {}),
+            ...(retryMessageId ? { retryMessageId, retry: true } : {}),
           });
-      }, 5000);
-      fallbackTimer.unref?.();
-
-      this.inflightWsMessages.set(msgId, { msg: userMsg, sentAt: now, sentAtMono: monoNow, fallbackTimer });
-      this.recentWsSent.set(msgId, { msg: userMsg, sentAt: now, sentAtMono: monoNow });
+        },
+        fallbackHttp: async () => {
+          const data = await this.requestJson(
+            '/api/chat',
+            'POST',
+            {
+              id: msgId,
+              messageId: msgId,
+              ...(retryMessageId ? { retryMessageId } : {}),
+              text: clean,
+              ...(blockedTarget ? { blockedTarget } : {}),
+            },
+            70000,
+          );
+          this.applyVerifiedSnapshot(data.snapshot);
+        },
+        onFallbackError: (err) => {
+          if (err instanceof HttpRequestError && err.snapshot) {
+            this.applyVerifiedSnapshot(err.snapshot);
+          }
+          if (this.snapshot?.pendingChat?.userMessageId === msgId) {
+            this.snapshot.pendingChat = {
+              ...this.snapshot.pendingChat,
+              status: 'error',
+              error: err instanceof Error ? err.message : '发送失败',
+            };
+            this.emit('snapshot-updated', this.snapshot);
+          }
+        },
+      });
       this.emit('snapshot-updated', this.snapshot);
       return this.snapshot;
     }
@@ -2104,6 +1380,31 @@ export class SyncEngine extends EventEmitter {
     return err instanceof HttpRequestError && err.status >= 400 && err.status < 500;
   }
 
+  private async syncWithOfflineFallback(
+    apiPath: string,
+    body: unknown,
+    opts?: {
+      beforeApply?: (data: any) => void;
+      onOfflineFallback?: () => void;
+    },
+  ): Promise<VerifiedServerSnapshot> {
+    try {
+      const data = await this.requestJson(apiPath, 'POST', body);
+      opts?.beforeApply?.(data);
+      this.applyVerifiedSnapshot(data.snapshot);
+      return this.snapshot!;
+    } catch (err) {
+      if (this.isHttp4xx(err)) throw err;
+      opts?.onOfflineFallback?.();
+      if (this.snapshot) {
+        this.snapshot = this.mergeLocalTrustState(this.snapshot);
+        this.emit('snapshot-updated', this.snapshot);
+        return this.snapshot;
+      }
+      throw err;
+    }
+  }
+
   public async recoveryAction(
     action: 'challenge' | 'inspect' | 'confirm' | 'veto' | 'cancel' | (string & {}),
     payload?: any,
@@ -2117,29 +1418,22 @@ export class SyncEngine extends EventEmitter {
     // 1. Challenge: obtain server challenge FIRST when online and mirror exact value into DPAPI trustStore
     // so client & server verify handover1 packages against the identical challenge.
     if (cleanAction === 'challenge') {
-      try {
-        const data = await this.requestJson('/api/recovery/challenge', 'POST', payload || {});
-        const srvChallenge = String(data?.snapshot?.recovery?.challenge || '').trim();
-        if (srvChallenge) {
-          this.trustStore.setLocalRecoveryChallenge(
-            srvChallenge,
-            data?.snapshot?.signedPolicy?.digest || '',
-          );
-        } else {
+      return this.syncWithOfflineFallback('/api/recovery/challenge', payload || {}, {
+        beforeApply: (data) => {
+          const srvChallenge = String(data?.snapshot?.recovery?.challenge || '').trim();
+          if (srvChallenge) {
+            this.trustStore.setLocalRecoveryChallenge(
+              srvChallenge,
+              data?.snapshot?.signedPolicy?.digest || '',
+            );
+          } else {
+            this.trustStore.beginLocalRecoveryChallenge();
+          }
+        },
+        onOfflineFallback: () => {
           this.trustStore.beginLocalRecoveryChallenge();
-        }
-        this.applyVerifiedSnapshot(data.snapshot);
-        return this.snapshot!;
-      } catch (err) {
-        if (this.isHttp4xx(err)) throw err;
-        this.trustStore.beginLocalRecoveryChallenge();
-        if (this.snapshot) {
-          this.snapshot = this.mergeLocalTrustState(this.snapshot);
-          this.emit('snapshot-updated', this.snapshot);
-          return this.snapshot;
-        }
-        throw err;
-      }
+        },
+      });
     }
 
     // 2. Inspect: strictly require a cryptographically verified handover1 package locally (never accept unsigned)
@@ -2149,19 +1443,7 @@ export class SyncEngine extends EventEmitter {
       if (!verified) {
         throw new Error('接续包格式或自签名验证无效，请使用新 PA 针对当前挑战码签名的 handover1 包');
       }
-      try {
-        const data = await this.requestJson('/api/recovery/inspect', 'POST', { packageText: pkgText });
-        this.applyVerifiedSnapshot(data.snapshot);
-        return this.snapshot!;
-      } catch (err) {
-        if (this.isHttp4xx(err)) throw err;
-        if (this.snapshot) {
-          this.snapshot = this.mergeLocalTrustState(this.snapshot);
-          this.emit('snapshot-updated', this.snapshot);
-          return this.snapshot;
-        }
-        throw err;
-      }
+      return this.syncWithOfflineFallback('/api/recovery/inspect', { packageText: pkgText });
     }
 
     // 3. Confirm 72h: validate locally first and surface mismatch errors instead of swallowing them
@@ -2172,19 +1454,7 @@ export class SyncEngine extends EventEmitter {
         throw new Error(localRes.error || '末 8 位指纹核对失败');
       }
       this.flushPendingNotices();
-      try {
-        const data = await this.requestJson('/api/recovery/confirm', 'POST', { tail });
-        this.applyVerifiedSnapshot(data.snapshot);
-        return this.snapshot!;
-      } catch (err) {
-        if (this.isHttp4xx(err)) throw err;
-        if (this.snapshot) {
-          this.snapshot = this.mergeLocalTrustState(this.snapshot);
-          this.emit('snapshot-updated', this.snapshot);
-          return this.snapshot;
-        }
-        throw err;
-      }
+      return this.syncWithOfflineFallback('/api/recovery/confirm', { tail });
     }
 
     // 4. Veto: require valid signed veto1 token locally (never fall through to key promotion)
@@ -2197,37 +1467,13 @@ export class SyncEngine extends EventEmitter {
       if (!vetoed) {
         throw new Error('否决令牌签名校验失败或当前未处于 72 小时冷静期');
       }
-      try {
-        const data = await this.requestJson('/api/recovery/veto', 'POST', { token });
-        this.applyVerifiedSnapshot(data.snapshot);
-        return this.snapshot!;
-      } catch (err) {
-        if (this.isHttp4xx(err)) throw err;
-        if (this.snapshot) {
-          this.snapshot = this.mergeLocalTrustState(this.snapshot);
-          this.emit('snapshot-updated', this.snapshot);
-          return this.snapshot;
-        }
-        throw err;
-      }
+      return this.syncWithOfflineFallback('/api/recovery/veto', { token });
     }
 
     // 5. Cancel
     if (cleanAction === 'cancel') {
       this.trustStore.cancelLocalRecovery();
-      try {
-        const data = await this.requestJson('/api/recovery/cancel', 'POST', payload || {});
-        this.applyVerifiedSnapshot(data.snapshot);
-        return this.snapshot!;
-      } catch (err) {
-        if (this.isHttp4xx(err)) throw err;
-        if (this.snapshot) {
-          this.snapshot = this.mergeLocalTrustState(this.snapshot);
-          this.emit('snapshot-updated', this.snapshot);
-          return this.snapshot;
-        }
-        throw err;
-      }
+      return this.syncWithOfflineFallback('/api/recovery/cancel', payload || {});
     }
 
     throw new Error(`非法接续操作: ${cleanAction}`);
@@ -2324,17 +1570,8 @@ export class SyncEngine extends EventEmitter {
   }
 
   private clearInflightWs(): void {
-    for (const entry of this.inflightWsMessages.values()) {
-      if (entry.fallbackTimer) clearTimeout(entry.fallbackTimer);
-    }
-    this.inflightWsMessages.clear();
-    this.recentWsSent.clear();
-    this.recentWsReplies.clear();
-    this.recentWsSeenIds.clear();
-    this.recentWsClearedPendingIds.clear();
-    this.activeStreamMeta = null;
-    this.recentWsTempGrants.clear();
-    this.lastWsBonusAt = 0;
+    this.chatReconciler.clear();
+    this.tokenApplier.clearTransientState();
   }
 
   public stop(): void {

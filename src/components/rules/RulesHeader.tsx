@@ -5,8 +5,19 @@ import { agentLabel } from '../RuleGuide';
 import type { RulesController } from './useRulesController';
 
 export function RulesHeader({ c }: { c: RulesController }) {
+  const { isRemoteManaged, nowDate, draft: d, env } = c;
   const {
     activeGrant,
+    localGuardian,
+    onAskGuardian,
+    onCopyText,
+    onOpenCompanions,
+    policyDigest,
+    revision,
+    ruleDesk,
+    runtime,
+  } = env;
+  const {
     autoCopiedProposal,
     canSign,
     changes,
@@ -15,28 +26,17 @@ export function RulesHeader({ c }: { c: RulesController }) {
     draft,
     error,
     expanded,
-    isRemoteManaged,
-    localGuardian,
-    nowDate,
-    onAskGuardian,
-    onCopyText,
-    onOpenCompanions,
-    policyDigest,
     resetDraft,
     review,
-    revision,
-    ruleDesk,
-    runtime,
     saving,
     selectPeer,
-    setDraft,
-    setError,
     setReview,
     signer,
     stale,
     success,
+    undoStep,
     waiting,
-  } = c;
+  } = d;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   useEffect(() => {
@@ -92,11 +92,7 @@ export function RulesHeader({ c }: { c: RulesController }) {
                 <button
                   className="btn btn-sm"
                   disabled={saving}
-                  onClick={() => {
-                    if (draft.steps.length === 1) return resetDraft();
-                    setDraft({ ...draft, steps: draft.steps.slice(0, -1) });
-                    setError('');
-                  }} data-tool="command"
+                  onClick={undoStep} data-tool="command"
                 >
                   <Undo2 size={14} />
                   撤销

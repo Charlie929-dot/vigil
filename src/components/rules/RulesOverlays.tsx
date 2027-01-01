@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Plus, X } from 'lucide-react';
 import { normalizeProcessName } from '../../engine/policy';
 import { GROUP_COLOR_PALETTE, isProtectedRestrictedApp, normalizeMinutesInput } from './rulesModel';
@@ -7,14 +7,9 @@ import type { RulesController } from './useRulesController';
 import type { RulesFeedbackFn } from './rulesModel';
 
 export function RulesContextMenu({ c }: { c: RulesController }) {
-  const {
-    appPlacementMap,
-    config,
-    contextMenu,
-    contextMenuRef,
-    performMoveApps,
-    setContextMenu,
-  } = c;
+  const { config } = c.draft;
+  const { appPlacementMap, performMoveApps } = c.apps;
+  const { contextMenu, contextMenuRef, setContextMenu } = c.drag;
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -165,26 +160,45 @@ export function RulesContextMenu({ c }: { c: RulesController }) {
 }
 
 export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedback: RulesFeedbackFn }) {
-  const {
-    closeNewGroupModal,
-    handleCreateGroup,
-    invalid,
-    isRemoteManaged,
-    newGroupApps,
-    newGroupColor,
-    newGroupEnd,
-    newGroupLabel,
-    newGroupMinutes,
-    newGroupStart,
-    setInvalid,
-    setNewGroupApps,
-    setNewGroupColor,
-    setNewGroupEnd,
-    setNewGroupLabel,
-    setNewGroupMinutes,
-    setNewGroupStart,
-    showNewGroupForm,
-  } = c;
+  const { isRemoteManaged, draft, apps } = c;
+  const { config, invalid, setInvalid } = draft;
+  const { closeNewGroupModal, handleCreateGroup, newGroupSeedApps, showNewGroupForm } = apps;
+
+  const [newGroupLabel, setNewGroupLabel] = useState('');
+  const [newGroupApps, setNewGroupApps] = useState('');
+  const [newGroupStart, setNewGroupStart] = useState('19:00');
+  const [newGroupEnd, setNewGroupEnd] = useState('22:00');
+  const [newGroupMinutes, setNewGroupMinutes] = useState('30');
+  const [newGroupColor, setNewGroupColor] = useState<string>(GROUP_COLOR_PALETTE[0]);
+
+  useEffect(() => {
+    if (!newGroupSeedApps.length) return;
+    setNewGroupApps((prev) => {
+      const existing = prev
+        .split(/[,，;；\r\n]+/)
+        .map((s) => normalizeProcessName(s))
+        .filter(Boolean);
+      return Array.from(new Set([...existing, ...newGroupSeedApps])).join(', ');
+    });
+  }, [newGroupSeedApps]);
+
+  const onSubmitNewGroup = () => {
+    const created = handleCreateGroup({
+      label: newGroupLabel,
+      appsRaw: newGroupApps,
+      start: newGroupStart,
+      end: newGroupEnd,
+      minutesRaw: newGroupMinutes,
+      color: newGroupColor,
+    });
+    if (created) {
+      setNewGroupLabel('');
+      setNewGroupApps('');
+      setNewGroupMinutes('30');
+      setNewGroupColor(GROUP_COLOR_PALETTE[(config.appGroups.length + 1) % GROUP_COLOR_PALETTE.length]);
+    }
+  };
+
   return (
     <>
       {!isRemoteManaged && showNewGroupForm && (
@@ -194,7 +208,7 @@ export function RulesNewGroupModal({ c, feedback }: { c: RulesController; feedba
             onInput={() => setInvalid(undefined)}
             onSubmit={(e) => {
               e.preventDefault();
-              handleCreateGroup();
+              onSubmitNewGroup();
             }} data-tool="command"
           >
             <div className="app-change-modal-head">
