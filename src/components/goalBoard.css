@@ -2286,14 +2286,28 @@
 }
 
 /* Goal search bar & match highlights */
-.gt-search {
+.today-goal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex: none;
+  flex-wrap: wrap;
+}
+.today-goal-header .today-heading {
+  margin: 0;
+}
+.today-goal-search {
+  flex: 1 1 190px;
+  max-width: 360px;
+  min-width: 0;
+}
+.gt-search {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   padding: 3px 8px;
-  margin-bottom: 8px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-soft);
@@ -2307,7 +2321,7 @@
   flex: none;
   color: var(--ink-tertiary);
 }
-.gt-board .gt-search-input {
+.gt-search .gt-search-input {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -2318,7 +2332,15 @@
   line-height: 1.4;
   outline: none;
 }
-.gt-board .gt-search-input::-webkit-search-cancel-button {
+.gt-search:has(.gt-search-input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.app-shell .gt-search .gt-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.gt-search .gt-search-input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
 }
@@ -2335,8 +2357,11 @@
   padding: 0 4px;
   white-space: nowrap;
 }
-.gt-board .gt-search-nav,
-.gt-board .gt-search-clear {
+.gt-search .gt-search-nav,
+.gt-search .gt-search-clear {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2345,6 +2370,9 @@
   padding: 0;
   border-radius: 6px;
   color: var(--ink-secondary);
+}
+.gt-search button:hover {
+  background: var(--surface-soft);
 }
 .gt-search-cross {
   flex: none;
@@ -2420,7 +2448,6 @@
 }
 @media (max-width: 740px) {
   .gt-search {
-    margin-bottom: 6px;
     padding: 2px 7px;
   }
   .gt-search-cross {

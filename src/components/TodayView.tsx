@@ -253,6 +253,7 @@ export function TodayView({
       if (action === 'add') { closeRoundPrompt(); }
     } finally { setBusyRound(false); }
   }
+  const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
   const [scheduleHost,setScheduleHost]=useState<HTMLDivElement|null>(null);
   const [skin, selectSkin, skinStatus, themePack, refreshThemePack] = useFocusSkin();
   const editClock = useRef<HTMLButtonElement>(null);
@@ -1673,14 +1674,16 @@ export function TodayView({
         </div>
 
         <div className="sanctuary-right" onDragLeave={focusMemo?.clearLanding} onDragOver={focusMemo?.goalDrop} onDrop={focusMemo?.goalDrop}>
-          {/* Today's Focus Tasks */}
+          <div className="today-goal-header">
             <h2 className="today-heading">
               <CheckCircle2 size={16}/>今日目标
-                {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
+              {unreadCount > 0 && <b className="goal-unread-count" aria-label={unreadCount + ' 个未读目标'}>{unreadCount}</b>}
             </h2>
+            <div className="today-goal-search" ref={setSearchHost} />
+          </div>
           <section className="card today-planner" data-tour="goals-card">
             <GoalChanges goals={goals} panel={goalPanel} show={showGoalPanel} liveGoalTotals={liveGoalTotals} activeRoundGoalIds={activeRoundGoalIds} />
-            <GoalBoard goalPeers={goalPeers} goalCredentials={goalCredentials} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
+            <GoalBoard searchHost={searchHost} goalPeers={goalPeers} goalCredentials={goalCredentials} attachmentPeers={attachmentPeers} onAddTask={onAddTask} available={available} scheduleHost={scheduleHost} goals={goals} locked={!!roundName}
               roundMembers={members} liveGoalTotals={liveGoalTotals} activeRoundGoalIds={activeRoundGoalIds} busyRound={busyRound} changeRoundTask={change}
               command={goalCommand}
               onHistory={id=>showGoalPanel({kind:'history',id})}

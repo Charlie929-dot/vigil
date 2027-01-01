@@ -614,6 +614,7 @@ function revealAndFocusNode(container: HTMLElement | null, targetId: string, foc
 
 export function GoalBoard({
   attachmentPeers, goalPeers, goalCredentials, onAddTask, available,
+  searchHost,
   scheduleHost,
   goals,
   locked, roundMembers, liveGoalTotals, activeRoundGoalIds, busyRound, changeRoundTask,
@@ -629,6 +630,7 @@ export function GoalBoard({
   goalCredentials?: GoalExpectationCredential[];
   onAddTask: (name: string, plan: 'none' | number, planEnd?: number, plannedDay?: string) => Promise<boolean>;
   available: Task[];
+  searchHost: HTMLDivElement | null;
   scheduleHost: HTMLDivElement | null;
   goals: Goals;
   locked: boolean;
@@ -2664,76 +2666,79 @@ export function GoalBoard({
           </button>
         ))}
       </div>
-      <div className="gt-search" data-tour="goals-search" data-active={isSearching || undefined}>
-        <Search size={14} className="gt-search-icon" aria-hidden="true" />
-        <input
-          ref={searchInputRef}
-          type="search"
-          className="gt-search-input"
-          aria-label="搜索目标"
-          placeholder="搜索目标、备注或子步骤…"
-          value={searchQuery}
-          maxLength={200}
-          onChange={(e) => {
-            setSearchQuery(e.target.value);
-            setMatchCursor(0);
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Escape' && searchQuery) {
-              e.preventDefault();
-              e.stopPropagation();
-              clearSearch();
-            } else if (e.key === 'Enter' && activeMatches.length > 0) {
-              e.preventDefault();
-              stepSearchMatch(e.shiftKey ? -1 : 1);
-            }
-          }} data-tool="search"
-        />
-        {isSearching && (
-          <div className="gt-search-meta">
-            <span className="gt-search-count" aria-live="polite">
-              {activeMatches.length > 0
-                ? `${clampedMatchCursor + 1}/${activeMatches.length}`
-                : '0 项'}
-            </span>
-            {activeMatches.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  className="gt-search-nav"
-                  aria-label="上一个匹配目标"
-                  title="上一个匹配 (Shift+Enter)"
-                  onClick={() => stepSearchMatch(-1)} data-tool="command"
-                >
-                  <ChevronUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="gt-search-nav"
-                  aria-label="下一个匹配目标"
-                  title="下一个匹配 (Enter)"
-                  onClick={() => stepSearchMatch(1)} data-tool="command"
-                >
-                  <ChevronDown size={13} />
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="gt-search-clear"
-              aria-label="清空目标搜索"
-              title="清空搜索 (Esc)"
-              onClick={() => {
+      {searchHost && createPortal(
+        <div className="gt-search" data-tour="goals-search" data-active={isSearching || undefined}>
+          <Search size={14} className="gt-search-icon" aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            className="gt-search-input"
+            aria-label="搜索目标"
+            placeholder="搜索目标、备注或子步骤…"
+            value={searchQuery}
+            maxLength={200}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setMatchCursor(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Escape' && searchQuery) {
+                e.preventDefault();
+                e.stopPropagation();
                 clearSearch();
-                searchInputRef.current?.focus();
-              }} data-tool="command"
-            >
-              <X size={13} />
-            </button>
-          </div>
-        )}
-      </div>
+              } else if (e.key === 'Enter' && activeMatches.length > 0) {
+                e.preventDefault();
+                stepSearchMatch(e.shiftKey ? -1 : 1);
+              }
+            }} data-tool="search"
+          />
+          {isSearching && (
+            <div className="gt-search-meta">
+              <span className="gt-search-count" aria-live="polite">
+                {activeMatches.length > 0
+                  ? `${clampedMatchCursor + 1}/${activeMatches.length}`
+                  : '0 项'}
+              </span>
+              {activeMatches.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="gt-search-nav"
+                    aria-label="上一个匹配目标"
+                    title="上一个匹配 (Shift+Enter)"
+                    onClick={() => stepSearchMatch(-1)} data-tool="command"
+                  >
+                    <ChevronUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="gt-search-nav"
+                    aria-label="下一个匹配目标"
+                    title="下一个匹配 (Enter)"
+                    onClick={() => stepSearchMatch(1)} data-tool="command"
+                  >
+                    <ChevronDown size={13} />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="gt-search-clear"
+                aria-label="清空目标搜索"
+                title="清空搜索 (Esc)"
+                onClick={() => {
+                  clearSearch();
+                  searchInputRef.current?.focus();
+                }} data-tool="command"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+        </div>,
+        searchHost,
+      )}
       {isSearching && otherViewMatches.length > 0 && activeMatches.length > 0 && (
         <div className="gt-search-cross" role="status">
           <span>其他视图匹配：</span>

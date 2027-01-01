@@ -26,6 +26,15 @@ def check_attachment_history(browser):
     p.get_by_text("今日专注").filter(visible=True).first.click()
     e = p.get_by_label("新增今日小目标").first
     expect(e).to_be_visible()
+    search = p.get_by_role("searchbox", name="搜索目标")
+    heading = p.locator(".today-goal-header h2").bounding_box()
+    box = search.bounding_box()
+    assert box["x"] > heading["x"] + heading["width"]
+    assert box["y"] <= heading["y"] + heading["height"] / 2 <= box["y"] + box["height"]
+    search.fill("无匹配样例")
+    expect(p.locator(".gt-search-empty").first).to_be_visible()
+    search.press("Escape")
+    expect(search).to_have_value("")
     e.fill("测试附件")
     e.press("Control+Enter")
     row = p.locator('.gt-live .gt-label').filter(has_text="测试附件").first
