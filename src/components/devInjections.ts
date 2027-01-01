@@ -28,7 +28,7 @@ export const targets = {
   守护: '.guardian-setup h2, .guardian-requests .desk-title h2, .chat-agent-dot',
   助手: '[data-tour="settings-tab-companion"][aria-selected=true]',
   系统: '',
-  更新: '[data-tour="settings-update-backup"] > .drawer-section-title > span:first-of-type, [data-tour="orbit-update-btn"]',
+  更新: '[data-tour="settings-update"] > .drawer-section-title > span:first-of-type, [data-tour="orbit-update-btn"]',
   主题: '[data-tour="settings-theme"] > .drawer-section-title > span:first-of-type, [data-tour="orbit-theme-btn"]',
   设备: '[data-tour="settings-devices"] > .drawer-section-title > span:first-of-type',
   扩展: '[data-tour="settings-tab-extension"][aria-selected=true]',

@@ -1,3 +1,4 @@
+import { inThemeTools } from '../themeTools';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Globe, Layers } from 'lucide-react';
 import { ruleChanges, rulePatch } from '../../engine/ruleChanges';
@@ -853,9 +854,10 @@ const nowDate = new Date(nowMs ?? Date.now());
     if (!contextMenu) return;
     const onDown = (e: PointerEvent) => {
       if (contextMenuRef.current && contextMenuRef.current.contains(e.target as Node)) return;
+      if (inThemeTools(e.target)) return;
       setContextMenu(null);
     };
-    const onDismiss = () => setContextMenu(null);
+    const onDismiss = (e?: Event) => { if (!inThemeTools(e?.target ?? null)) setContextMenu(null); };
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('scroll', onDismiss, true);
     window.addEventListener('resize', onDismiss);

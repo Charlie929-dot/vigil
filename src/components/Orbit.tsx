@@ -1,3 +1,4 @@
+import { inThemeTools } from './themeTools';
 import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
 import { Sphere } from './Sphere';
 export { Sphere } from './Sphere';
@@ -83,7 +84,7 @@ export function Orbit({ actions, active, status, details, panel, onBack, hint, t
       firstControl?.focus({ preventScroll: true });
     });
     function outside(e: PointerEvent) {
-      if (!base.current?.contains(e.target as Node)) showInfo(false);
+      if (!base.current?.contains(e.target as Node) && !inThemeTools(e.target)) showInfo(false);
     }
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape') {

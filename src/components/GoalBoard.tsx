@@ -1,3 +1,4 @@
+import { inThemeTools } from './themeTools';
 import { ComposerContextActions, ComposerContextReferenceChip } from './composer/contextChipParts';
 import { AttachmentFilePreview } from './AttachmentFilePreview';
 import { CopySuccess, COPY_SUCCESS_MS } from './CopySuccess';
@@ -754,7 +755,7 @@ export function GoalBoard({
   useEffect(() => {
     if (!copyFieldsOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (!copyFieldsRef.current?.contains(event.target as Node)) {
+      if (!copyFieldsRef.current?.contains(event.target as Node) && !inThemeTools(event.target)) {
         setCopyFieldsOpen(false);
       }
     };

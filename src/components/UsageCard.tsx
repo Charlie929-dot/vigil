@@ -1,3 +1,4 @@
+import { inThemeTools } from './themeTools';
 import { scrollBehavior } from '../engine/motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Moon } from 'lucide-react';
@@ -108,7 +109,7 @@ export function UsageCard({ usage, compact = false, hideGroupScopes = false, onR
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+      if (boxRef.current && !boxRef.current.contains(e.target as Node) && !inThemeTools(e.target)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

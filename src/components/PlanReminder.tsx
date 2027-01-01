@@ -1,4 +1,5 @@
-﻿import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+﻿import { inThemeTools } from './themeTools';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Bell, BellOff, CalendarClock, Check, ChevronDown, Clock, Crosshair, MoreHorizontal, Plus } from 'lucide-react';
 import { preferences, inTour } from '../engine/tourFrame';
 import type { useGoals } from '../engine/useGoals';
@@ -143,7 +144,7 @@ export function PlanReminder({
     const outside = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Element && target.closest(preserveReminderSelector)) return;
-      if (!(target instanceof Node)) return;
+      if (!(target instanceof Node) || inThemeTools(target)) return;
       if (cardRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       setExpanded(false);
       setDelayOpen(false);
@@ -168,7 +169,7 @@ export function PlanReminder({
     if (!delayOpen && !moreMenuId) return;
     const outside = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest(preserveReminderSelector)) return;
+      if ((target instanceof Element && target.closest(preserveReminderSelector)) || inThemeTools(target)) return;
       if (delayOpen && (!(target instanceof Node) || !delayWrap.current?.contains(target))) {
         setDelayOpen(false);
       }

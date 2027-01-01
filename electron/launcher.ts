@@ -93,7 +93,7 @@ export function createLauncher(
   function publish() {
     const mode = expanded ? panelMode : null;
     const side = currentBallSide();
-    const live = state && editor.draft ? { ...state, [editor.draft.area]: editor.draft.look } : state;
+    const live = state && editor.area ? { ...state, ...editor.drafts } : state;
     const payload = live && ballOnly() ? live : live ? { ...live, thoughts: undefined } : null;
     if (ready && !ball.isDestroyed()) ball.webContents.send('launcher:state', payload, expanded, mode, side);
     if (panelReady && panel && !panel.isDestroyed()) panel.webContents.send('launcher:state', payload, expanded, mode, side);
@@ -255,7 +255,7 @@ export function createLauncher(
 
   function syncThoughtWindow() {
     if (!thoughtWindow || thoughtWindow.isDestroyed() || !thoughtsReady) return;
-    const visible = ballOnly() && !editor.draft && !expanded && thoughtRects.length > 0 && !!state?.thoughts?.length;
+    const visible = ballOnly() && !editor.area && !expanded && thoughtRects.length > 0 && !!state?.thoughts?.length;
     if (visible) {
       positionThoughtWindow();
       if (process.platform !== 'win32') {
@@ -308,7 +308,6 @@ export function createLauncher(
     const fromThoughts = Boolean(thoughtWindow && !thoughtWindow.isDestroyed() && event.sender === thoughtWindow.webContents);
     const fromPanel = Boolean(expanded && panel && !panel.isDestroyed() && event.sender === panel.webContents);
     if (!fromBall && !fromThoughts && !fromPanel) return;
-    if (editor.draft) return;
     if (fromThoughts) {
       if (typeof action !== 'string' || !ballOnly() || expanded || !thoughtWindow?.isVisible()) return;
       const thought = state?.thoughts?.find(item => action === 'thought:' + item.id || action === 'dismiss:' + item.id);
@@ -338,7 +337,8 @@ export function createLauncher(
       clearTimeout(closeTimer);
     } else if (action === 'leave') {
       clearTimeout(closeTimer);
-      closeTimer = setTimeout(collapse, 420);
+      // Moving into the editor must not fold away the panel part being edited.
+      if (!editor.area || editor.area === 'ball') closeTimer = setTimeout(collapse, 420);
     } else if (action === 'close') {
       collapse();
     } else if (action === 'open') {

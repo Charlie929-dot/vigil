@@ -933,7 +933,7 @@ export interface AppChangeToastPayload {
 }
 
 export interface DesktopNavigation {
-  saveLauncherLook?: import('./engine/themeOptions').LauncherEdit & { id: number };
+  saveLauncherLook?: import('./engine/themeOptions').LauncherEdit & { id: number; edits?: import('./engine/themeOptions').LauncherEdit[] };
   tab?: NavTab;
   targetApp?: string;
   recordKey?: string;

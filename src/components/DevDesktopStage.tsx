@@ -8,6 +8,7 @@ import { DEFAULT_MOCK_APP, foregroundForMockApp, resetMockStageState, type MockA
 import { AttachmentPreviewContext } from './GoalAttachments';
 import { createAttachmentPreview } from './attachmentPreview';
 import { pickedLauncherArea, launcherControls, type LauncherControl, type LauncherState, type LauncherTab } from '../engine/launcher';
+import type { LauncherArea } from '../engine/themeOptions';
 import type { AppChangeEvent, AppChangeToastPayload, ShieldOverlayPayload } from '../types';
 import { DesktopLauncher } from './DesktopLauncher';
 import { LauncherThoughts } from './LauncherThoughts';
@@ -204,7 +205,7 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     clampBall(window.innerWidth - BALL_W - 16, Math.round((window.innerHeight - BALL_H) / 2)),
   );
   const [launcherState, setLauncherState] = useState<LauncherState | null>(devDesktopBridge?.latestState ?? null);
-  const editingLook = useRef(false);
+  const editingLook = useRef<LauncherArea | null>(null);
   const [panelExpanded, setPanelExpanded] = useState(false);
   const [panelMode, setPanelMode] = useState<'panel' | 'radial'>('panel');
 
@@ -345,16 +346,15 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
     window.addEventListener('pointermove', trackPointer, { passive: true });
     window.addEventListener('pointerdown', trackPointer, { passive: true });
 
-    const finishEdit = () => { editingLook.current = false; };
+    const finishEdit = () => { editingLook.current = null; };
     window.addEventListener('vigil-look-closed', finishEdit);
     window.vigilLauncher = {
       send(action: string) {
-        if (editingLook.current) return;
         const snap = launcherSnapshotRef.current;
         const picked = pickedLauncherArea(action, action === 'pick:ball');
         if (picked && snap.state?.picking && !snap.state.modal &&
             (picked === 'ball' || (snap.expanded && snap.mode === 'panel'))) {
-          editingLook.current = true;
+          editingLook.current = picked;
           if (closePanelTimerRef.current !== null) window.clearTimeout(closePanelTimerRef.current);
           if (picked === 'ball') setPanelExpanded(false);
           devDesktopBridge?.emitNavigate({ pickedLauncherArea: picked });
@@ -367,6 +367,8 @@ export function DevDesktopStage({ children }: { children: ReactNode }) {
           }
         } else if (action === 'leave') {
           if (closePanelTimerRef.current !== null) window.clearTimeout(closePanelTimerRef.current);
+          // Moving into the editor must not fold away the panel part being edited.
+          if (editingLook.current && editingLook.current !== 'ball') return;
           closePanelTimerRef.current = window.setTimeout(() => {
             closePanelTimerRef.current = null;
             setPanelExpanded(false);

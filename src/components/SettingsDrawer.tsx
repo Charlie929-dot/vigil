@@ -17,12 +17,10 @@ import {
   Globe,
   KeyRound,
   Loader2,
-  Moon,
   Power,
   RotateCcw,
   Sliders,
   Sparkles,
-  Sun,
   Upload,
   Users,
   X,
@@ -883,27 +881,16 @@ export function SettingsDrawer({
           {/* ==================== TAB 4: GENERAL ==================== */}
           {tab === 'general' && (
             <div className="drawer-stack" data-tour="settings-general">
+              <div className="drawer-section" data-tour="settings-update">
+                <div className="drawer-section-title">
+                  <span>应用版本与更新</span>
+                </div>
+                <UpdatePanel updates={updates} compact />
+              </div>
+
               <div className="drawer-section" data-tour="settings-theme">
                 <div className="drawer-section-title">
-                  <span>主题</span>
-                </div>
-                <div className="theme-modes" role="group" aria-label="日夜模式">
-                  <button
-                    type="button"
-                    className={`pill-choice ${theme === 'day' ? 'active' : ''}`}
-                    aria-pressed={theme === 'day'} onClick={() => onToggleTheme('day')} data-tool="command"
-                  >
-                    <Sun size={14} />
-                    日间模式
-                  </button>
-                  <button
-                    type="button"
-                    className={`pill-choice ${theme === 'night' ? 'active' : ''}`}
-                    aria-pressed={theme === 'night'} onClick={() => onToggleTheme('night')} data-tool="command"
-                  >
-                    <Moon size={14} />
-                    夜间模式
-                  </button>
+                  <span>主题样式</span>
                 </div>
                 <AppearanceEditor close={onClose} theme={theme} onTheme={onToggleTheme} />
               </div>
@@ -1051,14 +1038,7 @@ export function SettingsDrawer({
                 </div>
               )}
 
-              <div className="drawer-section" data-tour="settings-update-backup">
-                <div className="drawer-section-title">
-                  <span>应用版本与更新</span>
-                </div>
-                <UpdatePanel updates={updates} compact />
-              </div>
-
-              <div className="drawer-section">
+              <div className="drawer-section" data-tour="settings-backup">
                 <div className="drawer-section-title">
                   <span>规则备份与导入</span>
                   <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>

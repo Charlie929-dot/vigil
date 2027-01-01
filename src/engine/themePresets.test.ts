@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { withoutPhotos, launcherLook, resolvedLook, validate, applySkin, captureSkin, parsePresets, presetLimit } from './themePresets';
 import { restoreChoice } from './focusMedia';
 import { photoPrefix } from './focusImage';
+import { DEFAULT_STYLE_STUDIO } from './styleStudio';
 
 const preset = { name: '晨间', mode: 'day', prefs: { goals: { shape: 'square' } }, skin: { id: 'mist' } };
 
@@ -14,6 +15,14 @@ describe('theme presets', () => {
       [{ ...preset, skin: { id: 'custom' } }],
       Array.from({ length: presetLimit + 1 }, (_, i) => ({ ...preset, name: String(i) })),
     ]) expect(() => parsePresets(JSON.stringify(list))).toThrow();
+  });
+
+  it('keeps window-wide tools with a saved style and stays compatible with older presets', () => {
+    const studio = { ...DEFAULT_STYLE_STUDIO, accentColor: '#a84448', uiScale: 110, offsetX: 24 };
+    expect(parsePresets(JSON.stringify([{ ...preset, studio }]))[0].studio).toMatchObject({ accentColor: '#a84448', uiScale: 110, offsetX: 24 });
+    expect(parsePresets(JSON.stringify([preset]))[0]).not.toHaveProperty('studio');
+    for (const bad of [{ ...studio, accentColor: 'red;' }, { ...studio, extra: 1 }, { background: { kind: 'image', dataUrl: 'https://example.org/a.png' } }])
+      expect(() => parsePresets(JSON.stringify([{ ...preset, studio: bad }]))).toThrow();
   });
 
   it('inherits each launcher attribute independently and preserves nested presets', () => {

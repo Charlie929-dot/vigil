@@ -4,6 +4,7 @@ import { compileTheme, scopedSelector } from './themeCss';
 import { preferences } from './tourFrame';
 import { SKIN_ID_RE } from './themePack';
 import type { Choice } from './focusMedia';
+import { validateStrictStyleStudioConfig, type StyleStudioConfig } from './styleStudio';
 
 export { palettes, shapes, type Look };
 export const areas = {
@@ -67,7 +68,7 @@ export function validate(parsed: Prefs): Prefs {
 export const presetKey = 'vigil.theme-presets.v1';
 export const presetLimit = 24;
 type SkinRef = { id: string; key?: string; dim?: number; still?: boolean };
-export type Preset = { name: string; mode: 'day' | 'night'; prefs: Prefs; skin: SkinRef };
+export type Preset = { name: string; mode: 'day' | 'night'; prefs: Prefs; skin: SkinRef; studio?: StyleStudioConfig };
 
 export function captureSkin(choice: Choice): SkinRef {
   if (choice.id !== 'custom') return { id: choice.id };
@@ -88,7 +89,7 @@ export function parsePresets(raw: string): Preset[] {
   const list = JSON.parse(raw);
   if (!Array.isArray(list) || list.length > presetLimit) throw Error();
   const names = new Set<string>();
-  return list.map(({ name, mode, prefs, skin }: Preset) => {
+  return list.map(({ name, mode, prefs, skin, studio }: Preset) => {
     if (typeof name !== 'string' || !name.trim() || name.length > 32 || names.has(name)
       || (mode !== 'day' && mode !== 'night') || typeof skin?.id !== 'string'
       || !SKIN_ID_RE.test(skin.id)) throw Error();
@@ -97,7 +98,10 @@ export function parsePresets(raw: string): Preset[] {
     if (id === 'custom' && (typeof key !== 'string' || !/^[a-z0-9-]{1,64}$/.test(key)
       || typeof dim !== 'number' || !Number.isInteger(dim) || dim < 20 || dim > 80
       || typeof still !== 'boolean')) throw Error();
-    return { name, mode, prefs: validate(prefs), skin: id === 'custom' ? { id, key, dim, still } : { id } };
+    return {
+      name, mode, prefs: validate(prefs), skin: id === 'custom' ? { id, key, dim, still } : { id },
+      ...(studio !== undefined && { studio: validateStrictStyleStudioConfig(studio) }),
+    };
   });
 }
 

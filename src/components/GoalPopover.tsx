@@ -1,4 +1,5 @@
-﻿import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+﻿import { inThemeTools } from './themeTools';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 
 export interface PopoverPlacementInput {
@@ -126,11 +127,11 @@ export function GoalPopover({
     const outside = (e: Event) => {
       // The guided tour card must not dismiss a popover the step is explaining.
       if (import.meta.env.DEV && e.target instanceof Element && e.target.closest('.di-tools')) return;
-      if (tourOwned(e.target) || isBusy()) return;
+      if (tourOwned(e.target) || isBusy() || inThemeTools(e.target)) return;
       if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss.current();
     };
     const scroll = (e: Event) => {
-      if (tourOwned(e.target)) return;
+      if (tourOwned(e.target) || inThemeTools(e.target)) return;
       if (e.target instanceof Node && el.contains(e.target)) return;
       if (menu) dismiss.current();
       else place();

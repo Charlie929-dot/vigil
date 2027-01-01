@@ -50,22 +50,27 @@ describe('功能探索', () => {
       expect(matchesFeature('companion', term)).toBe(true);
     }
     for (const term of [
-      '统一为全局主题',
+      '主题样式',
       '小悬浮球',
       '快捷面板',
       '计时按钮',
       '点选控件',
-      '自定义 CSS',
-      '导入主题',
-      '导出主题',
+      '上传主题',
+      '保存为主题样式',
+      '整体外观',
       '样式工作台',
       '调色盘',
-      '大小与位置',
+      '摇杆',
       '图片背景',
       '背景虚化',
       '毛玻璃',
     ])
       expect(matchesFeature('privacy', term)).toBe(true);
+    for (const removed of ['统一为全局主题', '导出主题'])
+      expect(matchesFeature('privacy', removed)).toBe(false);
+    expect(privacy.tourSteps.map(step => step.selector)).toEqual(expect.arrayContaining([
+      '[data-tour="settings-update"]', '[data-tour="settings-theme"]', '[data-tour="settings-backup"]',
+    ]));
     expect(matchesFeature('privacy', '设备')).toBe(true);
     expect(matchesFeature('privacy', '令牌')).toBe(true);
   });

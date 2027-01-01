@@ -120,7 +120,7 @@ export const introductions: Record<Feature, string> = {
   thoughts: '只有悬浮球时，计划、更新、审批与系统提醒会变成上升气泡，点击跳转。',
   quotas: '打开悬浮球底座，查看某个应用今天还能用多久。',
   review: '先看今天时间花在哪些应用上，再对照近七天的专注记录。',
-  privacy: '在样式工作台调色调位置、换背景图与毛玻璃，统一主题并管理预设、隐私和备份。',
+  privacy: '点选控件调色、改大小、移位置和换背景图，保存为主题样式，并管理隐私和备份。',
   updates: '在主界面、悬浮球或快速查找中查看更新并下载，重启后弹出更新内容。',
 };
 
@@ -285,7 +285,7 @@ export function matchesFeature(id: Feature, query: string) {
   const terms = [features[id], introductions[id], meta.summary, meta.shortcut, group?.label,
     id === 'goals' && '搜索目标 查找目标 筛选目标 定位子目标 搜索备注 高亮',
     id === 'orbit' && '搜索目标 查找目标 快速定位',
-    id === 'privacy' && '统一为全局主题 悬浮球自定义颜色 大小 直径 宽高 内容对齐 球体对齐 字号 边框 控件外观 悬浮球与快捷面板 面板表盘 计时按钮 点选控件 自定义 CSS 导入主题 导出主题 配色 圆角 外观与基础 小悬浮球 快捷面板 样式工作台 调色盘 自定义颜色 透明度 大小与位置 拖拽定位 图片背景 控件背景 上传图片 裁剪 缩放 示例背景 背景虚化 毛玻璃 遮罩',
+    id === 'privacy' && '主题样式 样式 恢复默认 悬浮球自定义颜色 大小 直径 宽高 拖动调整大小 内容对齐 球体对齐 字号 边框 控件外观 控件工具箱 撤销 恢复 快捷键 悬浮球与快捷面板 面板表盘 计时按钮 点选控件 上传主题 导入主题 保存为主题样式 主题预设 配色 圆角 外观与基础 小悬浮球 快捷面板 整体外观 样式工作台 调色 调色盘 自定义颜色 主题色 透明度 位置 摇杆 移动位置 图片背景 背景图 控件背景 上传图片 裁剪 缩放 示例背景 背景虚化 毛玻璃 遮罩',
     id === 'companion' && 'vigil_status vigil-doctor doctor 自检 watchdog.sh 看门狗 VM 换代 心跳 离线',
     meta.hasConfigPrompt && '配置提示词', '功能探索 指引 引导 演示'].filter(Boolean).join(' ').toLowerCase();
   return query.trim().toLowerCase().replace(/\s*\+\s*/g, '+').split(/\s+/).every(word => terms.includes(word));
@@ -1236,16 +1236,23 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             title: '点击「外观与基础」标签',
             path: '主界面 → 偏好设置 → 外观与基础',
             actionHint: '点击顶部高亮的「外观与基础」标签',
-            body: '切换到「外观与基础」，主题、隐私模式、规则备份与自动更新都在这里。',
+            body: '切换到「外观与基础」，最上方是版本更新，其下是主题样式、隐私模式与规则备份。',
             target: { view: 'settings', settingsTab: 'companion' },
             selector: '[data-tour="settings-tab-general"]',
             waitFor: 'click',
           },
           {
-            title: '切换日间或夜间模式',
-            path: '主界面 → 偏好设置 → 外观与基础 → 主题',
-            actionHint: '选择日间或夜间模式，切换配色后查看悬浮球',
-            body: '点「点选控件」后直接选主界面控件，或最小化后点桌面小球。悬停小球可点选快捷面板里的控件，编辑浮窗在旁边打开，修改直接显示在原控件上，取消可撤销。选「图片背景」上传本地图片，按控件轮廓拖动、缩放取景。可调颜色、字号、主界面控件宽高与内容对齐，也可调小球直径和球体对齐。拖动编辑器标题可移动，点「保存样式」应用。也可在「样式工作台」通过调色盘、大小与位置拖拽画布、图片背景（支持本地图片与内置示例）及毛玻璃虚化自由定制外观；选「统一为全局主题」可清除单设、工作台调整和自定义 CSS。可先在「主题预设」输入名称并点「保存为预设」，点名称切换，点「删除」后确认移除。',
+            title: '免退出令自动更新',
+            path: '主界面 → 偏好设置 → 外观与基础 → 应用版本与更新',
+            body: '试试模拟检查更新。真实下载与安装需要桌面端。',
+            target: { view: 'settings', settingsTab: 'general' },
+            selector: '[data-tour="settings-update"]',
+          },
+          {
+            title: '选择或定制主题样式',
+            path: '主界面 → 偏好设置 → 外观与基础 → 主题样式',
+            actionHint: '切换日夜模式或点一个样式，再试试「点选控件」',
+            body: '「样式」里可切换日夜模式、四种内置配色和已保存的主题样式，点已保存样式旁的 × 并确认可删除。点「点选控件」后直接点主界面控件，或最小化后点桌面小球与快捷面板：工具箱在控件旁打开，只显示它支持的工具——「调色」自绘调色盘（文字、背景、边框，可屏幕取色）、「大小」拖动边框或字段标签精细调整、「位置」推动摇杆移动、「背景图」上传本地图片并按轮廓裁剪。浮窗不锁住页面，可直接点下一个控件继续改，工具栏按钮角落标有快捷键：Ctrl+点击临时操作、Ctrl+A 打开「整体」（主题色、界面缩放、悬浮球位置和窗口背景）、Ctrl+Z 撤销、Ctrl+Y 恢复。修改实时显示，点「保存样式」一次保存全部，「取消」或 Esc 放弃。点「上传主题」导入可信的主题 JSON，核对后点「应用主题」。点「保存为主题样式」并命名，可随时切回。「恢复默认」确认后清除全部自定义。',
             target: { view: 'settings', settingsTab: 'general' },
             selector: '[data-tour="settings-theme"]',
             waitFor: 'click',
@@ -1268,11 +1275,11 @@ export function guideFor(id: Feature, ctx: GuideContext): FeatureGuideItem {
             selector: '[data-tour="settings-devices"]',
           },
           {
-            title: '免退出令自动更新与规则备份导入',
-            path: '主界面 → 偏好设置 → 版本更新与规则备份',
-            body: '试试模拟检查更新，或在下方切换格式预览导出内容。导入只修改本次演示，真实更新需要桌面端。',
+            title: '规则备份与导入',
+            path: '主界面 → 偏好设置 → 外观与基础 → 规则备份与导入',
+            body: '切换 config.txt 或 JSON 格式后预览导出内容。演示中的导入只修改本次演示。',
             target: { view: 'settings', settingsTab: 'general' },
-            selector: '[data-tour="settings-update-backup"]',
+            selector: '[data-tour="settings-backup"]',
           },
         ],
       };
