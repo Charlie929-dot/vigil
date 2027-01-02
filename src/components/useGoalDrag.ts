@@ -3,16 +3,30 @@ import type { TreeAction } from '../engine/goalTree';
 import type { FocusTask } from '../types';
 
 type Move = Extract<TreeAction, { op: 'move' }>;
-type Hit = { element: HTMLElement; place: Move['place']; target?: string; hint: string };
+type Hit = { element: HTMLElement; place: Move['place'] | 'focus'; target?: string; hint: string };
+export type GoalFocusDrop = {
+  hint: (id: string) => string;
+  drop: (id: string) => void;
+};
 
 export function rowZone(y: number, height: number) {
   const edge = Math.min(13, height * 0.29);
   return y < edge ? 'before' : y >= height - edge ? 'after' : 'inside';
 }
 
-function locate(board: HTMLElement, x: number, y: number, excluded: Set<string>): Hit | undefined {
+function locate(
+  board: HTMLElement,
+  x: number,
+  y: number,
+  excluded: Set<string>,
+  draggedId: string,
+  focusHint?: (id: string) => string,
+): Hit | undefined {
   const el = document.elementFromPoint(x, y);
-  if (!el || !board.contains(el)) return;
+  if (!el) return;
+  const focusZone = focusHint ? el.closest<HTMLElement>('[data-zone="focus"]') : null;
+  if (focusZone && focusHint) return { element: focusZone, place: 'focus', hint: focusHint(draggedId) };
+  if (!board.contains(el)) return;
   const zone = el.closest<HTMLElement>('[data-zone]');
   if (zone) {
     const active = zone.dataset.zone === 'active';
@@ -58,6 +72,7 @@ export function useGoalDrag(
   submit: (action: Move) => void,
   _openTime: (id: string) => void,
   timeline: React.RefObject<ScheduleHandle | null>,
+  focusDrop?: GoalFocusDrop,
 ) {
   const suppressClick = useRef(false);
   const stop = useRef<(() => void) | null>(null);
@@ -103,7 +118,7 @@ export function useGoalDrag(
         if (delta) scroller.scrollTop += Math.sign(delta) * Math.ceil(Math.abs(delta) * 0.3);
         if (prev !== scroller.scrollTop) frame = requestAnimationFrame(paint);
       }
-      const hit = displaced() ? locate(board, x, y, excluded) : undefined;
+      const hit = displaced() ? locate(board, x, y, excluded, id, focusDrop?.hint) : undefined;
       if (marked !== hit?.element && marked) delete marked.dataset.landing;
       marked = hit?.element;
       if (hit) hit.element.dataset.landing = hit.place;
@@ -149,7 +164,7 @@ export function useGoalDrag(
       if (pointer !== event.pointerId) return;
       const hit =
         dragging && Math.hypot(event.clientX - startX, event.clientY - startY) >= 5 && source.isConnected
-          ? locate(board, event.clientX, event.clientY, excluded)
+          ? locate(board, event.clientX, event.clientY, excluded, id, focusDrop?.hint)
           : undefined;
       if (
         dragging &&
@@ -158,8 +173,10 @@ export function useGoalDrag(
         Math.hypot(event.clientX - startX, event.clientY - startY) >= 5
       )
         timeline.current?.project(id, event.clientX, event.clientY, true);
+      const dropFocus = hit?.place === 'focus';
       cancel();
-      if (hit) submit({ type: 'tree', op: 'move', id, place: hit.place, target: hit.target });
+      if (dropFocus) focusDrop?.drop(id);
+      else if (hit && hit.place !== 'focus') submit({ type: 'tree', op: 'move', id, place: hit.place, target: hit.target });
     }
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape') {

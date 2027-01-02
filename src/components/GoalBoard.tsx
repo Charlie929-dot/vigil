@@ -517,12 +517,6 @@ export function GoalBoard({
     hidePreview();
     return () => window.clearTimeout(delay.current);
   }, [popup]);
-  const { beginDrag, guardClick } = useGoalDrag(
-    tasks,
-    (action) => void dispatch(action),
-    (id) => arrange([id]),
-    timeline,
-  );
   useEffect(() => () => {
     window.clearTimeout(popTimer.current);
     window.clearTimeout(highlightTimer.current);
@@ -674,6 +668,30 @@ export function GoalBoard({
   }, [tasks, now]);
   const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const { today, yesterday, tomorrow, days, later, overdue, eligible } = goals.calendar;
+  const dropToFocus = (id: string) => {
+    const task = taskById.get(id);
+    if (!task || task.backlog || task.done || busyRound) return;
+    if (roundMembers.some((member) => member.id === id)) return;
+    if (!eligible.has(id) || roundMembers.length >= 32) return;
+    void changeRoundTask(task, 'add');
+  };
+  const { beginDrag, guardClick } = useGoalDrag(
+    tasks,
+    (action) => void dispatch(action),
+    (id) => arrange([id]),
+    timeline,
+    {
+      hint: (id) => {
+        const task = taskById.get(id);
+        if (!task || task.backlog || task.done || !eligible.has(id)) return '不能加入本轮';
+        if (roundMembers.some((member) => member.id === id)) return '已在本轮专注';
+        if (busyRound) return '本轮正在更新';
+        if (roundMembers.length >= 32) return '最多同时选择 32 项';
+        return '加入本轮专注';
+      },
+      drop: dropToFocus,
+    },
+  );
   const allRoots = s
     ? tasks.filter((t) => !t.parentId && (!t.backlog || t.linked) && !archivedIds.has(t.id))
     : [];
@@ -1170,6 +1188,12 @@ export function GoalBoard({
     const children = isSearching
       ? allChildren.filter((c) => searchResult.visibleIds.has(c.id))
       : allChildren;
+    const canFold = children.length > 0 || isTaskTreeRoot;
+    const toggleFold = () => {
+      if (!canFold || forcedOpen) return;
+      setFoldOverrides(prev => { const next = new Map(prev); next.delete(t.id); return next; });
+      patch(t.id, { folded: !folded });
+    };
     const searchMatch = isSearching ? searchResult.matchById.get(t.id) : undefined;
     const siblings = t.parentId ? (childrenByParent.get(t.parentId) ?? []) : (pool ? poolRoots : roots);
     const siblingIndex = siblings.findIndex((item) => item.id === t.id);
@@ -1179,10 +1203,6 @@ export function GoalBoard({
     const noteDraft = notes.get(t.id);
     const noteText = noteDraft !== undefined ? '草稿 · ' + (noteDraft || '待清空') : t.note;
     const notePreview = noteText ? Array.from(noteText).slice(0, 100).join('') + (noteText.length > 100 ? '…' : '') : '';
-    const pick = () => {
-      if (eligible.has(t.id) && !locked) void dispatch({ type: 'tree', op: 'pick', id: t.id });
-    };
-
     const selected = chosen.has(t.id);
     const current = popup && popup.id === t.id && popup.pool === pool;
     const noteTarget = (anchor: HTMLElement): Popup => ({ mode: 'note', anchor, id: t.id, root, pool });
@@ -1213,7 +1233,7 @@ export function GoalBoard({
         key={key}
         className="gt-tree"
         data-node={t.id}
-        data-leaf={!children.length || undefined}
+        data-leaf={!canFold || undefined}
         data-timed={showRail || undefined}
         data-phase={showRail ? timelineWin.phase : undefined}
         data-tl-first={showRail && slotMeta?.tlFirst ? 'true' : undefined}
@@ -1277,7 +1297,7 @@ export function GoalBoard({
               if (!(e.target as Element).closest('button,input,textarea,.gt-grip')) toggleMultiNode(t.id);
               return;
             }
-            if (!(e.target as Element).closest('button,input,textarea,.gt-grip') && !timeline.current?.bind(t)) pick();
+            if (!(e.target as Element).closest('button,input,textarea,.gt-grip') && !timeline.current?.bind(t)) toggleFold();
           }}
           className={
             'gt-item' +
@@ -1325,10 +1345,7 @@ export function GoalBoard({
                 className="gt-icon"
                 aria-label={folded ? '展开' : '收起'}
                 aria-expanded={!folded}
-                onClick={() => {
-                  setFoldOverrides(prev => { const next = new Map(prev); next.delete(t.id); return next; });
-                  patch(t.id, { folded: !folded });
-                }} data-tool="command"
+                onClick={() => toggleFold()} data-tool="command"
               >
                 {folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
               </button>
@@ -1497,7 +1514,9 @@ export function GoalBoard({
                         toggleMultiNode(t.id);
                         return;
                       }
-                      if (!timeline.current?.bind(t)) setEditing(key);
+                      if (timeline.current?.bind(t)) return;
+                      if (canFold) toggleFold();
+                      else setEditing(key);
                     }} data-tool="command"
                   >
                     {ordered && <small>{index + 1}. </small>}
@@ -1882,7 +1901,7 @@ export function GoalBoard({
         createPortal(
           <>
             <div className="sc-switch" role="group" aria-label="左侧视图">
-              <button data-show-focus aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)} data-tool="command">
+              <button data-show-focus data-zone={showCalendar ? 'focus' : undefined} aria-pressed={!showCalendar} onClick={() => setShowCalendar(false)} data-tool="command">
                 <Target size={15} />
                 专注
               </button>
@@ -2919,7 +2938,7 @@ export function GoalBoard({
             <li><b>录入与拆解：</b>在输入框按回车添加单条目标，或直接粘贴多行缩进清单一次导入；点剪刀图标可拆出子步骤，并切换按顺序（排列）或自由组合。</li>
             <li><b>视图、搜索与改期：</b>「今日」含当天及自动顺延的未完成项，「以后」存放未来日程，「待安排」暂存灵感；顶部搜索框支持按标题、备注与子步骤即时筛选高亮并跨视图跳转，任意页面按 Ctrl+K 也能直接搜目标定位。</li>
             <li><b>定时、预期与资料：</b>打开目标操作可设置时段/重复/提醒、查看助手设置的预期应用与网站（专注时提示跑偏），并可关联本地文件、文件夹或网页链接。</li>
-            <li><b>本轮专注与恢复：</b>点击目标前的圆点即可带入本轮专注；点「已完成」查看收起的步骤，普通目标整组完成后自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
+            <li><b>本轮专注与恢复：</b>点靶心或把目标拖到左侧专注区即可加入本轮；点有子任务或任务树根项的目标主体可展开或收起。点「已完成」查看收起的步骤，普通目标整组完成后自动归档，误删可从回收站恢复，历史版本支持随时回退。</li>
             <li><b>外部助手协作：</b>在「偏好设置 → 外部助手」确认配对前核对目标和资料权限。已连接的助手可在卡片上复制升级指令。</li>
           </ul>
         </section>

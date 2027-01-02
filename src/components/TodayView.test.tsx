@@ -123,6 +123,28 @@ describe('TodayView & GoalBoard 交互升级契约', () => {
     expect(popover).toContain("e.key === 'Tab'");
   });
 
+  it('点击目标主体展开收起，加入专注只走靶心或拖入左侧专注区', () => {
+    const board = read('./GoalBoard.tsx');
+    expect(board).not.toContain('pick()');
+    expect(board).not.toContain("op: 'pick'");
+    expect(board).toContain('toggleFold');
+    expect(board).toContain('canFold');
+    expect(board).toContain('isTaskTreeRoot');
+    expect(board).toContain('dropToFocus');
+    expect(board).toContain('加入本轮专注');
+    expect(board).toContain("aria-label={(selected ? '取消专注选择 ' : '加入专注 ') + t.name}");
+
+    const drag = read('./useGoalDrag.ts');
+    expect(drag).toContain('[data-zone="focus"]');
+    expect(drag).toContain("place: 'focus'");
+    expect(drag).toContain('focusDrop?.drop(id)');
+
+    const view = read('./TodayView.tsx');
+    expect(view).toContain("data-zone={!isZen ? 'focus' : undefined}");
+    expect(view).toContain("data-tour={!isZen ? 'timer-stage' : undefined}");
+    expect(board).toContain("data-zone={showCalendar ? 'focus' : undefined}");
+  });
+
   it('展开已排期目标时左侧时间轴跨过完整子树', () => {
     const board = read('./GoalBoard.tsx');
     const boardCss = read('./goalBoard.css');

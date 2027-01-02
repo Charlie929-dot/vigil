@@ -812,6 +812,7 @@ export function TodayView({
       className={`afterglow-stage ${roundPrompt ? 'round-cleared' : ''} ${isZen ? `is-zen${zenLocked ? ' is-locked' : ''} ${zenStageStateClass(true, pure, false, zenLayers)}` : 'card'}`}
       style={skin.colors}
       data-tour={!isZen ? 'timer-stage' : undefined}
+      data-zone={!isZen ? 'focus' : undefined}
       data-dev-timer={import.meta.env.DEV && !zenLocked && !pendingSwitch && !expiredDraft && !timer.autoPaused
         ? (timerRunning ? 'running' : 'ready') : undefined}
       onPointerDownCapture={isZen ? event => {

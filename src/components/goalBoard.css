@@ -561,6 +561,14 @@
 .gt-board .gt-name .gt-label {
   cursor: text;
 }
+.gt-board .gt-tree:not([data-leaf]) > .gt-item .gt-name .gt-label {
+  cursor: pointer;
+}
+.afterglow-stage[data-zone='focus'][data-landing='focus'],
+.sc-switch [data-zone='focus'][data-landing='focus'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
 .gt-head .gt-focus {
   color: var(--ink-tertiary);
   width: 27px;
