@@ -173,7 +173,7 @@ export type DueAlertGroup = {
 export function dueAlerts(tasks: FocusTask[], alerts: Record<string, number>, now: number): DueAlert[] {
   const result: DueAlert[] = [];
   for (const task of tasks) {
-    if (task.repeatUntil !== undefined || task.backlog || typeof task.plan !== 'number' || !Number.isFinite(task.plan)) continue;
+    if (task.remindersPaused || task.repeatUntil !== undefined || task.backlog || typeof task.plan !== 'number' || !Number.isFinite(task.plan)) continue;
     const byPlan = new Map<number, { best: { id: string; minutes: number; at: number }; dismissIds: string[] }>();
     for (const minutes of reminderMinutes(task.remind)) {
       const plan = latest(task.plan, task.repeat, Math.min(now + minutes * 60000, limitAt(new Date(task.plan), task.repeat, task, now + minutes * 60000)), task);

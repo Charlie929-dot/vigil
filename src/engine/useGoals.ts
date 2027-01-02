@@ -281,8 +281,18 @@ export function useGoals(legacy: FocusTask[], prefsKey: string) {
     return () => window.clearTimeout(timer);
   }, [state?.trash, dispatch]);
   const tasks = useMemo(() => state ? activeTasks({ ...state, goals: state.goals.filter(g => !latest(g).items[0]?.abandoned) }) : legacy, [state, legacy]);
+  const taskTreeIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!state) return ids;
+    for (const g of state.goals) {
+      if (g.treeMode === 'task') {
+        for (const t of latest(g).items) ids.add(t.id);
+      }
+    }
+    return ids;
+  }, [state]);
   const [dayTick, setDayTick] = useState(0);
-  const calendar = useMemo(() => goalDays(tasks, Date.now()), [tasks, dayTick]);
+  const calendar = useMemo(() => goalDays(tasks, Date.now(), taskTreeIds), [tasks, taskTreeIds, dayTick]);
   useEffect(() => {
     let timer: number;
     let day = new Date().toDateString();

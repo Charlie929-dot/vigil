@@ -1323,9 +1323,10 @@ function registerIpc(): void {
     detail: '关联范围包括所有子目录和未来新增的文件。获得资料权限的助手也能读取这些文件。',
     buttons: ['取消', '关联文件夹'], defaultId: 0, cancelId: 0,
   })).response === 1;
-  ipc.handle('vigil:drop-goal-attachment', (_e, goalId, file) =>
-    attachments.addPath(goalId, file, confirmFolder));
+  ipc.handle('vigil:drop-goal-attachment', (_e, goalId, file, scope) =>
+    attachments.addPath(goalId, file, confirmFolder, scope));
   ipc.handle('vigil:goal-attachments', async (event, input) => {
+    const scope = input && typeof input === 'object' ? { nodeId: input.nodeId, progressId: input.progressId } : undefined;
     if (input.action === 'pickFile' || input.action === 'pickFolder') {
       if (input.actor !== undefined) throw Error('仅限本机选择资料');
       const win = mainWindow;
@@ -1342,13 +1343,13 @@ function registerIpc(): void {
       if (picked.canceled || !picked.filePaths.length) return {};
       ipc.assertSender(event, 'main');
       if (picked.filePaths.length === 1) {
-        return attachments.addPath(input.goalId, picked.filePaths[0], confirmFolder);
+        return attachments.addPath(input.goalId, picked.filePaths[0], confirmFolder, scope);
       }
       const added = [];
       let lastError: unknown;
       for (const filePath of picked.filePaths) {
         try {
-          const res = await attachments.addPath(input.goalId, filePath, confirmFolder);
+          const res = await attachments.addPath(input.goalId, filePath, confirmFolder, scope);
           if (res.item) added.push(res.item);
         } catch (err) {
           lastError = err;

@@ -7,12 +7,20 @@ import { ATTACHMENT_MAX_BYTES, isImageFile, useLibrary } from './GoalAttachments
 import type { InlineItem } from './InlineAttachmentEditor';
 
 export async function readSavedFile(
-  read: AttachmentAPI['goalAttachments'], goalId: string, id: string, signal: AbortSignal,
+  read: AttachmentAPI['goalAttachments'],
+  goalId: string,
+  id: string,
+  signal: AbortSignal,
+  scope?: { nodeId?: string; progressId?: string },
 ) {
   let offset = 0;
+  const scopeFields = {
+    ...(scope?.nodeId ? { nodeId: scope.nodeId } : {}),
+    ...(scope?.progressId ? { progressId: scope.progressId } : {}),
+  };
   while (offset < ATTACHMENT_INDEX_LIMIT) {
     signal.throwIfAborted();
-    const page = await read({ action: 'list', goalId, offset });
+    const page = await read({ action: 'list', goalId, ...scopeFields, offset });
     signal.throwIfAborted();
     const item = page.items?.find(i => i.id === id && !i.removed);
     if (item) {
@@ -21,7 +29,7 @@ export async function readSavedFile(
       const chunks: BlobPart[] = [];
       let pos = 0;
       while (chunks.length < 1024) {
-        const part = await read({ action: 'read', goalId, attachmentId: id, revision: item.revision, offset: pos });
+        const part = await read({ action: 'read', goalId, ...scopeFields, attachmentId: id, revision: item.revision, offset: pos });
         signal.throwIfAborted();
         if (part.revision !== item.revision || part.data === undefined) break;
         const bytes = Uint8Array.from(atob(part.data), c => c.charCodeAt(0));
@@ -97,8 +105,8 @@ function PdfPages({ file, fail }: { file: File; fail: () => void }) {
   </>;
 }
 
-export function AttachmentFilePreview({ item, goalId, close, siblings = [], select }: {
-  item: InlineItem; goalId?: string; close: () => void;
+export function AttachmentFilePreview({ item, goalId, nodeId, progressId, close, siblings = [], select }: {
+  item: InlineItem; goalId?: string; nodeId?: string; progressId?: string; close: () => void;
   siblings?: InlineItem[]; select?: (item: InlineItem) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -122,7 +130,7 @@ export function AttachmentFilePreview({ item, goalId, close, siblings = [], sele
     setError('');
     async function load() {
       const file = 'source' in item ? item.file : goalId && api?.goalAttachments
-        ? await readSavedFile(api.goalAttachments, goalId, item.id, signal) : undefined;
+        ? await readSavedFile(api.goalAttachments, goalId, item.id, signal, { nodeId, progressId }) : undefined;
       signal.throwIfAborted();
       if (!file) throw new Error('无法读取原文件，请重新粘贴或选择文件。');
       if (filePreviewKind(file) === 'archive') {

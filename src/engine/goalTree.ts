@@ -1,8 +1,9 @@
 import { checkDay, localDay, goalDays } from './goalDays';
 import { validRange, isArchivedGoal, checkCapacity, activeTasks, latest, record, type GoalState, type Goal } from './goals';
+import { ensureBatchCapacity, goalTreeMode, isTaskTreeGoal, reconcileTaskTreeCompletion } from './taskTree';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
 import { GOAL_COLLAB_NOTES_MAX_PER_TASK } from '../../server/limits.js';
-import type { FocusTask as Task, GoalCollabNote, GoalNoteAttachment } from '../types';
+import type { FocusTask as Task, GoalCollabNote, GoalNoteAttachment, TaskProgressRecord } from '../types';
 
 export function revealGoal(tasks: Task[], id: string, folds: Map<string, boolean>) {
   const parents = new Map(tasks.map(task => [task.id, task.parentId]));
@@ -73,6 +74,29 @@ export function insertChildren(rows: Task[], parentId: string, added: Task[]) {
   return normalizeTree([...rows.slice(0, index), ...added, ...rows.slice(index)]);
 }
 
+// Explicit sibling append: always inserts after the complete subtree of the last sibling under parentId.
+export function appendChildren(rows: Task[], parentId: string, added: Task[], progressRecords?: TaskProgressRecord[]) {
+  const parent = rows.find(t => t.id === parentId);
+  if (!parent) throw Error('父级目标不存在');
+  const directChildren = rows.filter(t => t.parentId === parentId);
+  let insertAt = rows.indexOf(parent) + 1;
+  if (directChildren.length) {
+    const lastSibling = directChildren[directChildren.length - 1];
+    const lastSubtree = branch(rows, lastSibling.id);
+    const tail = lastSubtree[lastSubtree.length - 1];
+    insertAt = rows.indexOf(tail) + 1;
+  }
+  const next = [...rows.slice(0, insertAt), ...added, ...rows.slice(insertAt)];
+  return progressRecords !== undefined ? normalizeTaskTree(next, progressRecords) : normalizeTree(next);
+}
+
+export function normalizeTaskTree(items: Task[], progressRecords: TaskProgressRecord[] = []) {
+  if (!items.length) return [];
+  const rows = branch(items, items[0].id).map((t) => ({ ...t }));
+  if (rows.length !== items.length) throw Error('目标层级异常');
+  return reconcileTaskTreeCompletion(rows, progressRecords);
+}
+
 export function normalizeTree(items: Task[]) {
   if (!items.length) return [];
   const rows = branch(items, items[0].id).map((t) => ({ ...t }));
@@ -139,7 +163,8 @@ export function markdown(items: Task[], root: Task, details?: (task: Task) => st
 }
 export function selection(s: GoalState, now = Date.now()) {
   const items = s.goals.filter(g => !isArchivedGoal(g)).flatMap(g => latest(g).items);
-  const { eligible } = goalDays(items, now);
+  const taskTreeIds = new Set(s.goals.filter(isTaskTreeGoal).flatMap(g => latest(g).items.map(t => t.id)));
+  const { eligible } = goalDays(items, now, taskTreeIds);
   const chosen = items.filter((t) => eligible.has(t.id) && (t.id === s.selected || s.more?.includes(t.id)));
   return { chosen, ids: creditIds(items, chosen), name: chosen.map(t => t.name).join('、') || '自由专注' };
 }
@@ -228,7 +253,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       if (a.clearLegacyNote) delete copy.note;
       return copy;
     });
-    record(g, normalizeTree(next), now, a.clearLegacyNote ? '编辑备注' : '添加备注');
+    record(g, isTaskTreeGoal(g) ? normalizeTaskTree(next, g.progressRecords) : normalizeTree(next), now, a.clearLegacyNote ? '编辑备注' : '添加备注');
     return;
   }
   if (a.op === 'editCollabNote') {
@@ -260,7 +285,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       });
       return { ...t, collabNotes: list };
     });
-    if (changed) record(g, normalizeTree(next), now, '编辑备注');
+    if (changed) record(g, isTaskTreeGoal(g) ? normalizeTaskTree(next, g.progressRecords) : normalizeTree(next), now, '编辑备注');
     return;
   }
   if (a.op === 'deleteCollabNote') {
@@ -277,7 +302,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       else delete copy.collabNotes;
       return copy;
     });
-    if (changed) record(g, normalizeTree(next), now, '删除备注');
+    if (changed) record(g, isTaskTreeGoal(g) ? normalizeTaskTree(next, g.progressRecords) : normalizeTree(next), now, '删除备注');
     return;
   }
   if (a.op === 'round') {
@@ -344,12 +369,17 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       if (!goal) throw Error('目标已移除');
       const rows = latest(goal).items;
       const parent = rows.find(t => t.id === a.parentId)!;
+      if (isTaskTreeGoal(goal) && parent.done) throw Error('该节点已封顶，新增子项前请先重新打开');
       const added = groups.flat().map(t => ({
-        ...t, parentId: t.parentId ?? parent.id, backlog: !!parent.backlog,
-        plan: parent.backlog ? 'pending' as const : 'none' as const,
+        ...t, parentId: t.parentId ?? parent.id, backlog: isTaskTreeGoal(goal) ? false : !!parent.backlog,
+        plan: isTaskTreeGoal(goal) ? 'none' as const : (parent.backlog ? 'pending' as const : 'none' as const),
       }));
-      record(goal, insertChildren(rows.map(t => t === parent
-        ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t), parent.id, added), now, '拆分子任务');
+      const updated = rows.map(t => t === parent
+        ? { ...t, folded: false, ordered: a.ordered ?? t.ordered } : t);
+      const inserted = isTaskTreeGoal(goal)
+        ? appendChildren(updated, parent.id, added, goal.progressRecords ?? [])
+        : insertChildren(updated, parent.id, added);
+      record(goal, inserted, now, '拆分子任务');
       remember([goal]);
       return;
     }
@@ -370,7 +400,8 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     return;
   }
   if (a.op === 'pick') {
-    if (!goalDays(all, now).eligible.has(a.id)) return;
+    const taskTreeIds = new Set(s.goals.filter(isTaskTreeGoal).flatMap(g => latest(g).items.map(t => t.id)));
+    if (!goalDays(all, now, taskTreeIds).eligible.has(a.id)) return;
     const ids = new Set(selection(s, now).chosen.map((t) => t.id));
     if (ids.has(a.id)) ids.delete(a.id);
     else ids.add(a.id);
@@ -436,7 +467,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       }
       const active = new Set<string>();
       for (const t of next) {
-        if (needsTime(t) || (t.parentId && !active.has(t.parentId))) {
+        if (!isTaskTreeGoal(g) && (needsTime(t) || (t.parentId && !active.has(t.parentId)))) {
           if (!t.parentId && !t.backlog) t.linked = true;
           t.backlog = true;
         } else if (t.parentId || t.linked) {
@@ -445,7 +476,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
         }
         if (!t.backlog) active.add(t.id);
       }
-      record(g, normalizeTree(next), now, '编辑目标');
+      record(g, isTaskTreeGoal(g) ? normalizeTaskTree(next, g.progressRecords) : normalizeTree(next), now, '编辑目标');
     }
     return;
   }
@@ -455,6 +486,7 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   const group = branch(rows, a.id),
     node = group[0];
   if (a.op === 'toggle') {
+    if (isTaskTreeGoal(g)) throw Error('任务树请通过推进、结束或重新打开操作');
     if (node.backlog) return;
     const children = group.filter((t) => !t.backlog);
     if (node.done && children.length > 1 && !node.undo) return;
@@ -480,6 +512,16 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
   const parentId = a.place === 'inside' ? target?.id : target?.parentId;
   const parent = all.find((t) => t.id === parentId);
   const pool = a.place === 'backlog' || !!parent?.backlog || (!parent && target?.backlog && !target.linked);
+  const sourceMode = goalTreeMode(g);
+  if (sourceMode === 'task' && pool) {
+    throw Error('任务树不支持移入待安排区');
+  }
+  if (dest && parentId && goalTreeMode(dest) !== sourceMode) {
+    throw Error('不能在目标树与任务树之间直接拖动，请先在根项更多菜单中切换整树模式');
+  }
+  if (sourceMode === 'task' && parent && parent.done) {
+    throw Error('目标父节点已封顶，请先重新打开后再移入');
+  }
   // Dropping back into the same sibling slot must preserve undo and version history.
   if (target && node.parentId === parentId && !!pool === !!node.backlog && !node.linked && !parent?.folded) {
     const siblings = all.filter((t) => t.parentId === parentId && !!t.backlog === !!pool);
@@ -494,16 +536,31 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
       return;
   }
   const moving = group.map((t) => ({ ...t, undo: undefined }));
+  const movingIds = new Set(moving.map((t) => t.id));
   moving[0].parentId = parentId;
   if (node.id === g.id && g.owner) moving[0].ownerId = g.owner;
   const live = new Set<string>();
   for (const t of moving) {
-    t.backlog = !!pool || needsTime(t) || (t !== moving[0] && !live.has(t.parentId!));
+    t.backlog = sourceMode === 'task' ? false : (!!pool || needsTime(t) || (t !== moving[0] && !live.has(t.parentId!)));
     if (!t.backlog) live.add(t.id);
   }
-  moving[0].linked = !parentId && !pool && moving[0].backlog;
+  moving[0].linked = sourceMode === 'task' ? false : (!parentId && !pool && moving[0].backlog);
   const rest = rows.filter((t) => !group.includes(t));
+  const normalizeFor = (goalObj: Goal, list: Task[]) =>
+    isTaskTreeGoal(goalObj) ? normalizeTaskTree(list, goalObj.progressRecords) : normalizeTree(list);
+
+  // Transfer progress records without duplicating when moving across distinct task trees.
+  const transferRecords = (fromGoal: Goal, toGoal: Goal) => {
+    if (fromGoal === toGoal || !fromGoal.progressRecords?.length) return;
+    const moved = fromGoal.progressRecords.filter((r) => movingIds.has(r.nodeId));
+    if (!moved.length) return;
+    ensureBatchCapacity(toGoal, moved.length);
+    toGoal.progressRecords = [...(toGoal.progressRecords ?? []), ...moved];
+    fromGoal.progressRecords = fromGoal.progressRecords.filter((r) => !movingIds.has(r.nodeId));
+  };
+
   if (parentId && dest && target) {
+    if (sourceMode === 'task' && dest !== g) transferRecords(g, dest);
     const into = dest === g ? rest : [...latest(dest).items];
     const index = into.indexOf(target);
     into.splice(a.place === 'inside' ? into.length : index + Number(a.place === 'after'), 0, ...moving);
@@ -511,26 +568,37 @@ export function changeTree(s: GoalState, a: TreeAction, now: number) {
     dest.revision = Math.max(dest.revision ?? dest.versions.length, g.revision ?? g.versions.length);
     record(
       dest,
-      normalizeTree(into.map((t) => (t === parent ? { ...t, folded: false } : t))),
+      normalizeFor(dest, into.map((t) => (t === parent ? { ...t, folded: false } : t))),
       now,
       '移入子树',
     );
   } else {
     const old = s.goals.find((x) => x.id === node.id && !latest(x).items.length);
-    const root = node.id === g.id ? g : (old ?? create(normalizeTree(moving)));
-    if (old) {
+    let root: Goal;
+    if (node.id === g.id) {
+      root = g;
+    } else if (old) {
+      root = old;
+      if (sourceMode === 'task') {
+        root.treeMode = 'task';
+        transferRecords(g, root);
+      }
       old.revision = Math.max(old.revision ?? old.versions.length, g.revision ?? g.versions.length);
-      record(old, normalizeTree(moving), now, '恢复顶层');
+      record(old, normalizeFor(old, moving), now, '恢复顶层');
       s.goals = s.goals.filter((x) => x !== old);
+    } else {
+      root = { id: moving[0].id, owner: moving[0].ownerId, ...(sourceMode === 'task' ? { treeMode: 'task' as const } : {}), versions: [] };
+      if (sourceMode === 'task') transferRecords(g, root);
+      record(root, normalizeFor(root, moving), now, '加入目标');
     }
     if (root === g) {
-      record(g, normalizeTree(moving), now, '调整位置');
+      record(g, normalizeFor(g, moving), now, '调整位置');
       s.goals = s.goals.filter((x) => x !== g);
     }
     s.goals.splice(dest ? s.goals.indexOf(dest) + Number(a.place === 'after') : 0, 0, root);
   }
   if (g !== dest || !parentId) {
-    if (rest.length) record(g, normalizeTree(rest), now, '移出子树');
+    if (rest.length) record(g, normalizeFor(g, rest), now, '移出子树');
     else if (parentId) record(g, [], now, '移入其他目标');
   }
 }

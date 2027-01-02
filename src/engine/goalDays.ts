@@ -29,7 +29,7 @@ export function overdueLabel(day: string, today: string) {
 // The board moves whole projects. A dated step retains its own schedule inside the tree.
 // Unfinished work from earlier days stays available in today automatically; the original
 // day is kept so the row can show how long it has been carried and offer a quick reschedule.
-export function goalDays(tasks: FocusTask[], now: number) {
+export function goalDays(tasks: FocusTask[], now: number, taskTreeIds?: ReadonlySet<string>) {
   const today = localDay(now);
   const days = new Map<string, string>();
   const overdue = new Set<string>();
@@ -38,6 +38,11 @@ export function goalDays(tasks: FocusTask[], now: number) {
   const abandoned = new Set(tasks.filter(t => t.abandoned).map(t => t.id));
   for (const task of tasks) {
     if (task.abandoned || (task.parentId && abandoned.has(task.parentId))) continue;
+    const inTaskTree = !!task.remindersPaused || !!taskTreeIds?.has(task.id);
+    if (inTaskTree) {
+      if (!task.done && !task.backlog) eligible.add(task.id);
+      continue;
+    }
     const day = goalDay(task, now);
     if (day) days.set(task.id, day);
     if (!task.parentId && !task.done && !task.backlog && day && day < today && !repeats(task))

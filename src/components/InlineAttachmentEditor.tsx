@@ -58,6 +58,8 @@ export interface InlineAttachmentEditorProps {
   onStagedAttachmentsChange: (next: StagedAttachmentItem[]) => void;
   existingAttachments?: ExistingAttachmentItem[];
   goalId?: string;
+  nodeId?: string;
+  progressId?: string;
   draftKey?: string;
   scope?: object;
   onExistingAttachmentsChange?: (items: ExistingAttachmentItem[]) => void;
@@ -373,8 +375,8 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
               return false;
             },
             keyup: () => { pasteAsText.current = false; return false; },
-            copy: (view, event) => !!scope && copyContext(view, event, scope, latest.current.goalId),
-            cut: (view, event) => !!scope && copyContext(view, event, scope, latest.current.goalId),
+            copy: (view, event) => !!scope && copyContext(view, event, scope, latest.current.nodeId ?? latest.current.goalId),
+            cut: (view, event) => !!scope && copyContext(view, event, scope, latest.current.nodeId ?? latest.current.goalId),
             // Chromium shares the native undo stack across editable controls.
             beforeinput(view, event) {
               if ((event.inputType === 'historyUndo' || event.inputType === 'historyRedo') && !view.hasFocus()) {
@@ -419,7 +421,7 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
             if (!data) return false;
             const bypassAutoAttachment = pasteAsText.current;
             pasteAsText.current = false;
-            if (!bypassAutoAttachment && scope && pasteContext(view, data, scope, latest.current.onExistingAttachmentsChange ? latest.current.goalId : undefined)) return true;
+            if (!bypassAutoAttachment && scope && pasteContext(view, data, scope, latest.current.onExistingAttachmentsChange ? (latest.current.nodeId ?? latest.current.goalId) : undefined)) return true;
             const files = extractTransferFiles(data);
             const plainText = data.getData('text/plain');
             const html = data.getData('text/html');
@@ -572,7 +574,7 @@ export const InlineAttachmentEditor = forwardRef<InlineAttachmentEditorHandle, I
               editor.current?.view.focus();
             }} />
         </div>
-        {preview && <AttachmentFilePreview key={preview.id} item={preview} goalId={props.goalId}
+        {preview && <AttachmentFilePreview key={preview.id} item={preview} goalId={props.goalId} nodeId={props.nodeId} progressId={props.progressId}
           siblings={mountedEditor ? readDraft(mountedEditor.state.doc).items : []}
           select={setPreview} close={() => setPreview(undefined)} />}
       </div>

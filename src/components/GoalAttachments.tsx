@@ -22,10 +22,15 @@ import type { Attachment, AttachmentAPI, AttachmentRequest, AttachmentVersion } 
 
 export const ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_BYTES = ATTACHMENT_MAX_BYTES;
-const changeListeners = new Set<(goalId: string) => void>();
+const changeListeners = new Set<(key: string) => void>();
 
-export function notifyChanged(goalId: string) {
-  for (const fn of changeListeners) fn(goalId);
+export function attachmentChangeKey(goalId: string, nodeId?: string, progressId?: string) {
+  return JSON.stringify([goalId, nodeId || goalId, progressId ?? null]);
+}
+
+export function notifyChanged(goalId: string, nodeId?: string, progressId?: string) {
+  const key = attachmentChangeKey(goalId, nodeId, progressId);
+  for (const fn of changeListeners) fn(key);
 }
 
 export const AttachmentPreviewContext = createContext<AttachmentAPI | undefined>(undefined);
@@ -129,6 +134,8 @@ export interface UploadGoalAttachmentResult {
 export async function uploadGoalAttachmentFiles(params: {
   api: Pick<Partial<AttachmentAPI>, 'goalAttachments' | 'dropGoalAttachment'>;
   goalId: string;
+  nodeId?: string;
+  progressId?: string;
   files: ReadonlyArray<UploadGoalAttachmentInput>;
   defaultSource?: 'drop' | 'paste' | 'pick';
   simulated?: boolean;
@@ -140,12 +147,15 @@ export async function uploadGoalAttachmentFiles(params: {
   const {
     api,
     goalId,
+    nodeId,
+    progressId,
     files,
     defaultSource = 'drop',
     isCancelled,
     onProgress,
     notify = true,
   } = params;
+  const scope = { ...(nodeId ? { nodeId } : {}), ...(progressId ? { progressId } : {}) };
 
   const uploaded: Attachment[] = [];
   const failed: UploadGoalAttachmentFailure[] = [];
@@ -180,18 +190,18 @@ export async function uploadGoalAttachmentFiles(params: {
       if (source === 'paste' && isImageFile(file)) {
         const data = await imageToPngBase64(file);
         if (isCancelled?.()) break;
-        const res = await api.goalAttachments({ goalId, action: 'screenshot', name: file.name || undefined, data });
+        const res = await api.goalAttachments({ goalId, ...scope, action: 'screenshot', name: file.name || undefined, data });
         if (res.item) recordUpload(res.item);
       } else {
         if (file.size > MAX_BYTES) throw new Error('单个文件不能超过 16 MiB');
         if (api.dropGoalAttachment) {
-          const res = await api.dropGoalAttachment(goalId, file);
+          const res = await api.dropGoalAttachment(goalId, file, scope);
           if (isCancelled?.()) break;
           if (res.item) recordUpload(res.item);
         } else {
           const data = await readAsBase64(file);
           if (isCancelled?.()) break;
-          const res = await api.goalAttachments({ goalId, action: 'upload', name: file.name || '未命名文件', data });
+          const res = await api.goalAttachments({ goalId, ...scope, action: 'upload', name: file.name || '未命名文件', data });
           if (res.item) recordUpload(res.item);
         }
       }
@@ -201,7 +211,7 @@ export async function uploadGoalAttachmentFiles(params: {
   }
 
   if (notify && uploaded.length > 0 && !isCancelled?.()) {
-    notifyChanged(goalId);
+    notifyChanged(goalId, nodeId, progressId);
   }
 
   return { uploaded, failed };
@@ -216,42 +226,52 @@ function KindIcon({ kind }: { kind: Attachment['kind'] }) {
 
 export function AttachmentButton({
   goalId,
+  nodeId,
+  progressId,
   name,
-  child,
   active,
   onClick,
 }: {
   goalId: string;
+  nodeId?: string;
+  progressId?: string;
   name: string;
-  child: boolean;
+  child?: boolean;
   active?: boolean;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const api = useLibrary();
   const [count, setCount] = useState(0);
+  const resolvedNodeId = nodeId || goalId;
   useEffect(() => {
     let live = true;
+    const expectedKey = attachmentChangeKey(goalId, resolvedNodeId, progressId);
     const load = () => {
-      api?.goalAttachments?.({ goalId, action: 'list' }).then(r => {
+      api?.goalAttachments?.({
+        goalId,
+        nodeId: resolvedNodeId,
+        ...(progressId ? { progressId } : {}),
+        action: 'list',
+      }).then(r => {
         if (live) setCount(r.items?.filter(i => !i.removed).length ?? 0);
       }).catch(() => {});
     };
     load();
-    const onChange = (changedGoalId: string) => {
-      if (changedGoalId === goalId) load();
+    const onChange = (changedKey: string) => {
+      if (changedKey === expectedKey) load();
     };
     changeListeners.add(onChange);
     return () => {
       live = false;
       changeListeners.delete(onChange);
     };
-  }, [api, goalId]);
+  }, [api, goalId, resolvedNodeId, progressId]);
 
-  const base = child ? '所属目标附件' : '附件';
+  const base = '附件';
   return (
     <button
       className="gt-icon gt-att"
-      data-dev-owner={import.meta.env.DEV ? goalId : undefined}
+      data-dev-owner={import.meta.env.DEV ? resolvedNodeId : undefined}
       title={count ? `${base} · ${count} 项` : base}
       aria-label={`${base} ${name}`}
       aria-expanded={active || undefined}
@@ -264,9 +284,21 @@ export function AttachmentButton({
   );
 }
 
-export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: string[] }) {
+export function GoalAttachments({
+  goalId,
+  nodeId,
+  progressId,
+  peers,
+}: {
+  goalId: string;
+  nodeId?: string;
+  progressId?: string;
+  peers?: string[];
+}) {
   const api = useLibrary();
   const simulated = useContext(AttachmentPreviewContext);
+  const resolvedNodeId = nodeId || goalId;
+  const scope = { nodeId: resolvedNodeId, ...(progressId ? { progressId } : {}) };
   const [preview, setPreview] = useState<Attachment>();
   const [page, setPage] = useState(0);
   const [hasNext, setHasNext] = useState(false);
@@ -295,7 +327,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
     setMessage('');
     setIsError(false);
     const n = ++ticket.current;
-    api?.goalAttachments?.({ goalId, action: 'list', attachmentId: folder, offset: page }).then(r => {
+    api?.goalAttachments?.({ goalId, ...scope, action: 'list', attachmentId: folder, offset: page }).then(r => {
       if (n === ticket.current) {
         setItems(r.items ?? []);
         setHasNext(r.eof === false);
@@ -307,7 +339,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
       }
     });
     return () => { ++ticket.current; };
-  }, [api, goalId, folder, page]);
+  }, [api, goalId, resolvedNodeId, progressId, folder, page]);
 
   useEffect(() => {
     if (showUrl) urlInputRef.current?.focus();
@@ -325,11 +357,11 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
 
   async function refresh(n: number) {
     if (!api?.goalAttachments) return;
-    const result = await api.goalAttachments({ goalId, action: 'list', attachmentId: folder, offset: page });
+    const result = await api.goalAttachments({ goalId, ...scope, action: 'list', attachmentId: folder, offset: page });
     if (ticket.current === n) {
       setItems(result.items ?? []);
       setHasNext(result.eof === false);
-      if (!folder) notifyChanged(goalId);
+      if (!folder) notifyChanged(goalId, resolvedNodeId, progressId);
     }
   }
 
@@ -343,6 +375,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
     try {
       const r = await api.goalAttachments({
         goalId,
+        ...scope,
         action,
         attachmentId: item?.id,
         baseRevision: item?.revision,
@@ -398,6 +431,8 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
       const { uploaded, failed } = await uploadGoalAttachmentFiles({
         api,
         goalId,
+        nodeId: resolvedNodeId,
+        progressId,
         files,
         defaultSource: source,
         simulated: Boolean(simulated),
@@ -440,7 +475,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
     setIsError(false);
     setProgress('正在读取剪贴板截图…');
     try {
-      const res = await api.goalAttachments({ goalId, action: 'screenshot' });
+      const res = await api.goalAttachments({ goalId, ...scope, action: 'screenshot' });
       if (ticket.current !== n) return;
       if (res.item) await refresh(n);
     } catch (e) {
@@ -518,7 +553,7 @@ export function GoalAttachments({ goalId, peers }: { goalId: string; peers?: str
         if (files.length) void importFiles(files, 'drop');
       }}
     >
-      {preview && <AttachmentFilePreview item={preview} goalId={goalId} close={() => setPreview(undefined)} />}
+      {preview && <AttachmentFilePreview item={preview} goalId={goalId} nodeId={resolvedNodeId} progressId={progressId} close={() => setPreview(undefined)} />}
       {dragging && <div className="gt-lib-drop-mask">松开添加到此目标</div>}
 
       {history ? (

@@ -561,7 +561,7 @@ with sync_playwright() as playwright:
     expect(page.locator(".ag-primary-btn")).not_to_have_text("暂停")
     drop_on(".gt-views button[aria-pressed=true]")
     choices = page.locator(".dev-toolbox[data-choice=true] .di-list button")
-    expect(choices).to_have_count(2)
+    expect(choices).to_have_count(3)
     expect(choices.first).to_contain_text("单条到期计划")
     expect(page.locator(".gt-board")).not_to_contain_text("背诵英语单词")
     choices.filter(has_text="多条计划与子任务").click()

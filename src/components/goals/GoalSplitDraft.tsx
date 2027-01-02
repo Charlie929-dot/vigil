@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { GoalLines, useGoalLines } from '../GoalLines';
 import { goalNoteLimit } from '../../engine/goalTree';
+import { parseTaskTreeDraft, type TaskTreeDraftNode } from '../../engine/taskTree';
 import { inTour } from '../../engine/tourFrame';
 import type { useGoals } from '../../engine/useGoals';
 import type { FocusTask as Task } from '../../types';
@@ -54,11 +55,15 @@ export function SplitDraft({
   drafts,
   goals,
   close,
+  inTaskTree = false,
+  onOpenTaskOverview,
 }: {
   parent: Task;
   drafts: Map<string, SplitDraftData>;
   goals: Goals;
   close: () => void;
+  inTaskTree?: boolean;
+  onOpenTaskOverview?: (nodes: TaskTreeDraftNode[], ordered: boolean, onDone: () => void) => void;
 }) {
   const [draft, set] = useState<SplitDraftData>(
     () =>
@@ -92,6 +97,23 @@ export function SplitDraft({
   }
   async function save() {
     if (busy) return;
+    if (inTaskTree && onOpenTaskOverview && count > 0) {
+      const nodes: TaskTreeDraftNode[] = [];
+      for (const item of items) {
+        nodes.push(...parseTaskTreeDraft(item, false));
+      }
+      if (value.trim()) {
+        nodes.push(...parseTaskTreeDraft(value, lines.multiple));
+      }
+      if (nodes.length > 0) {
+        const snapshot = draft;
+        close();
+        onOpenTaskOverview(nodes, ordered, () => {
+          if (drafts.get(parent.id) === snapshot) drafts.delete(parent.id);
+        });
+        return;
+      }
+    }
     setBusy(true);
     const ok = lines.multiple ? await goals.dispatch({
       type: 'tree', op: 'import', token: crypto.randomUUID(), parentId: parent.id, ordered, text: value, preceding: items,
@@ -113,7 +135,7 @@ export function SplitDraft({
         <textarea rows={2}
           ref={input}
           aria-label="子任务名称"
-          placeholder="输入子任务，回车暂存"
+          placeholder={inTaskTree ? '输入子任务 · 支持多行缩进与 [8u] 预设上限，回车确认' : '输入子任务，回车暂存'}
           disabled={busy || items.length >= 300}
           value={value}
           onChange={e => {
@@ -171,7 +193,7 @@ export function SplitDraft({
         disabled={busy || !!lines.error || items.some((n) => !n.trim()) || (!count && ordered === !!parent.ordered)}
         onClick={save} data-tool="command"
       >
-        {count ? '确认拆解 · ' + count : '保存顺序'}
+        {count ? (inTaskTree ? '总览设置并添加 · ' + count : '确认拆解 · ' + count) : '保存顺序'}
       </button>
     </div>
   );

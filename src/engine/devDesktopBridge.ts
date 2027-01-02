@@ -31,6 +31,10 @@ export type DevTaskInput = string | {
   planEnd?: number;
   remind?: number[];
   repeat?: 'daily' | 'weekly';
+  treeMode?: 'goal' | 'task';
+  deadline?: string;
+  targetUnits?: number;
+  progress?: Array<{ units: number; note?: string; daysAgo?: number }>;
   children?: DevTaskInput[];
   expectedApps?: string[];
   expectedDomains?: string[];

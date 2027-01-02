@@ -62,8 +62,11 @@ import {
   HelpCircle,
   History,
   Inbox,
+  Layers,
   MoreHorizontal,
   Monitor,
+  Plus,
+  RotateCcw,
   Scissors,
   Search,
   SlidersHorizontal,
@@ -80,6 +83,7 @@ import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCal
 import { goalBranches, goalNoteLimit, revealGoal } from '../engine/goalTree';
 import {
   type CopyField,
+  rootGoalIdForTask,
   subtreeItems,
   toggleSingleSelection,
   selectUncompletedIds,
@@ -91,6 +95,26 @@ import { CopyFieldsList, GoalCopy } from './goals/GoalCopyPopover';
 import { DraftMap, SplitDraft, type SplitDraftData as Draft } from './goals/GoalSplitDraft';
 import { BatchTriage, DayMenu, RoundPicker } from './goals/GoalDayMenus';
 import { useGoalCopyAction } from './goals/useGoalCopyAction';
+import { TaskTreeBuilding, TaskUnitTrack } from './goals/TaskTreeVisuals';
+import {
+  TaskTreeAddOverview,
+  type TaskTreeOverviewConfirmPayload,
+} from './goals/TaskTreeAddOverview';
+import {
+  TaskNodeFinishPopover,
+  TaskNodeReopenPopover,
+  TaskProgressInspector,
+  TaskProgressRecorder,
+  TreeModeSwitchPopover,
+} from './goals/TaskProgressPopover';
+import {
+  computeAllTaskTreesTodaySummary,
+  computeTaskTreeStats,
+  isTaskTreeGoal,
+  parseTaskTreeDraft,
+  type TaskTreeDraftNode,
+  type TaskTreeStats,
+} from '../engine/taskTree';
 import type { NotifyToast } from './VerdictToast';
 import { isArchivedGoal, latest, unreadGoals } from '../engine/goals';
 import {
@@ -122,7 +146,20 @@ const goalNoteFormatter = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
 });
 
-type Action = 'copy' | 'more' | 'note' | 'split' | 'day' | 'expect' | 'attachments';
+type Action =
+  | 'copy'
+  | 'more'
+  | 'note'
+  | 'split'
+  | 'day'
+  | 'expect'
+  | 'attachments'
+  | 'ttRecord'
+  | 'ttInspect'
+  | 'ttSwitch'
+  | 'ttFinish'
+  | 'ttReopen'
+  | 'ttSettings';
 type Popup = { anchor: HTMLElement; mode: Action; id: string; root: string; pool: boolean };
 type GoalView = 'today' | 'later' | 'round' | 'waiting' | 'archive';
 export type GoalCommand =
@@ -256,6 +293,22 @@ export function GoalBoard({
   }, [hover]);
   const [foldOverrides, setFoldOverrides] = useState(new Map<string, boolean>());
   const [editing, setEditing] = useState<string>();
+  const [appendParentId, setAppendParentId] = useState<string>();
+  const [appendDraft, setAppendDraft] = useState('');
+  const [appendError, setAppendError] = useState('');
+  const [appendBusy, setAppendBusy] = useState(false);
+  const [appendNeedsReopen, setAppendNeedsReopen] = useState(false);
+  const appendInputRef = useRef<HTMLInputElement>(null);
+  const [subtaskOverview, setSubtaskOverview] = useState<{
+    parentId: string;
+    parentName: string;
+    parentDone: boolean;
+    ordered: boolean;
+    nodes: TaskTreeDraftNode[];
+    onSuccess?: () => void;
+  } | null>(null);
+  const [subtaskOverviewBusy, setSubtaskOverviewBusy] = useState(false);
+  const [subtaskOverviewError, setSubtaskOverviewError] = useState('');
   const renameRef = useRef<HTMLTextAreaElement>(null);
   const [poppedId, setPoppedId] = useState<string>();
   const popTimer = useRef<number | undefined>(undefined);
@@ -585,6 +638,23 @@ export function GoalBoard({
 
   const archived = useMemo(() => (s ? s.goals.filter(isArchivedGoal) : []), [s]);
   const archivedIds = useMemo(() => new Set(archived.map((g) => g.id)), [archived]);
+  const goalById = useMemo(() => new Map((s?.goals ?? []).map((g) => [g.id, g])), [s]);
+  const taskTreeStatsByRoot = useMemo(() => {
+    const map = new Map<string, TaskTreeStats>();
+    if (!s) return map;
+    for (const g of s.goals) {
+      if (isTaskTreeGoal(g) || g.progressRecords?.length) {
+        map.set(g.id, computeTaskTreeStats(g, goals.calendar.today));
+      }
+    }
+    return map;
+  }, [s, goals.calendar.today]);
+  const taskTreeTodaySummary = useMemo(
+    () => (s ? computeAllTaskTreesTodaySummary(s.goals, goals.calendar.today) : null),
+    [s, goals.calendar.today],
+  );
+  const [ttCapDraft, setTtCapDraft] = useState('');
+  const [ttDeadlineDraft, setTtDeadlineDraft] = useState('');
   const childrenByParent = useMemo(() => {
     const map = new Map<string, Task[]>();
     for (const t of tasks) {
@@ -786,14 +856,18 @@ export function GoalBoard({
     await executeBoardCopy({
       fields: copyFieldsState,
       rootIds: uniqueRootGoalIds(tasks, selectedMultiIds),
+      nodeTargets: selectedMultiIds.map((nodeId) => ({
+        goalId: rootGoalIdForTask(tasks, nodeId),
+        nodeId,
+      })),
       fetchAttachments: library?.goalAttachments,
-      buildText: (attachmentsByRoot) =>
+      buildText: (attachmentsByNode) =>
         formatSelectedGoalsMarkdown({
           tasks,
           roots: multiVisibleRoots,
           selectedIds: selectedMultiSet,
           fields: copyFieldsState,
-          attachmentsByRoot,
+          attachmentsByRoot: attachmentsByNode,
           childrenByParent,
         }),
       onSuccess: () => onNotify?.('emerald', `已复制 ${selectedMultiIds.length} 项目标`),
@@ -981,6 +1055,85 @@ export function GoalBoard({
     );
   }
 
+  async function submitSiblingAppend(parentTask: Task, inTaskTree: boolean, reopenParent = false) {
+    if (appendBusy) return;
+    const trimmed = appendDraft.trim();
+    if (!trimmed) return;
+    if (inTaskTree) {
+      try {
+        const nodes = parseTaskTreeDraft(appendDraft, trimmed.includes('\n'));
+        if (!nodes.length) return;
+        setSubtaskOverviewError('');
+        setSubtaskOverview({
+          parentId: parentTask.id,
+          parentName: parentTask.name,
+          parentDone: parentTask.done,
+          ordered: !!parentTask.ordered,
+          nodes,
+          onSuccess: () => {
+            setAppendDraft('');
+            setAppendError('');
+            setAppendNeedsReopen(false);
+            setAppendParentId(undefined);
+          },
+        });
+      } catch (err) {
+        setAppendError(err instanceof Error ? err.message : '任务解析失败');
+      }
+      return;
+    }
+    setAppendBusy(true);
+    setAppendError('');
+    try {
+      const ok = await dispatch({
+        type: 'add',
+        id: crypto.randomUUID(),
+        name: trimmed,
+        parentId: parentTask.id,
+        append: true,
+        ...(reopenParent ? { reopenParent: true } : {}),
+      });
+      if (ok) {
+        setAppendDraft('');
+        setAppendNeedsReopen(false);
+        requestAnimationFrame(() => appendInputRef.current?.focus({ preventScroll: true }));
+      } else {
+        const msg = goals.error || '追加失败，草稿已保留';
+        if (msg.includes('已封顶')) setAppendNeedsReopen(true);
+        setAppendError(msg);
+      }
+    } finally {
+      setAppendBusy(false);
+    }
+  }
+
+  async function confirmSubtaskOverview(payload: TaskTreeOverviewConfirmPayload) {
+    if (!subtaskOverview || subtaskOverviewBusy) return;
+    setSubtaskOverviewBusy(true);
+    setSubtaskOverviewError('');
+    try {
+      const ok = await dispatch({
+        type: 'addTaskNodes',
+        parentId: subtaskOverview.parentId,
+        ordered: payload.ordered,
+        reopenParent: payload.reopenParent,
+        nodes: payload.nodes,
+      });
+      if (!ok) {
+        setSubtaskOverviewError(goals.error || '未能添加子任务，请检查后重试');
+        return;
+      }
+      const doneCb = subtaskOverview.onSuccess;
+      setFoldOverrides((prev) => new Map(prev).set(subtaskOverview.parentId, false));
+      setSubtaskOverview(null);
+      doneCb?.();
+    } catch (err) {
+      setSubtaskOverviewError(err instanceof Error ? err.message : '未能添加子任务，请重试');
+    } finally {
+      setSubtaskOverviewBusy(false);
+    }
+  }
+
   function row(
     t: Task,
     root: string,
@@ -996,10 +1149,23 @@ export function GoalBoard({
       tlLast?: boolean;
     },
   ): ReactNode {
+    const rootGoal = goalById.get(root);
+    const inTaskTree = isTaskTreeGoal(rootGoal);
+    const treeStats = taskTreeStatsByRoot.get(root);
+    const nodeProgress = treeStats?.byNode.get(t.id) ?? {
+      ownUnits: 0,
+      treeUnits: 0,
+      todayOwnUnits: 0,
+      todayTreeUnits: 0,
+      todayCompletions: 0,
+      recordCount: 0,
+      records: [],
+    };
+    const isTaskTreeRoot = inTaskTree && !t.parentId;
     const forcedOpen = isSearching && searchResult.expandIds.has(t.id);
     const folded = forcedOpen
       ? false
-      : (branches.has(t.id) ? foldOverrides.get(t.id) : undefined) ?? t.folded ?? true;
+      : (branches.has(t.id) || isTaskTreeRoot ? foldOverrides.get(t.id) : undefined) ?? t.folded ?? true;
     const allChildren = childrenByParent.get(t.id) ?? [];
     const children = isSearching
       ? allChildren.filter((c) => searchResult.visibleIds.has(c.id))
@@ -1154,7 +1320,7 @@ export function GoalBoard({
             <span className="gt-grip" title="拖动整棵子树">
               <GripVertical size={14} />
             </span>
-            {children.length > 0 ? (
+            {children.length > 0 || isTaskTreeRoot ? (
               <button
                 className="gt-icon"
                 aria-label={folded ? '展开' : '收起'}
@@ -1204,6 +1370,21 @@ export function GoalBoard({
                   setChecked(e.target.checked ? [...checked, t.id] : checked.filter((id) => id !== t.id))
                 } data-tool="settings"
               />
+            ) : isTaskTreeRoot ? (
+              <span className="tt-root-badge" title="任务树根项（无复选框，通过推进或更多菜单结束）" aria-label="任务树">
+                <Layers size={13} />
+              </span>
+            ) : inTaskTree ? (
+              <button
+                className={'gt-check' + (poppedId === t.id ? ' is-popping' : '')}
+                title={t.done ? '重新打开此任务节点（保留已有投入）' : '完成 / 提前结束此任务节点'}
+                aria-label={(t.done ? '重新打开 ' : '完成 ') + t.name}
+                aria-pressed={t.done}
+                onClick={(e) => show(t.done ? 'ttReopen' : 'ttFinish', e.currentTarget)}
+                data-tool="state"
+              >
+                {t.done && <Check size={12} />}
+              </button>
             ) : (
               !t.backlog && (
                 <button
@@ -1229,7 +1410,15 @@ export function GoalBoard({
               onClick={() => onHistory(t.id)} data-tool="command"><Bot size={14} /></button>}
             {t.missingTime && <button className="gt-plan-hint" title="已请求助手补齐，也可以自己安排" onClick={() => arrange([t.id])} data-tool="command">待补时间</button>}
             {t.backlog && !pool && <button className="gt-plan-hint" title="打开时间表安排目标" onClick={() => arrange([t.id])} data-tool="command">待排期</button>}
-            {progress.has(t.id) && <small title="已完成步骤 / 全部步骤">{progress.get(t.id)}</small>}
+            {!inTaskTree && progress.has(t.id) && <small title="已完成步骤 / 全部步骤">{progress.get(t.id)}</small>}
+            {isTaskTreeRoot && rootGoal?.deadline && (
+              <span
+                className="tt-deadline-chip"
+                title={`整体截止日期：${rootGoal.deadline}（过期不顺延、不标红）`}
+              >
+                截止 {rootGoal.deadline}{rootGoal.deadline < today && !t.done ? ' · 已过' : ''}
+              </span>
+            )}
             <div className="gt-name">
               {editing === key ? (
                 <div className="gt-rename-wrap">
@@ -1327,6 +1516,24 @@ export function GoalBoard({
                 </>
               )}
             </div>
+            {inTaskTree && (
+              <TaskUnitTrack
+                task={t}
+                stats={nodeProgress}
+                hasChildren={allChildren.length > 0}
+                folded={folded}
+                onQuickAdd={() =>
+                  dispatch({
+                    type: 'recordProgress',
+                    id: t.id,
+                    units: 1,
+                    clientRequestId: crypto.randomUUID(),
+                  })
+                }
+                onOpenRecord={(anchor) => show('ttRecord', anchor)}
+                onOpenInspect={(anchor) => show('ttInspect', anchor)}
+              />
+            )}
             {
               <>
                 {!t.backlog && (
@@ -1403,7 +1610,7 @@ export function GoalBoard({
                   >
                     <Copy size={15} />
                   </button>
-                  {!showRail && (
+                  {!showRail && !inTaskTree && (
                     <button
                       className="gt-icon"
                       data-clock="true"
@@ -1489,6 +1696,7 @@ export function GoalBoard({
                   </button>
                   <AttachmentButton
                     goalId={root}
+                    nodeId={t.id}
                     name={t.name}
                     child={!!t.parentId}
                     active={!!current && popup.mode === 'attachments'}
@@ -1520,11 +1728,131 @@ export function GoalBoard({
             </div>
           )}
         </div>
-        {!folded && children.length > 0 && (
+        {!folded && (children.length > 0 || isTaskTreeRoot) && (
           <div className="gt-children">
+            {isTaskTreeRoot && rootGoal && treeStats && (
+              <TaskTreeBuilding
+                items={latest(rootGoal).items}
+                stats={treeStats}
+                onLocate={(nodeId) => {
+                  setFoldOverrides((prev) => revealGoal(tasks, nodeId, prev));
+                  flashHighlight(nodeId);
+                  requestAnimationFrame(() => revealAndFocusNode(list.current, nodeId, true));
+                }}
+              />
+            )}
             {children.map((c, i) => groupDone && c.done ? null : row(c, root, pool, i, t.ordered))}
             {groupDone && completedGroup(children.flatMap((c, i) =>
               c.done ? [row(c, root, pool, i, t.ordered)] : []), isSearching)}
+            {!isSearching && !pool && (
+              <div
+                className="gt-sibling-append"
+                data-empty={children.length === 0 || undefined}
+                data-active={appendParentId === t.id || undefined}
+              >
+                {appendParentId === t.id ? (
+                  <div className="gt-sibling-append-form">
+                    <input
+                      ref={appendInputRef}
+                      type="text"
+                      className="gt-sibling-append-input"
+                      placeholder={
+                        inTaskTree
+                          ? '输入子任务（可含 [8u] 预设上限），Enter 总览确认，Esc 退出'
+                          : '输入同级子项，Enter 连续追加，Esc 退出'
+                      }
+                      aria-label={`在「${t.name}」末尾追加同级子项`}
+                      maxLength={500}
+                      value={appendDraft}
+                      disabled={appendBusy}
+                      autoFocus
+                      onChange={(e) => {
+                        setAppendDraft(e.target.value);
+                        if (appendError) setAppendError('');
+                        if (appendNeedsReopen) setAppendNeedsReopen(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setAppendParentId(undefined);
+                          setAppendDraft('');
+                          setAppendError('');
+                          setAppendNeedsReopen(false);
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void submitSiblingAppend(t, inTaskTree, false);
+                        }
+                      }}
+                      data-tool="settings"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={appendBusy || !appendDraft.trim()}
+                      onClick={() => void submitSiblingAppend(t, inTaskTree, false)}
+                      data-tool="command"
+                    >
+                      {inTaskTree ? '添加' : '追加'}
+                    </button>
+                    <button
+                      type="button"
+                      className="gt-icon"
+                      aria-label="取消追加"
+                      title="取消 (Esc)"
+                      disabled={appendBusy}
+                      onClick={() => {
+                        setAppendParentId(undefined);
+                        setAppendDraft('');
+                        setAppendError('');
+                        setAppendNeedsReopen(false);
+                      }}
+                      data-tool="command"
+                    >
+                      <X size={13} />
+                    </button>
+                    {appendError && (
+                      <div className="gt-sibling-append-err" role="alert">
+                        <span>{appendError}</span>
+                        {appendNeedsReopen && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={appendBusy}
+                            onClick={() => void submitSiblingAppend(t, inTaskTree, true)}
+                            data-tool="command"
+                          >
+                            重新打开并追加
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="gt-sibling-append-rail">
+                    <span className="gt-sibling-append-line" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="gt-sibling-append-btn"
+                      aria-label={`在「${t.name}」末尾追加子项`}
+                      onClick={() => {
+                        setAppendParentId(t.id);
+                        setAppendDraft('');
+                        setAppendError('');
+                        setAppendNeedsReopen(false);
+                        requestAnimationFrame(() => appendInputRef.current?.focus({ preventScroll: true }));
+                      }}
+                      data-tool="command"
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      <span>{children.length === 0 ? '添加子任务' : '追加'}</span>
+                    </button>
+                    <span className="gt-sibling-append-line" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1616,24 +1944,43 @@ export function GoalBoard({
           </>,
           scheduleHost,
         )}
-      {popup && target && (
+      {popup && target && (() => {
+        const popupGoal = goalById.get(popup.root);
+        const popupInTaskTree = isTaskTreeGoal(popupGoal);
+        const popupStats = taskTreeStatsByRoot.get(popup.root);
+        const popupNodeStats = popupStats?.byNode.get(target.id) ?? {
+          ownUnits: 0,
+          treeUnits: 0,
+          todayOwnUnits: 0,
+          todayTreeUnits: 0,
+          todayCompletions: 0,
+          recordCount: 0,
+          records: [],
+        };
+        return (
         <GoalPopover
           key={popup.mode + target?.id}
           anchor={popup.anchor}
           close={close}
           menu={popup.mode === 'more' || popup.mode === 'copy'}
-          wide={popup.mode === 'attachments' || popup.mode === 'note'}
+          wide={popup.mode === 'attachments' || popup.mode === 'note' || popup.mode === 'ttInspect'}
           expandable={popup.mode === 'split'}
           showClose={popup.mode !== 'expect'}
           title={
             {
               more: '目标操作',
-              attachments: target.parentId ? '所属目标附件' : '附件',
+              attachments: '附件',
               copy: '复制',
               split: '拆解任务',
               day: '安排日期',
               note: '备注',
               expect: '预期应用与网站',
+              ttRecord: '记录推进',
+              ttInspect: popupInTaskTree ? '推进记录' : '历史推进记录（只读）',
+              ttSwitch: popupInTaskTree ? '切换为目标树' : '切换为任务树',
+              ttFinish: !target.parentId ? '结束整棵任务树' : '完成任务节点',
+              ttReopen: '重新打开',
+              ttSettings: !target.parentId ? '任务树上限与截止日期' : '设置目标上限',
             }[popup.mode]
           }
           subtitle={target?.name}
@@ -1641,12 +1988,120 @@ export function GoalBoard({
           {popup.mode === 'copy' ? (
             <GoalCopy key={target.id} target={target} tasks={tasks} root={popup.root} childrenByParent={childrenByParent} />
             ) : popup.mode === 'attachments' ? (
-              <GoalAttachments key={popup.root} peers={attachmentPeers} goalId={popup.root} />
+              <GoalAttachments key={`${popup.root}:${target.id}`} peers={attachmentPeers} goalId={popup.root} nodeId={target.id} />
+            ) : popup.mode === 'ttRecord' ? (
+              <TaskProgressRecorder
+                task={target}
+                rootId={popup.root}
+                stats={popupNodeStats}
+                goals={goals}
+                close={close}
+              />
+            ) : popup.mode === 'ttInspect' ? (
+              <TaskProgressInspector
+                task={target}
+                rootId={popup.root}
+                stats={popupNodeStats}
+                treeStats={popupStats}
+                childrenTasks={childrenByParent.get(target.id) ?? []}
+                goals={goals}
+                readOnly={!popupInTaskTree}
+              />
+            ) : popup.mode === 'ttSwitch' && popupGoal ? (
+              <TreeModeSwitchPopover
+                goal={popupGoal}
+                targetMode={popupInTaskTree ? 'goal' : 'task'}
+                goals={goals}
+                close={close}
+              />
+            ) : popup.mode === 'ttFinish' && popupGoal ? (
+              <TaskNodeFinishPopover
+                task={target}
+                items={latest(popupGoal).items}
+                stats={popupNodeStats}
+                goals={goals}
+                close={close}
+              />
+            ) : popup.mode === 'ttReopen' ? (
+              <TaskNodeReopenPopover
+                task={target}
+                stats={popupNodeStats}
+                goals={goals}
+                close={close}
+              />
+            ) : popup.mode === 'ttSettings' && popupGoal ? (
+              <form
+                className="gt-form tt-switch-popover"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const capTrim = ttCapDraft.trim();
+                  const okCap = await dispatch({
+                    type: 'setNodeTarget',
+                    id: target.id,
+                    targetUnits: capTrim ? Number(capTrim) : undefined,
+                  });
+                  if (!okCap) return;
+                  if (!target.parentId) {
+                    const okDead = await dispatch({
+                      type: 'setTreeDeadline',
+                      id: popupGoal.id,
+                      deadline: ttDeadlineDraft.trim() || undefined,
+                    });
+                    if (!okDead) return;
+                  }
+                  close();
+                }}
+              >
+                <label className="tt-cap-input-row">
+                  <span>自身目标上限（留空为无上限）</span>
+                  <input
+                    type="number"
+                    min={Math.max(1, popupNodeStats.ownUnits)}
+                    max={100000}
+                    placeholder="无上限"
+                    value={ttCapDraft}
+                    onChange={(e) => setTtCapDraft(e.target.value)}
+                    data-tool="settings"
+                  />
+                </label>
+                {!target.parentId && (
+                  <label className="tt-cap-input-row">
+                    <span>整体截止日期（选填）</span>
+                    <input
+                      type="date"
+                      value={ttDeadlineDraft}
+                      onChange={(e) => setTtDeadlineDraft(e.target.value)}
+                      data-tool="settings"
+                    />
+                  </label>
+                )}
+                <div className="tt-form-actions">
+                  <button type="button" className="btn btn-sm" onClick={close} data-tool="command">取消</button>
+                  <button type="submit" className="btn btn-primary btn-sm" data-tool="command">保存</button>
+                </div>
+              </form>
             ) : popup.mode === 'day' ? (
               <DayMenu today={today} current={days.get(target.id)} busy={busyDay}
                 apply={(day, reason) => void processDay([target.id], day, reason)} />
             ) : popup.mode === 'split' ? (
-              <SplitDraft parent={target} drafts={drafts} goals={goals} close={close} />
+              <SplitDraft
+                parent={target}
+                drafts={drafts}
+                goals={goals}
+                close={close}
+                inTaskTree={popupInTaskTree}
+                onOpenTaskOverview={(nodes, ordered, onDone) => {
+                  setSubtaskOverviewError('');
+                  setSubtaskOverview({
+                    parentId: target.id,
+                    parentName: target.name,
+                    parentDone: target.done,
+                    ordered,
+                    nodes,
+                    onSuccess: onDone,
+                  });
+                }}
+              />
             ) : popup.mode === 'expect' ? (
               <GoalExpectationDetails
                 task={target}
@@ -1690,10 +2145,61 @@ export function GoalBoard({
                   <Monitor />
                   预期应用与网站
                 </button>
-                {!target.parentId && !target.backlog && !target.done && !repeats(target) && (
+                {!popupInTaskTree && !target.parentId && !target.backlog && !target.done && !repeats(target) && (
                   <button aria-label="安排日期" onClick={() => setPopup(prev => prev ? { ...prev, mode: 'day' } : prev)} data-tool="command">
                     <CalendarDays />安排日期
                     <small>{later.has(target.id) ? days.get(target.id) : overdue.has(target.id) ? overdueLabel(days.get(target.id)!, today) : ''}</small>
+                  </button>
+                )}
+                {popupInTaskTree && (
+                  <>
+                    <button
+                      onClick={() => {
+                        setTtCapDraft(target.targetUnits !== undefined ? String(target.targetUnits) : '');
+                        setTtDeadlineDraft(popupGoal?.deadline ?? '');
+                        setPopup(prev => prev ? { ...prev, mode: 'ttSettings' } : prev);
+                      }}
+                      data-tool="command"
+                    >
+                      <SlidersHorizontal />
+                      {!target.parentId ? '上限与截止日期' : '设置目标上限'}
+                    </button>
+                    {!target.done ? (
+                      <button
+                        onClick={() => setPopup(prev => prev ? { ...prev, mode: 'ttFinish' } : prev)}
+                        data-tool="command"
+                      >
+                        <Check />
+                        {!target.parentId ? '结束整树' : target.targetUnits !== undefined ? '提前结束' : '完成节点'}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => setPopup(prev => prev ? { ...prev, mode: 'ttReopen' } : prev)}
+                        data-tool="command"
+                      >
+                        <RotateCcw />
+                        重新打开
+                      </button>
+                    )}
+                  </>
+                )}
+                {!popupInTaskTree && popupNodeStats.records.length > 0 && (
+                  <button
+                    onClick={() => setPopup(prev => prev ? { ...prev, mode: 'ttInspect' } : prev)}
+                    data-tool="command"
+                  >
+                    <Layers />
+                    查看历史推进记录
+                    <small>{popupNodeStats.ownUnits} 单元</small>
+                  </button>
+                )}
+                {!target.parentId && !popup.pool && (
+                  <button
+                    onClick={() => setPopup(prev => prev ? { ...prev, mode: 'ttSwitch' } : prev)}
+                    data-tool="command"
+                  >
+                    <Layers />
+                    {popupInTaskTree ? '切换为目标树' : '切换为任务树'}
                   </button>
                 )}
                 {targetIdx > 0 && (
@@ -1729,7 +2235,7 @@ export function GoalBoard({
                     移到顶层
                   </button>
                 )}
-                {(!popup.pool || target.parentId || target.linked) && (
+                {!popupInTaskTree && (!popup.pool || target.parentId || target.linked) && (
                   <button
                     onClick={() => {
                       move(target.id, 'backlog');
@@ -1804,6 +2310,7 @@ export function GoalBoard({
                       const result = await uploadGoalAttachmentFiles({
                         api: library,
                         goalId: popup.root,
+                        nodeId: target.id,
                         files: buildUploadInputs(noteStaged),
                         onUploaded: (item, index) => positions.set(item.id, positions.get(noteStaged[index].id) ?? []),
                         simulated: simulatedAttachments,
@@ -1867,6 +2374,7 @@ export function GoalBoard({
                       const result = await uploadGoalAttachmentFiles({
                         api: library,
                         goalId: popup.root,
+                        nodeId: target.id,
                         files: buildUploadInputs(staged),
                         onUploaded: (item, index) => positions.set(item.id, positions.get(staged[index].id) ?? []),
                         simulated: simulatedAttachments,
@@ -2011,6 +2519,7 @@ export function GoalBoard({
                                     existingAttachments={editingNote.existingAttachments}
                                     scope={goals.composer}
                                     goalId={popup.root}
+                                    nodeId={target.id}
                                     onExistingAttachmentsChange={(items) =>
                                       setEditingNote((prev) =>
                                         prev
@@ -2076,7 +2585,7 @@ export function GoalBoard({
                         void submitNewNote();
                       }}
                     >
-                      {previewNote && <AttachmentFilePreview item={previewNote} goalId={popup.root} close={() => setPreviewNote(undefined)} />}
+                      {previewNote && <AttachmentFilePreview item={previewNote} goalId={popup.root} nodeId={target.id} close={() => setPreviewNote(undefined)} />}
                       {noteOwner === target.id && <InlineAttachmentEditor
                         ref={noteEditorRef}
                         scope={goals.composer}
@@ -2151,7 +2660,8 @@ export function GoalBoard({
             <small role="alert">{goals.error}</small>
           )}
         </GoalPopover>
-      )}
+        );
+      })()}
       <div
         className="gt-views"
         role="group"
@@ -2414,6 +2924,33 @@ export function GoalBoard({
           </ul>
         </section>
       )}
+      {view === 'today' && taskTreeTodaySummary && taskTreeTodaySummary.treeCount > 0 && (
+        <div className="tt-today-entry" role="region" aria-label="今日任务树推进">
+          <div className="tt-today-entry-info">
+            <Layers size={14} aria-hidden="true" />
+            <strong>任务树 · {taskTreeTodaySummary.activeTreeCount} 棵进行中</strong>
+            <span>
+              今日推进 <b>+{taskTreeTodaySummary.todayUnits}</b> 单元
+              {taskTreeTodaySummary.todayCompletions > 0 && <> · 封顶 <b>{taskTreeTodaySummary.todayCompletions}</b> 项</>}
+              {' · '}累计 {taskTreeTodaySummary.totalUnits} 单元
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              const firstTaskTree = s.goals.find((g) => isTaskTreeGoal(g) && latest(g).items.length && !latest(g).items[0].done)
+                ?? s.goals.find((g) => isTaskTreeGoal(g) && latest(g).items.length);
+              if (!firstTaskTree) return;
+              flashHighlight(firstTaskTree.id);
+              requestAnimationFrame(() => revealAndFocusNode(list.current, firstTaskTree.id, true));
+            }}
+            data-tool="command"
+          >
+            定位任务树
+          </button>
+        </div>
+      )}
       {view === 'today' && focusSlot && (
         <div
           className={'gt-now-banner is-' + focusSlot.kind + (slotOffscreen ? ' is-offscreen' : '')}
@@ -2622,13 +3159,24 @@ export function GoalBoard({
                   <p>{localDay(root.abandoned.at)} · {isSearching ? renderHighlighted(root.abandoned.reason, searchResult.words) : root.abandoned.reason}</p>
                 )}
                 {root.note && <p>{isSearching ? renderHighlighted(root.note, searchResult.words) : root.note}</p>}
-                {items.slice(1).map(step => (
-                  <p key={step.id}>
-                    {step.done ? '✓' : '○'}{' '}
-                    {isSearching ? renderHighlighted(step.name, searchResult.words) : step.name}
-                    {step.note && <> · {isSearching ? renderHighlighted(step.note, searchResult.words) : step.note}</>}
-                  </p>
-                ))}
+                {(() => {
+                  const depthById = new Map<string, number>([[root.id, 0]]);
+                  for (const step of items.slice(1)) {
+                    const parentDepth = step.parentId ? (depthById.get(step.parentId) ?? 0) : 0;
+                    depthById.set(step.id, parentDepth + 1);
+                  }
+                  return items.slice(1).map((step) => {
+                    const d = Math.min(depthById.get(step.id) ?? 1, 6);
+                    return (
+                      <p key={step.id} className="gt-archive-child" style={{ paddingInlineStart: `${d * 14}px` }}>
+                        <span className="gt-archive-branch" aria-hidden="true">└</span>{' '}
+                        {step.done ? '✓' : '○'}{' '}
+                        {isSearching ? renderHighlighted(step.name, searchResult.words) : step.name}
+                        {step.note && <> · {isSearching ? renderHighlighted(step.note, searchResult.words) : step.note}</>}
+                      </p>
+                    );
+                  });
+                })()}
               </details>
               <button className="btn btn-sm" onClick={() => onHistory(goal.id)} data-tool="command">历史</button>
               <button className="btn btn-sm" onClick={() => void dispatch({ type: 'reopen', id: goal.id })} data-tool="command">
@@ -2806,6 +3354,21 @@ export function GoalBoard({
           {completedGroup(filteredCompletedRoots.map(t => row(t, t.id, false, 0, false, taskTimeWindow(t, now) ?? undefined)), isSearching)}
         </div>}
       </div>
+      <TaskTreeAddOverview
+        open={!!subtaskOverview}
+        mode="subtasks"
+        parentName={subtaskOverview?.parentName}
+        parentDone={subtaskOverview?.parentDone}
+        initialNodes={subtaskOverview?.nodes ?? []}
+        initialOrdered={subtaskOverview?.ordered ?? false}
+        busy={subtaskOverviewBusy}
+        error={subtaskOverviewError}
+        onCancel={() => {
+          setSubtaskOverview(null);
+          setSubtaskOverviewError('');
+        }}
+        onConfirm={confirmSubtaskOverview}
+      />
     </div>
   );
 }

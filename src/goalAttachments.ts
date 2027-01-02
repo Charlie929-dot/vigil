@@ -1,10 +1,17 @@
 ﻿export const ATTACHMENT_INDEX_LIMIT = 20_000
 
+export interface AttachmentScope {
+  nodeId?: string
+  progressId?: string
+}
+
 export interface Attachment {
   id: string
   name: string
   kind: 'file' | 'folder' | 'url' | 'screenshot'
   revision: string
+  nodeId?: string
+  progressId?: string
   parentId?: string
   removed?: boolean
   change?: {at:number; label:string; actorId?:string}
@@ -27,6 +34,8 @@ export interface AttachmentRequest {
   accessRevision?: string
   action: 'list' | 'pickFile' | 'pickFolder' | 'screenshot' | 'upload' | 'url' | 'open' | 'edit' | 'save' | 'history' | 'diff' | 'restore' | 'remove' | 'read' | 'write' | 'commit'
   goalId: string
+  nodeId?: string
+  progressId?: string
   attachmentId?: string
   revision?: string
   baseRevision?: string
@@ -50,5 +59,5 @@ export interface AttachmentResult {
 }
 export interface AttachmentAPI {
   goalAttachments(request: AttachmentRequest): Promise<AttachmentResult>
-  dropGoalAttachment(goalId: string, file: File): Promise<AttachmentResult>
+  dropGoalAttachment(goalId: string, file: File, scope?: AttachmentScope): Promise<AttachmentResult>
 }

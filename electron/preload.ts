@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { AttachmentRequest } from '../src/goalAttachments';
+import type { AttachmentRequest, AttachmentScope } from '../src/goalAttachments';
 import type { FocusExpectationRequest, PolicyConfig } from '../src/types';
 import type { LauncherState } from '../src/engine/launcher';
 import type { AppUpdateState, LocalGuardianConfig } from './sharedTypes';
@@ -113,9 +113,9 @@ const api = {
   rotatePairedDeviceToken: (deviceId: string) => invokeClean('vigil:devices-rotate', { deviceId }),
   guardianRequest: (input: unknown) => invokeClean('vigil:guardian', input),
   goalAttachments: (input: AttachmentRequest) => invokeClean('vigil:goal-attachments', input),
-  dropGoalAttachment: async (goalId: string, file: File) => {
+  dropGoalAttachment: async (goalId: string, file: File, scope?: AttachmentScope) => {
     const filePath = webUtils.getPathForFile(file);
-    if (filePath) return invokeClean('vigil:drop-goal-attachment', goalId, filePath);
+    if (filePath) return invokeClean('vigil:drop-goal-attachment', goalId, filePath, scope);
     if (file.size > 16 * 1024 * 1024) throw new Error('单个文件不能超过 16 MiB');
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = '';
@@ -124,6 +124,8 @@ const api = {
     }
     return invokeClean('vigil:goal-attachments', {
       goalId,
+      ...(scope?.nodeId ? { nodeId: scope.nodeId } : {}),
+      ...(scope?.progressId ? { progressId: scope.progressId } : {}),
       action: 'upload',
       name: file.name || '未命名文件',
       data: btoa(binary),

@@ -246,3 +246,46 @@ it('reads existing attachments when Windows lstat reports dev=0 while handle.sta
   const listed = await library.request({ goalId, action: 'list' })
   expect(listed.items?.map(i => i.id)).toEqual([item!.id])
 }, 15000)
+
+
+it('isolates attachments by nodeId and progressId, keeps legacy root items on root, rejects forged cross-scope access, and preserves assistant scope', async () => {
+  const rootItem = (await library.request({
+    goalId, action: 'upload', name: 'root-legacy.txt', data: Buffer.from('root').toString('base64'),
+  })).item!
+  const childItem = (await library.request({
+    goalId, nodeId: 'child-1', action: 'upload', name: 'child-doc.txt', data: Buffer.from('child').toString('base64'),
+  })).item!
+  const progressItem = (await library.request({
+    goalId, nodeId: 'child-1', progressId: 'prog-1', action: 'upload', name: 'batch-note.txt', data: Buffer.from('batch').toString('base64'),
+  })).item!
+
+  // Root list sees only root item (legacy stays on root)
+  const rootList = await library.request({ goalId, action: 'list' })
+  expect(rootList.items?.map(i => i.id)).toEqual([rootItem.id])
+
+  // Child list sees only child item (not root, not progress batch)
+  const childList = await library.request({ goalId, nodeId: 'child-1', action: 'list' })
+  expect(childList.items?.map(i => i.id)).toEqual([childItem.id])
+
+  // Progress batch list sees only that progress batch's attachment
+  const progList = await library.request({ goalId, nodeId: 'child-1', progressId: 'prog-1', action: 'list' })
+  expect(progList.items?.map(i => i.id)).toEqual([progressItem.id])
+
+  // Forged cross-node or cross-progress read/remove rejected
+  await expect(library.request({
+    goalId, nodeId: 'child-2', action: 'read', attachmentId: childItem.id, revision: childItem.revision,
+  })).rejects.toThrow('资料不存在或已移除')
+  await expect(library.request({
+    goalId, nodeId: 'child-1', action: 'remove', attachmentId: progressItem.id,
+  })).rejects.toThrow('资料不存在或已移除')
+
+  // Assistant preserves root-only visibility and cannot pass nodeId/progressId
+  const remote = new GoalAttachments(root, { authorize: async () => true })
+  const assistantList = await remote.request({
+    actor: 'peer', id: 'a1', lease: 'l1', accessRevision: 'r1', goalId, action: 'list',
+  })
+  expect(assistantList.items?.map(i => i.id)).toEqual([rootItem.id])
+  await expect(remote.request({
+    actor: 'peer', id: 'a2', lease: 'l1', accessRevision: 'r1', goalId, nodeId: 'child-1', action: 'list',
+  })).rejects.toThrow('助手不支持指定节点或推进记录附件范围')
+}, 15000)

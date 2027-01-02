@@ -2,13 +2,13 @@
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { ATTACHMENT_INDEX_LIMIT, type Attachment, type AttachmentRequest, type AttachmentResult } from '../src/goalAttachments'
+import { ATTACHMENT_INDEX_LIMIT, type Attachment, type AttachmentRequest, type AttachmentResult, type AttachmentScope } from '../src/goalAttachments'
 
 const LIMIT = 16 * 1024 * 1024
 import { ATTACHMENT_CHUNK_BYTES as CHUNK, GOAL_VERSIONS_MAX_BYTES } from '../server/limits.js'
 const INDEX_LIMIT = 8 * 1024 * 1024
 const gitId = /^[0-9a-f]{40}$/
-type Entry = Attachment & { goalId: string; source?: string; work?: string; workBase?: string }
+type Entry = Attachment & { goalId: string; nodeId?: string; progressId?: string; source?: string; work?: string; workBase?: string }
 type Upload = {
   goalId: string; actor: string; accessRevision: string; attachmentId?: string
   baseRevision?: string; name: string; chunks: Buffer[]; length: number; timer: NodeJS.Timeout
@@ -79,8 +79,36 @@ function fingerprint(stat: import('node:fs').Stats) {
   return 'source-' + createHash('sha256').update([stat.dev, stat.ino, stat.size, stat.ctimeMs, stat.mtimeMs].join(':')).digest('hex')
 }
 function publicItem(e: Entry): Attachment {
-  const { id, name, kind, revision, parentId, removed, url } = e
-  return { id, name, kind, revision, parentId, removed, url, original: !!e.source, working: !!e.work && e.workBase === revision }
+  const { id, name, kind, revision, nodeId, progressId, parentId, removed, url } = e
+  return {
+    id, name, kind, revision,
+    ...(nodeId ? { nodeId } : {}),
+    ...(progressId ? { progressId } : {}),
+    parentId, removed, url,
+    original: !!e.source,
+    working: !!e.work && e.workBase === revision,
+  }
+}
+
+function validScopeId(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined
+  check(typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value), label)
+  return value
+}
+
+function normalizeScope(goalId: string, scope?: AttachmentScope): { nodeId: string; progressId?: string } {
+  const nodeId = validScopeId(scope?.nodeId, '节点标识无效') ?? goalId
+  const progressId = validScopeId(scope?.progressId, '推进记录标识无效')
+  return { nodeId, ...(progressId ? { progressId } : {}) }
+}
+
+function matchesScope(e: Entry, goalId: string, scope: { nodeId: string; progressId?: string }, isAssistant = false): boolean {
+  if (e.goalId !== goalId) return false
+  if (isAssistant) {
+    return !e.progressId && (!e.nodeId || e.nodeId === goalId)
+  }
+  const entryNodeId = e.nodeId ?? e.goalId
+  return entryNodeId === scope.nodeId && (e.progressId ?? undefined) === scope.progressId
 }
 
 // A single Electron instance owns the index. Git objects and refs are durable
@@ -201,11 +229,12 @@ export class GoalAttachments {
     e.change = {at:Date.now(), label:message, ...(actor !== '本机' && {actorId:actor})}
     return e.revision
   }
-  private find(rows: Entry[], goalId: string, id?: string, removed = false): Entry {
-    const e = rows.find(row => row.id === id && row.goalId === goalId)
+  private find(rows: Entry[], goalId: string, id?: string, removed = false, scope?: { nodeId: string; progressId?: string }, isAssistant = false): Entry {
+    const resolvedScope = scope ?? { nodeId: goalId }
+    const e = rows.find(row => row.id === id && matchesScope(row, goalId, resolvedScope, isAssistant))
     check(e && (removed || !e.removed), '资料不存在或已移除')
     if (e.parentId) {
-      const parent = this.find(rows, goalId, e.parentId)
+      const parent = this.find(rows, goalId, e.parentId, false, resolvedScope, isAssistant)
       check(parent.source && parent.kind === 'folder' && e.source && path.dirname(e.source) === parent.source)
     }
     return e
@@ -228,18 +257,28 @@ export class GoalAttachments {
       return e.revision
     })
   }
-  private async reference(goalId: string, file: string, parentId?: string): Promise<Entry> {
+  private async reference(goalId: string, file: string, parentId?: string, scope?: { nodeId: string; progressId?: string }): Promise<Entry> {
     const stat = await inspect(file)
     check(!inside(this.root, file) && !inside(file, this.root), '不能关联资料库目录或其上级目录')
     if (stat.isFile()) check(stat.size <= LIMIT, '单个文件不能超过 16 MiB')
-    return { goalId, id: randomUUID(), kind: stat.isDirectory() ? 'folder' : 'file',
-      name: safeName(path.basename(file)), source: file, parentId, revision: fingerprint(stat) }
+    return {
+      goalId,
+      ...(scope && scope.nodeId !== goalId ? { nodeId: scope.nodeId } : {}),
+      ...(scope?.progressId ? { progressId: scope.progressId } : {}),
+      id: randomUUID(),
+      kind: stat.isDirectory() ? 'folder' : 'file',
+      name: safeName(path.basename(file)),
+      source: file,
+      parentId,
+      revision: fingerprint(stat),
+    }
   }
-  addPath(goalId: string, file: string, confirmFolder: (name: string) => Promise<boolean>) {
+  addPath(goalId: string, file: string, confirmFolder: (name: string) => Promise<boolean>, scope?: AttachmentScope) {
     return this.serial(async (rows): Promise<AttachmentResult> => {
       check(typeof goalId === 'string' && goalId.length && goalId.length <= 256)
       check(typeof file === 'string' && file.length > 0, '无法获取该文件的本机路径')
-      const e = await this.reference(goalId, file)
+      const resolved = normalizeScope(goalId, scope)
+      const e = await this.reference(goalId, file, undefined, resolved)
       if (e.kind === 'folder' && !await confirmFolder(e.name)) return {}
       e.change = {at:Date.now(), label:'新增附件'}
       rows.push(e)
@@ -259,11 +298,13 @@ export class GoalAttachments {
   }
   private async list(rows: Entry[], r: AttachmentRequest, guard: () => Promise<void>) {
     const { goalId, attachmentId, offset = 0 } = r
+    const isAssistant = r.actor !== undefined
+    const scope = normalizeScope(goalId, { nodeId: r.nodeId, progressId: r.progressId })
     if (r.includePaths) check(r.actor === undefined && !attachmentId, '仅限本机复制附件路径')
-    const items = rows.filter(e => e.goalId === goalId && e.parentId === attachmentId)
+    const items = rows.filter(e => matchesScope(e, goalId, scope, isAssistant) && e.parentId === attachmentId)
     let dirty = false
     if (attachmentId) {
-      const folder = this.find(rows, goalId, attachmentId)
+      const folder = this.find(rows, goalId, attachmentId, false, scope, isAssistant)
       check(folder.kind === 'folder' && folder.source && (await inspect(folder.source)).isDirectory())
       const known = new Set(items.map(e => e.source))
       const dir = await fs.opendir(folder.source)
@@ -272,7 +313,7 @@ export class GoalAttachments {
         check(++scanned <= 3000, '目录超过 3000 项，请关联较小的子目录')
         const source = path.join(folder.source, entry.name)
         if (known.has(source)) continue
-        const e = await this.reference(goalId, source, attachmentId).catch(() => null)
+        const e = await this.reference(goalId, source, attachmentId, scope).catch(() => null)
         if (!e) continue
         rows.push(e)
         items.push(e)
@@ -333,7 +374,7 @@ export class GoalAttachments {
     let u = this.uploads.get(id)
     if (!r.transferId) {
       check(r.action === 'write' && this.uploads.size < 4 && !r.offset, '传输繁忙或偏移量无效')
-      const e = attachmentId ? this.find(rows, goalId, attachmentId) : null
+      const e = attachmentId ? this.find(rows, goalId, attachmentId, false, { nodeId: goalId }, true) : null
       if (e) check(baseRevision === e.revision, '资料版本冲突')
       u = { goalId, actor, accessRevision, attachmentId, baseRevision, chunks: [], length: 0,
         name: e?.name ?? safeName(r.name ?? ''), timer: setTimeout(() => this.uploads.delete(id), 120000).unref() }
@@ -348,7 +389,7 @@ export class GoalAttachments {
       u.timer.refresh()
       return { transferId: id, offset: u.length }
     }
-    const e: Entry = u.attachmentId ? this.find(rows, goalId, u.attachmentId) :
+    const e: Entry = u.attachmentId ? this.find(rows, goalId, u.attachmentId, false, { nodeId: goalId }, true) :
       { goalId, id: randomUUID(), name: u.name, kind: 'file', revision: '' }
     if (!u.attachmentId) rows.push(e)
     await this.save(e, u.baseRevision ?? '', Buffer.concat(u.chunks), actor, '助手保存')
@@ -363,7 +404,12 @@ export class GoalAttachments {
   async request(r: AttachmentRequest): Promise<AttachmentResult> {
     check(typeof r.goalId === 'string' && r.goalId.length > 0 && r.goalId.length <= 256)
     check(Number.isSafeInteger(r.offset ?? 0) && (r.offset ?? 0) >= 0)
-    if (r.actor !== undefined) check(r.actor && r.id && r.accessRevision && r.lease && ['list','read','write','commit'].includes(r.action))
+    if (r.actor !== undefined) {
+      check(r.actor && r.id && r.accessRevision && r.lease && ['list','read','write','commit'].includes(r.action))
+      check(r.nodeId === undefined && r.progressId === undefined, '助手不支持指定节点或推进记录附件范围')
+    } else {
+      normalizeScope(r.goalId, { nodeId: r.nodeId, progressId: r.progressId })
+    }
     const guard = async () => {
       if (!r.actor) return
       if (!await this.options.authorize?.(r).catch(() => false)) {
@@ -393,10 +439,20 @@ export class GoalAttachments {
   }
   private async dispatch(rows: Entry[], r: AttachmentRequest, guard: () => Promise<void>): Promise<AttachmentResult> {
     const { goalId, attachmentId, action, offset = 0 } = r
+    const isAssistant = r.actor !== undefined
+    const scope = normalizeScope(goalId, { nodeId: r.nodeId, progressId: r.progressId })
     if (action === 'list') return this.list(rows, r, guard)
     if (action === 'write' || action === 'commit') return this.upload(rows, r, guard)
     if (action === 'url' || action === 'screenshot' || action === 'upload') {
-      const e: Entry = { goalId, id: randomUUID(), name: '', revision: '', kind: action === 'upload' ? 'file' : action }
+      const e: Entry = {
+        goalId,
+        ...(scope.nodeId !== goalId ? { nodeId: scope.nodeId } : {}),
+        ...(scope.progressId ? { progressId: scope.progressId } : {}),
+        id: randomUUID(),
+        name: '',
+        revision: '',
+        kind: action === 'upload' ? 'file' : action,
+      }
       if (action === 'url') { e.name = e.url = safeUrl(r.url ?? ''); e.change = {at:Date.now(),label:'新增网址'} }
       else if (action === 'upload') {
         check(r.actor === undefined, '资料请求无效')
@@ -414,7 +470,7 @@ export class GoalAttachments {
       await this.publish(rows, guard)
       return { item: publicItem(e) }
     }
-    const e = this.find(rows, goalId, attachmentId, ['restore','history','diff'].includes(action))
+    const e = this.find(rows, goalId, attachmentId, ['restore','history','diff'].includes(action), scope, isAssistant)
     if (action === 'read') {
       check((r.baseRevision ?? r.revision) === e.revision, '资料版本冲突')
       const bytes = await this.current(e)

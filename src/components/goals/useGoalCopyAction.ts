@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { COPY_SUCCESS_MS } from '../CopySuccess';
 import { copyGoalText } from '../../engine/goalClipboard';
 import {
+  fetchGoalAttachmentsByNode,
   fetchGoalAttachmentsByRoot,
   type CopyField,
 } from '../../engine/goalCopy';
@@ -14,6 +15,7 @@ const CLIPBOARD_ERROR = '无法访问剪贴板，请检查权限';
 export interface GoalCopyExecution {
   fields: CopyField[];
   rootIds?: string[];
+  nodeTargets?: Array<{ goalId: string; nodeId: string }>;
   fetchAttachments?: AttachmentFetcher;
   buildText: (attachmentsByRoot?: Map<string, string[]>) => string;
   onSuccess?: () => void;
@@ -28,12 +30,20 @@ export async function runGoalCopyFlow(
   let errMsg = ATTACHMENT_ERROR;
   try {
     let attachmentsByRoot: Map<string, string[]> | undefined;
-    if (opts.fields.includes('附件名称和路径') && opts.fetchAttachments && opts.rootIds?.length) {
-      attachmentsByRoot = await fetchGoalAttachmentsByRoot(
-        opts.rootIds,
-        opts.fetchAttachments,
-        isAlive,
-      );
+    if (opts.fields.includes('附件名称和路径') && opts.fetchAttachments) {
+      if (opts.nodeTargets?.length) {
+        attachmentsByRoot = await fetchGoalAttachmentsByNode(
+          opts.nodeTargets,
+          opts.fetchAttachments,
+          isAlive,
+        );
+      } else if (opts.rootIds?.length) {
+        attachmentsByRoot = await fetchGoalAttachmentsByRoot(
+          opts.rootIds,
+          opts.fetchAttachments,
+          isAlive,
+        );
+      }
       if (!isAlive()) return { ok: false, aborted: true };
     }
     const text = opts.buildText(attachmentsByRoot);

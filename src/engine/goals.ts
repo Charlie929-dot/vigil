@@ -1,8 +1,23 @@
 import { checkDay, goalDays, localDay } from './goalDays';
 import { currentOccurrence, repeats } from './planAlerts';
-import { captureName, insertChildren, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree } from './goalTree';
+import { appendChildren, captureName, insertChildren, goalNoteLimit, selection, changeTree, branch, type TreeAction, normalizeTree, normalizeTaskTree } from './goalTree';
+import {
+  cleanProgressAttachments,
+  cleanUnitNotes,
+  computeTaskTreeStats,
+  ensureBatchCapacity,
+  filterFutureRemindersOnResume,
+  hasUnfinishedDescendants,
+  isTaskTreeGoal,
+  parseTaskUnitTag,
+  previewTreeModeSwitch,
+  TASK_TREE_MAX_BATCH_UNITS,
+  TASK_TREE_NOTE_MAX_LENGTH,
+  validateDeadline,
+  validateTargetUnits,
+} from './taskTree';
 import { cleanExpectedApps, cleanExpectedDomains } from '../../server/goal-expectation.js';
-import type { FocusTask, GoalBatch, GoalEvent, GoalSuggestion, OfflineGoalConflict } from '../types';
+import type { FocusTask, GoalBatch, GoalEvent, GoalNoteAttachment, GoalSuggestion, OfflineGoalConflict, TaskProgressRecord, TreeMode } from '../types';
 
 export const retentionMs = 30 * 86400000;
 
@@ -12,6 +27,7 @@ export interface GoalVersion {
   actorId?: string;
   label: string;
   items: FocusTask[];
+  treeMode?: TreeMode;
   unread?: boolean;
   submittedAt?: number;
   rejectedName?: string;
@@ -22,6 +38,9 @@ export interface Goal {
   owner?: string;
   protected?: boolean;
   revision?: number;
+  treeMode?: TreeMode;
+  deadline?: string; // YYYY-MM-DD overall deadline for task trees
+  progressRecords?: TaskProgressRecord[];
   versions: GoalVersion[];
 }
 
@@ -71,8 +90,17 @@ export type GoalAction =
   | { type: 'undoCapture'; token: string }
   | { type: 'autoDay' }
   | { type: 'undoDay'; expected?: GoalState['dayUndo'] }
-  | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean }
-  | { type: 'add'; plannedDay?: string; plan?: 'none' | number; planEnd?: number; requirePlan?: boolean; id: string; name: string; parentId?: string }
+  | { type: 'split'; requirePlan?: boolean; parentId: string; names: string[]; ordered: boolean; reopenParent?: boolean }
+  | { type: 'add'; plannedDay?: string; plan?: 'none' | number; planEnd?: number; requirePlan?: boolean; id: string; name: string; parentId?: string; treeMode?: TreeMode; deadline?: string; targetUnits?: number; append?: boolean; reopenParent?: boolean }
+  | { type: 'addTaskNodes'; parentId?: string; deadline?: string; ordered?: boolean; reopenParent?: boolean; nodes: { id?: string; name: string; parentIndex?: number; targetUnits?: number }[] }
+  | { type: 'switchTreeMode'; id: string; mode: TreeMode }
+  | { type: 'setTreeDeadline'; id: string; deadline?: string }
+  | { type: 'setNodeTarget'; id: string; targetUnits?: number }
+  | { type: 'recordProgress'; id: string; recordId?: string; clientRequestId?: string; units: number; note?: string; unitNotes?: Record<number, string>; attachments?: GoalNoteAttachment[] }
+  | { type: 'editProgressNote'; id: string; recordId: string; note?: string; unitNotes?: Record<number, string> }
+  | { type: 'undoProgress'; id: string; recordId: string }
+  | { type: 'completeTaskNode'; id: string; confirmEarly?: boolean; note?: string }
+  | { type: 'reopenTaskNode'; id: string; newTargetUnits?: number; removeCap?: boolean }
   | { type: 'toggle' | 'reopen' | 'remove' | 'restore' | 'purge' | 'select'; id: string }
   | { type: 'leaveRound'; id: string; complete: boolean }
   | { type: 'read'; id?: string }
@@ -91,6 +119,7 @@ export const activeTasks = (state: GoalState) => state.goals.flatMap((g) => late
 // Derive archives from the latest version so older saves and rollbacks need no migration.
 export function isArchivedGoal(goal: Goal) {
   const items = latest(goal).items;
+  if (isTaskTreeGoal(goal)) return !!items[0]?.abandoned;
   return !!items[0]?.abandoned || items.length > 0 && items.every(t => t.done && !t.backlog && !repeats(t));
 }
 
@@ -183,6 +212,7 @@ export function record(goal: Goal, items: FocusTask[], at: number, label: string
   if (goal.versions.length >= 250) goal.versions.splice(0, goal.versions.length - 249);
   goal.versions.push({
     items: saveProgress(items, at),
+    ...(goal.treeMode === 'task' ? { treeMode: 'task' as const } : {}),
     at,
     label,
     actor: event?.actor ?? '我',
@@ -402,6 +432,9 @@ function purge(state: GoalState, item: Removed) {
   for (const r of state.trash) if (r.descendants) r.descendants = strip(r.descendants);
   state.goals = state.goals.filter((g) => !ids.has(g.id));
   for (const g of state.goals) {
+    if (g.progressRecords?.length) {
+      g.progressRecords = g.progressRecords.filter((rec) => !ids.has(rec.nodeId));
+    }
     for (const v of g.versions) {
       if (!v.items.some((t) => ids.has(t.id))) continue;
       const removed = new Set(ids);
@@ -480,10 +513,11 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
     case 'autoDay': {
       const today = localDay(now);
       if (state.autoDay === today) return;
-      const { overdue } = goalDays(activeTasks(state), now);
+      const taskTreeIds = new Set(state.goals.filter(isTaskTreeGoal).flatMap(g => latest(g).items.map(t => t.id)));
+      const { overdue } = goalDays(activeTasks(state), now, taskTreeIds);
       state.autoDay = today;
       if (!overdue.size) return;
-      state.dayUndo = state.goals.filter(g => overdue.has(g.id)).map(goal => {
+      state.dayUndo = state.goals.filter(g => !isTaskTreeGoal(g) && overdue.has(g.id)).map(goal => {
         const [root, ...steps] = latest(goal).items;
         record(goal, [{ ...root, plannedDay: today, plan: 'none', planEnd: undefined, remind: undefined },
           ...steps], now, '自动顺延');
@@ -518,6 +552,7 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       const targets = new Set(ids);
       const goals = state.goals.filter(g => targets.has(g.id));
       if (!ids.length || goals.length !== ids.length || goals.some(g => {
+        if (isTaskTreeGoal(g)) return true;
         const root = latest(g).items[0];
         return !root || root.done || root.backlog || root.abandoned || repeats(root);
       })) throw Error('目标状态已变化，请重新选择');
@@ -603,19 +638,36 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       const items = latest(goal).items;
       const parent = items.find((t) => t.id === parentId)!;
       if (!names.length && !!parent.ordered === ordered) return;
+      const inTaskTree = isTaskTreeGoal(goal);
+      if (inTaskTree && parent.done && !action.reopenParent) {
+        throw Error('该节点已封顶，新增子项前请先重新打开');
+      }
       const children = names.map((name) => {
         const captured = captureName(name);
         const next = task(crypto.randomUUID(), captured.name, now, parentId);
         if (captured.note) next.note = captured.note;
-        if (parent.backlog || action.requirePlan) Object.assign(next, { backlog: true, plan: 'pending' });
+        if (inTaskTree) {
+          next.remindersPaused = true;
+        } else if (parent.backlog || action.requirePlan) {
+          Object.assign(next, { backlog: true, plan: 'pending' });
+        }
         return next;
       });
-      const updated = items.map((t) =>
-        t === parent ? { ...t, ordered, folded: children.length ? false : t.folded } : t,
-      );
+      const updated = items.map((t) => {
+        if (t !== parent) return t;
+        const copy: FocusTask = { ...t, ordered, folded: children.length ? false : t.folded };
+        if (inTaskTree && copy.done && action.reopenParent) {
+          copy.done = false;
+          delete copy.autoCompleted;
+        }
+        return copy;
+      });
+      const nextItems = inTaskTree
+        ? appendChildren(updated, parentId, children, goal.progressRecords ?? [])
+        : insertChildren(updated, parentId, children);
       record(
         goal,
-        insertChildren(updated, parentId, children),
+        nextItems,
         now,
         children.length ? '拆分子任务' : '调整子任务顺序',
       );
@@ -624,7 +676,17 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
     case 'add': {
       checkCapacity(state, 1);
       if (!action.name.trim() || action.name.length > 500) throw Error('任务名称需为 1–500 字');
-      const next = task(action.id, action.name, now, action.parentId);
+      const existingParentGoal = action.parentId
+        ? state.goals.find((g) => latest(g).items.some((t) => t.id === action.parentId))
+        : undefined;
+      const inTaskContext = action.parentId ? isTaskTreeGoal(existingParentGoal) : action.treeMode === 'task';
+      const parsedUnit = inTaskContext ? parseTaskUnitTag(action.name) : { name: action.name };
+      const effectiveName = parsedUnit.name || action.name;
+      const next = task(action.id, effectiveName, now, action.parentId);
+      const targetUnits = validateTargetUnits(
+        action.targetUnits !== undefined ? action.targetUnits : parsedUnit.targetUnits,
+      );
+      if (targetUnits !== undefined) next.targetUnits = targetUnits;
       if (typeof action.plan === 'number' && !validRange(action.plan, action.planEnd))
         throw Error('请填写同一天内的有效起止时间');
       if (action.plannedDay !== undefined) {
@@ -640,18 +702,342 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         if (!parent) return;
         const items = latest(parent).items;
         const target = items.find((t) => t.id === action.parentId)!;
-        if (target.backlog) Object.assign(next, { backlog: true, plan: 'pending' });
+        const inTaskTree = isTaskTreeGoal(parent);
+        if (inTaskTree) {
+          if (target.done && !action.reopenParent) {
+            throw Error('该节点已封顶，新增子项前请先重新打开');
+          }
+          delete next.backlog;
+          delete next.linked;
+          delete next.plannedDay;
+          delete next.plan;
+          delete next.planEnd;
+          next.remindersPaused = true;
+        } else if (target.backlog) {
+          Object.assign(next, { backlog: true, plan: 'pending' });
+        }
+        const prepared = items.map((t) => {
+          if (t !== target) return t;
+          const copy: FocusTask = { ...t, folded: false };
+          if (inTaskTree && copy.done && action.reopenParent) {
+            copy.done = false;
+            delete copy.autoCompleted;
+          }
+          return copy;
+        });
+        const nextItems = action.append
+          ? appendChildren(prepared, target.id, [next], inTaskTree ? (parent.progressRecords ?? []) : undefined)
+          : inTaskTree
+            ? normalizeTaskTree([
+                ...prepared.slice(0, prepared.indexOf(prepared.find(t => t.id === target.id)!) + 1),
+                next,
+                ...prepared.slice(prepared.indexOf(prepared.find(t => t.id === target.id)!) + 1),
+              ], parent.progressRecords ?? [])
+            : insertChildren(prepared, target.id, [next]);
         record(
           parent,
-          insertChildren(items.map(t => t === target ? { ...t, folded: false } : t), target.id, [next]),
+          nextItems,
           now,
-          '拆分子任务',
+          action.append ? '追加同级子任务' : '拆分子任务',
         );
       } else {
-        const created: Goal = { id: next.id, versions: [] };
-        record(created, [next], now, '新增目标');
+        const mode: TreeMode = action.treeMode === 'task' ? 'task' : 'goal';
+        const deadline = mode === 'task' ? validateDeadline(action.deadline) : undefined;
+        if (mode === 'task') {
+          delete next.backlog;
+          delete next.linked;
+          delete next.plannedDay;
+          delete next.plan;
+          delete next.planEnd;
+          next.remindersPaused = true;
+        }
+        const created: Goal = {
+          id: next.id,
+          ...(mode === 'task' ? { treeMode: 'task' as const } : {}),
+          ...(deadline ? { deadline } : {}),
+          versions: [],
+        };
+        record(created, [next], now, mode === 'task' ? '新增任务树' : '新增目标');
         state.goals.unshift(created);
       }
+      return;
+    }
+    case 'addTaskNodes': {
+      const rawNodes = action.nodes;
+      if (!rawNodes.length || rawNodes.length > 300) {
+        throw Error('每次须添加 1–300 个任务单元');
+      }
+      checkCapacity(state, rawNodes.length);
+      const createdIds: string[] = [];
+      const built: FocusTask[] = rawNodes.map((raw, idx) => {
+        const parsed = parseTaskUnitTag(raw.name);
+        const name = (parsed.name || raw.name).trim();
+        if (!name || name.length > 500) throw Error('任务名称需为 1–500 字');
+        const id = raw.id || crypto.randomUUID();
+        createdIds.push(id);
+        let parentId: string | undefined;
+        if (raw.parentIndex !== undefined) {
+          if (!Number.isSafeInteger(raw.parentIndex) || raw.parentIndex < 0 || raw.parentIndex >= idx) {
+            throw Error('任务层级异常');
+          }
+          parentId = createdIds[raw.parentIndex];
+        } else if (action.parentId) {
+          parentId = action.parentId;
+        }
+        const node = task(id, name, now, parentId);
+        const cap = validateTargetUnits(raw.targetUnits !== undefined ? raw.targetUnits : parsed.targetUnits);
+        if (cap !== undefined) node.targetUnits = cap;
+        node.remindersPaused = true;
+        return node;
+      });
+      if (action.parentId) {
+        const goal = state.goals.find((g) => latest(g).items.some((t) => t.id === action.parentId));
+        if (!goal || !isTaskTreeGoal(goal)) throw Error('目标不存在或不是任务树');
+        const items = latest(goal).items;
+        const target = items.find((t) => t.id === action.parentId)!;
+        if (target.done && !action.reopenParent) {
+          throw Error('该节点已封顶，新增子项前请先重新打开');
+        }
+        const prepared = items.map((t) => {
+          if (t !== target) return t;
+          const copy: FocusTask = {
+            ...t,
+            folded: false,
+            ...(action.ordered !== undefined ? { ordered: action.ordered } : {}),
+          };
+          if (copy.done && action.reopenParent) {
+            copy.done = false;
+            delete copy.autoCompleted;
+          }
+          return copy;
+        });
+        const nextItems = appendChildren(prepared, target.id, built, goal.progressRecords ?? []);
+        record(goal, nextItems, now, built.length > 1 ? '批量添加子任务' : '追加同级子任务');
+      } else {
+        // Group into one or more task trees (each root node without parentIndex starts a tree)
+        const deadline = validateDeadline(action.deadline);
+        const rootIndices: number[] = [];
+        built.forEach((node, idx) => {
+          if (!node.parentId) rootIndices.push(idx);
+        });
+        const createdGoals: Goal[] = [];
+        for (let r = 0; r < rootIndices.length; r++) {
+          const start = rootIndices[r];
+          const end = r + 1 < rootIndices.length ? rootIndices[r + 1] : built.length;
+          const slice = built.slice(start, end);
+          const created: Goal = {
+            id: slice[0].id,
+            treeMode: 'task',
+            ...(deadline ? { deadline } : {}),
+            versions: [],
+          };
+          record(created, normalizeTaskTree(slice, []), now, '新增任务树');
+          createdGoals.push(created);
+        }
+        state.goals.unshift(...createdGoals);
+      }
+      return;
+    }
+    case 'switchTreeMode': {
+      const goal = state.goals.find((g) => g.id === action.id);
+      if (!goal) throw Error('目标不存在');
+      const preview = previewTreeModeSwitch(goal, action.mode, now);
+      if (!preview.allowed) throw Error(preview.reason || '无法切换模式');
+      const items = latest(goal).items;
+      if (action.mode === 'task') {
+        goal.treeMode = 'task';
+        const next = items.map((t) => ({ ...t, remindersPaused: true }));
+        record(goal, normalizeTaskTree(next, goal.progressRecords ?? []), now, '切换为任务树');
+      } else {
+        delete goal.treeMode;
+        const resumed = filterFutureRemindersOnResume(items, now).map((t) => {
+          const copy = { ...t };
+          delete copy.remindersPaused;
+          delete copy.autoCompleted;
+          return copy;
+        });
+        record(goal, normalizeTree(resumed), now, '切换为目标树');
+      }
+      return;
+    }
+    case 'setTreeDeadline': {
+      const goal = state.goals.find((g) => g.id === action.id);
+      if (!goal || !isTaskTreeGoal(goal)) throw Error('仅任务树根项可设置整体截止日期');
+      const deadline = validateDeadline(action.deadline);
+      if (deadline) goal.deadline = deadline;
+      else delete goal.deadline;
+      record(goal, latest(goal).items, now, deadline ? '设置整体截止日期 ' + deadline : '清除整体截止日期');
+      return;
+    }
+    case 'setNodeTarget': {
+      const goal = containingGoal(state, action.id);
+      if (!goal || !isTaskTreeGoal(goal)) throw Error('仅任务树节点可设置目标上限');
+      const targetUnits = validateTargetUnits(action.targetUnits);
+      const stats = computeTaskTreeStats(goal, localDay(now));
+      const own = stats.byNode.get(action.id)?.ownUnits ?? 0;
+      if (targetUnits !== undefined && targetUnits < own) {
+        throw Error(`目标上限不能小于当前已投入量（${own}）`);
+      }
+      const next = latest(goal).items.map((t) => {
+        if (t.id !== action.id) return t;
+        const copy = { ...t };
+        if (targetUnits !== undefined) copy.targetUnits = targetUnits;
+        else delete copy.targetUnits;
+        return copy;
+      });
+      record(goal, normalizeTaskTree(next, goal.progressRecords ?? []), now,
+        targetUnits !== undefined ? `设置上限 ${targetUnits}` : '改为无上限');
+      return;
+    }
+    case 'recordProgress': {
+      const goal = containingGoal(state, action.id);
+      if (!goal || !isTaskTreeGoal(goal)) throw Error('仅任务树可记录推进');
+      const items = latest(goal).items;
+      const node = items.find((t) => t.id === action.id);
+      if (!node) throw Error('节点不存在');
+      if (action.clientRequestId && goal.progressRecords?.some((r) => r.clientRequestId === action.clientRequestId)) {
+        return; // Idempotent duplicate submission
+      }
+      if (!Number.isSafeInteger(action.units) || action.units < 1 || action.units > TASK_TREE_MAX_BATCH_UNITS) {
+        throw Error(`单次推进须为 1–${TASK_TREE_MAX_BATCH_UNITS} 的整数`);
+      }
+      if (node.done) {
+        throw Error('该节点已完成，如需继续推进请先重新打开');
+      }
+      const stats = computeTaskTreeStats(goal, localDay(now));
+      const own = stats.byNode.get(node.id)?.ownUnits ?? 0;
+      if (node.targetUnits !== undefined && own + action.units > node.targetUnits) {
+        throw Error(`超出目标上限（剩余 ${Math.max(0, node.targetUnits - own)}），请调整数量或提高上限`);
+      }
+      const note = action.note?.trim();
+      if (note && note.length > TASK_TREE_NOTE_MAX_LENGTH) {
+        throw Error(`备注不能超过 ${TASK_TREE_NOTE_MAX_LENGTH} 字`);
+      }
+      const unitNotes = cleanUnitNotes(action.unitNotes, action.units);
+      const attachments = cleanProgressAttachments(action.attachments);
+      ensureBatchCapacity(goal, 1);
+      const rec: TaskProgressRecord = {
+        id: action.recordId || crypto.randomUUID(),
+        ...(action.clientRequestId ? { clientRequestId: action.clientRequestId } : {}),
+        nodeId: node.id,
+        at: now,
+        localDate: localDay(now),
+        units: action.units,
+        kind: 'progress',
+        ...(note ? { note } : {}),
+        ...(unitNotes ? { unitNotes } : {}),
+        ...(attachments ? { attachments } : {}),
+      };
+      goal.progressRecords = [...(goal.progressRecords ?? []), rec];
+      record(goal, normalizeTaskTree(items, goal.progressRecords), now, `推进「${node.name}」+${action.units}`);
+      return;
+    }
+    case 'editProgressNote': {
+      const goal = containingGoal(state, action.id);
+      if (!goal) throw Error('目标不存在');
+      const records = goal.progressRecords ?? [];
+      const idx = records.findIndex((r) => r.id === action.recordId && r.nodeId === action.id && !r.undoneAt);
+      if (idx < 0) throw Error('推进记录不存在或已撤销');
+      const targetRec = records[idx];
+      const note = action.note?.trim();
+      if (note && note.length > TASK_TREE_NOTE_MAX_LENGTH) {
+        throw Error(`备注不能超过 ${TASK_TREE_NOTE_MAX_LENGTH} 字`);
+      }
+      const unitNotes = 'unitNotes' in action ? cleanUnitNotes(action.unitNotes, targetRec.units) : targetRec.unitNotes;
+      const updated: TaskProgressRecord = { ...targetRec };
+      if (note) updated.note = note;
+      else delete updated.note;
+      if (unitNotes) updated.unitNotes = unitNotes;
+      else delete updated.unitNotes;
+      goal.progressRecords = records.map((r, i) => (i === idx ? updated : r));
+      record(goal, latest(goal).items, now, '编辑推进备注');
+      return;
+    }
+    case 'undoProgress': {
+      const goal = containingGoal(state, action.id);
+      if (!goal || !isTaskTreeGoal(goal)) throw Error('仅任务树可撤销推进');
+      const records = goal.progressRecords ?? [];
+      const idx = records.findIndex((r) => r.id === action.recordId && r.nodeId === action.id && !r.undoneAt);
+      if (idx < 0) throw Error('推进记录不存在或已撤销');
+      const targetRec = records[idx];
+      goal.progressRecords = records.map((r, i) => (i === idx ? { ...r, undoneAt: now } : r));
+      const items = latest(goal).items.map((t) => {
+        if (t.id !== action.id) return t;
+        // If undoing a completion record, reopen the node; quantitative shortfalls are handled by reconcileTaskTreeCompletion.
+        if (targetRec.kind === 'complete') {
+          const copy = { ...t, done: false };
+          delete copy.autoCompleted;
+          return copy;
+        }
+        return t;
+      });
+      record(goal, normalizeTaskTree(items, goal.progressRecords), now,
+        targetRec.units > 0 ? `撤销推进 -${targetRec.units}` : '撤销完成封顶');
+      return;
+    }
+    case 'completeTaskNode': {
+      const goal = containingGoal(state, action.id);
+      if (!goal || !isTaskTreeGoal(goal)) throw Error('仅任务树支持此操作');
+      const items = latest(goal).items;
+      const node = items.find((t) => t.id === action.id);
+      if (!node) throw Error('节点不存在');
+      if (node.done) return;
+      if (hasUnfinishedDescendants(items, node.id)) {
+        throw Error('存在未完成的子节点，请先完成或处理全部子项');
+      }
+      const stats = computeTaskTreeStats(goal, localDay(now));
+      const own = stats.byNode.get(node.id)?.ownUnits ?? 0;
+      const isEarlyQuantitative = node.targetUnits !== undefined && own < node.targetUnits;
+      if (isEarlyQuantitative && !action.confirmEarly) {
+        throw Error('定量任务尚未满额，提前结束需要确认');
+      }
+      ensureBatchCapacity(goal, 1);
+      const addedUnits = own === 0 ? 1 : 0;
+      const note = action.note?.trim();
+      const rec: TaskProgressRecord = {
+        id: crypto.randomUUID(),
+        nodeId: node.id,
+        at: now,
+        localDate: localDay(now),
+        units: addedUnits,
+        kind: 'complete',
+        ...(note ? { note: note.slice(0, TASK_TREE_NOTE_MAX_LENGTH) } : {}),
+      };
+      goal.progressRecords = [...(goal.progressRecords ?? []), rec];
+      const next = items.map((t) =>
+        t.id === node.id ? { ...t, done: true, autoCompleted: false } : t,
+      );
+      record(goal, normalizeTaskTree(next, goal.progressRecords), now,
+        isEarlyQuantitative ? `提前结束「${node.name}」` : `完成「${node.name}」`);
+      return;
+    }
+    case 'reopenTaskNode': {
+      const goal = containingGoal(state, action.id);
+      if (!goal || !isTaskTreeGoal(goal)) throw Error('仅任务树支持此操作');
+      const items = latest(goal).items;
+      const node = items.find((t) => t.id === action.id);
+      if (!node) throw Error('节点不存在');
+      if (!node.done) return;
+      const stats = computeTaskTreeStats(goal, localDay(now));
+      const own = stats.byNode.get(node.id)?.ownUnits ?? 0;
+      let nextTarget = node.targetUnits;
+      if (action.removeCap) {
+        nextTarget = undefined;
+      } else if (action.newTargetUnits !== undefined) {
+        nextTarget = validateTargetUnits(action.newTargetUnits);
+      }
+      if (nextTarget !== undefined && own >= nextTarget) {
+        throw Error('当前已达上限，重新打开前请提高上限、改为无上限或新增子项');
+      }
+      const next = items.map((t) => {
+        if (t.id !== node.id) return t;
+        const copy: FocusTask = { ...t, done: false };
+        delete copy.autoCompleted;
+        if (nextTarget !== undefined) copy.targetUnits = nextTarget;
+        else delete copy.targetUnits;
+        return copy;
+      });
+      record(goal, normalizeTaskTree(next, goal.progressRecords ?? []), now, `重新打开「${node.name}」`);
       return;
     }
     case 'purge':
@@ -667,7 +1053,7 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         if (!items.length) throw new Error('请先恢复所属目标');
         if (!items.some((t) => t.id === removed.task.parentId)) throw new Error('请先恢复上级任务');
         items.splice(removed.index, 0, removed.task, ...(removed.descendants ?? []));
-        items = normalizeTree(items);
+        items = isTaskTreeGoal(goal) ? normalizeTaskTree(items, goal.progressRecords ?? []) : normalizeTree(items);
       }
       const elsewhere = new Set(
         state.goals.filter((g) => g !== goal).flatMap((g) => latest(g).items.map((t) => t.id)),
@@ -709,7 +1095,7 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       state.pending = state.pending.filter((e) => !group.some((t) => t.id === e.goalId));
       record(
         goal,
-        index ? normalizeTree(items.filter((t) => !group.includes(t))) : [],
+        index ? (isTaskTreeGoal(goal) ? normalizeTaskTree(items.filter((t) => !group.includes(t)), goal.progressRecords ?? []) : normalizeTree(items.filter((t) => !group.includes(t)))) : [],
         now,
         index ? '删除微步骤' : '删除目标',
       );

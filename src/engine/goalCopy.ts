@@ -204,11 +204,12 @@ export function formatSelectedGoalsMarkdown({
         const indent = '    '.repeat(depth);
         const mark = orderedCounter ? `${orderedCounter.n++}.` : '-';
         lines.push(`${indent}${mark} [${node.done ? 'x' : ' '}] ${node.name}`);
-        const rootAttachments = !attachedRoots.has(rootGoalId)
-          ? attachmentsByRoot?.get(rootGoalId)
-          : undefined;
-        if (rootAttachments?.length) attachedRoots.add(rootGoalId);
-        for (const detail of formatTaskDetails(node, fields, rootAttachments)) {
+        const nodeAttachments = attachmentsByRoot?.get(node.id)
+          ?? (!attachedRoots.has(rootGoalId) ? attachmentsByRoot?.get(rootGoalId) : undefined);
+        if (nodeAttachments?.length && (!attachmentsByRoot?.has(node.id) || node.id === rootGoalId)) {
+          attachedRoots.add(rootGoalId);
+        }
+        for (const detail of formatTaskDetails(node, fields, nodeAttachments)) {
           lines.push(`${indent}    ${detail}`);
         }
         const childCounter = node.ordered ? { n: 1 } : null;
@@ -227,6 +228,44 @@ export function formatSelectedGoalsMarkdown({
   }
 
   return blocks.join('\n\n');
+}
+
+export async function fetchGoalAttachmentsByNode(
+  targets: Iterable<{ goalId: string; nodeId: string }>,
+  fetcher: (request: AttachmentRequest) => Promise<AttachmentResult>,
+  isActive: () => boolean = () => true,
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  const seen = new Set<string>();
+  for (const { goalId, nodeId } of targets) {
+    const key = `${goalId}:${nodeId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const names: string[] = [];
+    let offset = 0;
+    for (;;) {
+      const page = await fetcher({ goalId, nodeId, action: 'list', offset, includePaths: true });
+      if (!isActive()) return map;
+      for (const item of page.items || []) {
+        if (!item.removed) {
+          if (!item.localPath) throw new Error('missing localPath');
+          names.push(item.name === item.localPath ? item.name : item.name + ' — ' + item.localPath);
+        }
+      }
+      if (page.eof !== false) break;
+      if (
+        page.offset === undefined ||
+        !Number.isSafeInteger(page.offset) ||
+        page.offset <= offset ||
+        page.offset >= ATTACHMENT_INDEX_LIMIT
+      ) {
+        throw new Error('invalid attachment offset');
+      }
+      offset = page.offset;
+    }
+    if (names.length) map.set(nodeId, names);
+  }
+  return map;
 }
 
 export async function fetchGoalAttachmentsByRoot(

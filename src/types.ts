@@ -200,6 +200,22 @@ export interface OfflineGoalConflict {
   collabNote?: string;
 }
 
+export type TreeMode = 'goal' | 'task';
+
+export interface TaskProgressRecord {
+  id: string;
+  clientRequestId?: string;
+  nodeId: string;
+  at: number;
+  localDate: string; // YYYY-MM-DD local calendar day at recording time
+  units: number; // >= 0 (0 = pure completion/cap; 1..100 = progress units)
+  kind: 'progress' | 'complete';
+  note?: string;
+  unitNotes?: Record<number, string>;
+  attachments?: GoalNoteAttachment[];
+  undoneAt?: number;
+}
+
 export interface FocusTask {
   ordered?: boolean;
   folded?: boolean;
@@ -222,6 +238,9 @@ export interface FocusTask {
   ownerId?: string;
   expectedApps?: string[];
   expectedDomains?: string[];
+  targetUnits?: number;
+  autoCompleted?: boolean;
+  remindersPaused?: boolean;
   id: string;
   name: string;
   done: boolean;

@@ -35,8 +35,6 @@ export function CopyFieldsList({
           const unavailable = field === '附件名称和路径' && !canAttach;
           return (
             <label key={field} title={unavailable ? '需在桌面端复制附件路径' : undefined}>
-              <Icon size={15} />
-              {field}
               <input
                 type="checkbox"
                 data-tool="settings"
@@ -46,9 +44,11 @@ export function CopyFieldsList({
                   onChange(e.target.checked ? [...fields, field] : fields.filter((f) => f !== field))
                 }
               />
-              <span>
-                <Check size={12} strokeWidth={3} />
+              <span className="gt-copy-check" aria-hidden="true">
+                <Check size={11} strokeWidth={3} />
               </span>
+              <Icon size={14} />
+              <span className="gt-copy-field-label">{field}</span>
             </label>
           );
         })}
@@ -138,16 +138,17 @@ export function GoalCopy({
     await execute({
       fields,
       rootIds: [root],
+      nodeTargets: (usePlainSingle ? [target.id] : effectiveSelectedIds).map((nodeId) => ({ goalId: root, nodeId })),
       fetchAttachments: library?.goalAttachments,
-      buildText: (attachmentsByRoot) =>
+      buildText: (attachmentsByNode) =>
         usePlainSingle
-          ? formatSingleGoalPlain(target, fields, attachmentsByRoot?.get(root))
+          ? formatSingleGoalPlain(target, fields, attachmentsByNode?.get(target.id))
           : formatSelectedGoalsMarkdown({
               tasks,
               roots: [target],
               selectedIds: new Set(effectiveSelectedIds),
               fields,
-              attachmentsByRoot,
+              attachmentsByRoot: attachmentsByNode,
               childrenByParent,
             }),
     });

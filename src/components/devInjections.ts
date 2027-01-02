@@ -123,6 +123,39 @@ export function catalog(runtime: DesktopRuntimeStatus | null, night: boolean): I
   return [
     { target: '目标', label: '单条到期计划', run: () => due(false) },
     { target: '目标', label: '多条计划与子任务', run: () => due(true) },
+    {
+      target: '目标',
+      label: '任务树示例（含推进与多层汇总）',
+      run: () => {
+        const deadline = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+        return bridge?.writeGoals([
+          {
+            name: '论文与实验推进（任务树示例）',
+            treeMode: 'task',
+            deadline,
+            targetUnits: 5,
+            progress: [{ units: 2, note: '搭好大纲与实验基线', daysAgo: 1 }],
+            children: [
+              {
+                name: '精读核心文献',
+                targetUnits: 6,
+                progress: [
+                  { units: 2, note: '完成前两篇方法对比', daysAgo: 1 },
+                  { units: 1, note: '补充今日批注' },
+                ],
+              },
+              {
+                name: '跑通消融实验',
+                progress: [{ units: 5, note: '完成 5 组参数记录' }],
+              },
+              {
+                name: '整理图表草稿（空地基）',
+              },
+            ],
+          },
+        ], true);
+      },
+    },
     { target: '以后', label: '明日评审与每周周报', run: () => bridge?.writeGoals(
       buildPresetInjection('workday').tasks!.filter(t => typeof t !== 'string' && (t.plannedDay || t.repeat === 'weekly')), true) },
     { target: '待安排', label: '阅读清单与子步骤', run: () => bridge?.writeGoals(

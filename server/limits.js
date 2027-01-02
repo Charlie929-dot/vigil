@@ -75,6 +75,12 @@ export const GOAL_ATTACHMENT_FETCH_MAX_BYTES = 16 * 1024 * 1024;
 export const GOAL_PLAYBOOK_MAX_CUSTOM_LENGTH = 1000;
 export const GOAL_PLAYBOOK_STYLES = ['balanced', 'proactive', 'minimal'];
 export const GOAL_CONFLICT_SNAPSHOT_MAX_BYTES = 16 * 1024;
+
+// Task tree progress limits: single source of truth for validation, UI, and tests.
+export const TASK_TREE_MAX_BATCH_UNITS = 100;
+export const TASK_TREE_MAX_BATCHES_PER_TREE = 3000;
+export const TASK_TREE_MAX_TARGET_UNITS = 100000;
+export const TASK_TREE_NOTE_MAX_LENGTH = 2000;
 export const GOAL_LIST_FIELDS = [
   'goalId', 'parentId', 'rootId', 'revision', 'status',
   'name', 'done', 'plannedDay', 'start', 'end',
