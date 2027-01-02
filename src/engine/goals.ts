@@ -470,7 +470,7 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number, s
     if (edits.some(({ patch }) => 'expectedApps' in patch || 'expectedDomains' in patch))
       throw Error('仅授权助手可修改预期');
   }
-  applyAction(state, action, now);
+  applyAction(state, action, now, source);
   if (state.selected || state.more?.length) {
     const valid = new Set(selection(state, now).chosen.map(t => t.id));
     const [first, ...more] = [state.selected, ...(state.more ?? [])].filter((id): id is string => !!id && valid.has(id));
@@ -479,7 +479,41 @@ export function updateGoals(state: GoalState, action: GoalAction, now: number, s
   }
 }
 
-function applyAction(state: GoalState, action: GoalAction, now: number) {
+function applyRestoredTreeMode(goal: Goal, version: GoalVersion, items: FocusTask[]) {
+  const restoringTask = version.treeMode === 'task';
+  if (!restoringTask && !isTaskTreeGoal(goal)) return items;
+  if (restoringTask) {
+    goal.treeMode = 'task';
+    return normalizeTaskTree(
+      items.map((t) => ({ ...t, remindersPaused: true })),
+      goal.progressRecords ?? [],
+    );
+  }
+  delete goal.treeMode;
+  return normalizeTree(items.map((t) => {
+    const copy = { ...t };
+    delete copy.remindersPaused;
+    delete copy.autoCompleted;
+    return copy;
+  }));
+}
+
+function applyTaskTreeCheckbox(state: GoalState, id: string, now: number, source: 'local' | 'assistant') {
+  const goal = containingGoal(state, id);
+  if (!goal || !isTaskTreeGoal(goal)) return false;
+  if (source === 'assistant') throw Error('任务树请在桌面通过推进、结束或重新打开操作');
+  const node = latest(goal).items.find((t) => t.id === id);
+  if (!node) return true;
+  applyAction(
+    state,
+    node.done ? { type: 'reopenTaskNode', id } : { type: 'completeTaskNode', id, confirmEarly: true },
+    now,
+    source,
+  );
+  return true;
+}
+
+function applyAction(state: GoalState, action: GoalAction, now: number, source: 'local' | 'assistant' = 'local') {
   for (const item of state.trash) {
     if (now - item.at >= retentionMs) purge(state, item);
   }
@@ -587,8 +621,10 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       return receive(state, action.batch, now);
     case 'leaveRound': {
       const item = activeTasks(state).find(t => t.id === action.id);
-      if (action.complete && item && !item.done && !item.backlog)
-        changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
+      if (action.complete && item && !item.done && !item.backlog) {
+        if (!applyTaskTreeCheckbox(state, action.id, now, source))
+          changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
+      }
       const ids = [state.selected, ...(state.more ?? [])].filter((id): id is string => !!id && id !== action.id);
       state.selected = ids.shift() ?? null;
       state.more = ids;
@@ -1048,7 +1084,8 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       const goal = state.goals.find((g) => g.id === removed.root)!;
       let items = [...latest(goal).items];
       if (removed.task.id === removed.root) {
-        items = goal.versions[goal.versions.length - 2].items;
+        const previous = goal.versions[goal.versions.length - 2];
+        items = applyRestoredTreeMode(goal, previous, previous.items);
       } else {
         if (!items.length) throw new Error('请先恢复所属目标');
         if (!items.some((t) => t.id === removed.task.parentId)) throw new Error('请先恢复上级任务');
@@ -1083,11 +1120,14 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
         record(goal, [{ ...current, abandoned: undefined }, ...items.slice(1)], now, '恢复放弃的目标');
         return;
       }
-      if (current.undo || items.length === 1)
+      if (current.undo || items.length === 1) {
+        if (applyTaskTreeCheckbox(state, action.id, now, source)) return;
         return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
+      }
       record(goal, items.map(t => ({ ...t, done: false, undo: undefined })), now, '重新打开全部步骤');
       return;
     case 'toggle':
+      if (applyTaskTreeCheckbox(state, action.id, now, source)) return;
       return changeTree(state, { type: 'tree', op: 'toggle', id: action.id }, now);
     case 'remove': {
       const group = branch(items, current.id);
@@ -1105,7 +1145,10 @@ function applyAction(state: GoalState, action: GoalAction, now: number) {
       if ((goal.revision ?? goal.versions.length) !== action.expected)
         throw new Error('目标已更新，请重新预览');
       if (!goal.versions[action.version]?.items.length) return;
-      const next = rollbackItems(goal, action.version, action.full);
+      const restored = rollbackItems(goal, action.version, action.full);
+      const next = action.full
+        ? applyRestoredTreeMode(goal, goal.versions[action.version], restored)
+        : restored;
       if (
         next.some((t) =>
           state.trash.some(

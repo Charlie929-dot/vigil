@@ -274,4 +274,67 @@ describe('task tree lifecycle, progress stats, mode switch, and sibling append',
     expect(updated.find((t) => t.id === 's-1')?.targetUnits).toBe(6);
     expect(updated.find((t) => t.id === 's-1')?.parentId).toBe('s-0');
   });
+
+  it('lets local toggle and round complete finish task nodes, and rejects assistant checkbox toggles', () => {
+    const s = migrateGoals([], DAY1);
+    updateGoals(s, { type: 'add', id: 'root', name: '无限任务树', treeMode: 'task' }, DAY1);
+    updateGoals(s, { type: 'add', id: 'leaf', name: '叶子', parentId: 'root', append: true }, DAY1);
+
+    updateGoals(s, { type: 'toggle', id: 'leaf' }, DAY1);
+    const goal = s.goals.find((g) => g.id === 'root')!;
+    expect(latest(goal).items.find((t) => t.id === 'leaf')?.done).toBe(true);
+    expect(computeTaskTreeStats(goal, localDay(DAY1)).byNode.get('leaf')?.ownUnits).toBe(1);
+
+    updateGoals(s, { type: 'toggle', id: 'leaf' }, DAY1);
+    expect(latest(goal).items.find((t) => t.id === 'leaf')?.done).toBe(false);
+
+    updateGoals(s, { type: 'leaveRound', id: 'leaf', complete: true }, DAY1);
+    expect(latest(goal).items.find((t) => t.id === 'leaf')?.done).toBe(true);
+
+    expect(() => updateGoals(s, { type: 'toggle', id: 'root' }, DAY1, 'assistant'))
+      .toThrow(/任务树/);
+    expect(latest(goal).items.find((t) => t.id === 'root')?.done).toBe(false);
+  });
+
+  it('restores tree mode, paused reminders, and task-tree completion after a full history rollback', () => {
+    const s = migrateGoals([], DAY1);
+    const planAt = +new Date('2027-01-02T11:00:00');
+    updateGoals(s, { type: 'add', id: 'g', name: '可回退目标', plan: planAt, planEnd: planAt + 3600000 }, DAY1);
+    updateGoals(s, { type: 'tree', op: 'edit', ids: ['g'], patch: { remind: 0 } }, DAY1);
+    const goal = s.goals.find((x) => x.id === 'g')!;
+    const goalVersion = goal.versions.length - 1;
+
+    updateGoals(s, { type: 'switchTreeMode', id: 'g', mode: 'task' }, DAY1);
+    updateGoals(s, { type: 'recordProgress', id: 'g', units: 2 }, DAY1);
+    expect(goalTreeMode(goal)).toBe('task');
+    expect(latest(goal).items[0].remindersPaused).toBe(true);
+
+    updateGoals(s, {
+      type: 'rollback',
+      id: 'g',
+      expected: goal.revision!,
+      version: goalVersion,
+      full: true,
+    }, DAY1);
+    expect(goalTreeMode(goal)).toBe('goal');
+    expect(latest(goal).items[0].remindersPaused).toBeUndefined();
+    expect(dueAlerts(latest(goal).items, {}, planAt).length).toBeGreaterThan(0);
+
+    const taskVersion = (() => {
+      updateGoals(s, { type: 'switchTreeMode', id: 'g', mode: 'task' }, DAY1);
+      return goal.versions.length - 1;
+    })();
+    updateGoals(s, { type: 'switchTreeMode', id: 'g', mode: 'goal' }, DAY1);
+    updateGoals(s, {
+      type: 'rollback',
+      id: 'g',
+      expected: goal.revision!,
+      version: taskVersion,
+      full: true,
+    }, DAY1);
+    expect(goalTreeMode(goal)).toBe('task');
+    expect(latest(goal).items[0].remindersPaused).toBe(true);
+    expect(dueAlerts(latest(goal).items, {}, planAt)).toEqual([]);
+    expect(computeTaskTreeStats(goal, localDay(DAY1)).totalUnits).toBe(2);
+  });
 });

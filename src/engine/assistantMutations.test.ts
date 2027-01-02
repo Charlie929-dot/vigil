@@ -287,3 +287,13 @@ it('attaches bounded latestSnapshot on REVISION_CONFLICT without overwriting the
   // Verify the goal was NOT overwritten
   expect(activeTasks(s).find(t => t.id === childId)?.name).toBe('精听练习');
 });
+
+it('rejects assistant done toggles on task trees', () => {
+  const s = migrateGoals([], 1);
+  updateGoals(s, { type: 'add', id: 'task-root', name: '任务树', treeMode: 'task' }, 2);
+  expect(() => applyGoalBatch(s, {
+    peerId: 'p', action: 'vigil_update_goal', id: 'task-done', fingerprint: 'task-done',
+    goalId: 'task-root', baseRevision: 1, patch: { done: true },
+  }, 3)).toThrow(/任务树/);
+  expect(latest(s.goals[0]).items[0].done).toBe(false);
+});

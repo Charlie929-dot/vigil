@@ -374,7 +374,7 @@ export function applyGoalBatch(state:GoalState,command:AssistantRequest,now:numb
         if('done' in input){
           requireField(typeof input.done==='boolean');
           if(item().done!==input.done||(!input.done&&item().abandoned)){
-            updateGoals(s,{type:goalId===g.id&&!input.done&&isArchivedGoal(g)?'reopen':'toggle',id:goalId},now);
+            updateGoals(s,{type:goalId===g.id&&!input.done&&isArchivedGoal(g)?'reopen':'toggle',id:goalId},now,'assistant');
             requireField(item().done===input.done,'CANNOT_CHANGE_PROGRESS');
           }
         }
