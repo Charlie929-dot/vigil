@@ -1,4 +1,4 @@
-import type { AttachmentRequest } from '../src/goalAttachments';
+import type { AttachmentRequest, AttachmentScope } from '../src/goalAttachments';
 import type {
   DesktopNavigation,
   FocusExpectationRequest,
@@ -75,7 +75,7 @@ export interface IpcInvokeMap {
     result: VerifiedServerSnapshot;
   };
   'vigil:companions': { args: [input: unknown]; result: unknown };
-  'vigil:drop-goal-attachment': { args: [goalId: string, file: string]; result: unknown };
+  'vigil:drop-goal-attachment': { args: [goalId: string, file: string, scope?: AttachmentScope]; result: unknown };
   'vigil:goal-attachments': { args: [input: AttachmentRequest]; result: unknown };
   'vigil:devices-list': { args: []; result: unknown };
   'vigil:devices-revoke': { args: [input: { deviceId: string }]; result: unknown };

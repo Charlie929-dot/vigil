@@ -167,6 +167,22 @@ describe('closed-world Electron IPC, Preload, DevSim and Policy contracts', () =
     expect(overlaySrc).toMatch(/shieldAction:[\s\S]{0,220}recordKey[\s\S]{0,120}'vigil:shield-action',\s*\{\s*action,\s*targetName,\s*recordKey\s*\}/);
   });
 
+  it('declares drop-goal-attachment IPC arity including optional attachment scope', () => {
+    const contract = readRepo('electron/ipcContract.ts');
+    expect(contract).toMatch(
+      /import type \{ AttachmentRequest, AttachmentScope \} from '\.\.\/src\/goalAttachments'/,
+    );
+    expect(contract).toMatch(
+      /'vigil:drop-goal-attachment': \{ args: \[goalId: string, file: string, scope\?: AttachmentScope\]; result: unknown \}/,
+    );
+    expect(readRepo('electron/preload.ts')).toMatch(
+      /invokeClean\('vigil:drop-goal-attachment',\s*goalId,\s*filePath,\s*scope\)/,
+    );
+    expect(readRepo('electron/main.ts')).toMatch(
+      /ipc\.handle\('vigil:drop-goal-attachment',\s*\(_e,\s*goalId,\s*file,\s*scope\)/,
+    );
+  });
+
   it('classifies every VigilDesktopApi method against createDevSimClient with zero unknown or stale entries', () => {
     const typesSrc = readRepo('src/types.ts');
     const simSrc = readRepo('src/engine/devDesktopSim.ts');
